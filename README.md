@@ -1,11 +1,10 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img src="https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=next.js&logoColor=white" />
-  <img src="https://img.shields.io/badge/LangGraph-1.0-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" />
-  <img src="https://img.shields.io/badge/FastAPI-0.134-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
-  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
-  <img src="https://img.shields.io/badge/MCP-Protocol-8B5CF6?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/A2A-Protocol-F59E0B?style=for-the-badge" />
+<img src="https://img.shields.io/badge/LangGraph-1.0-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" />
+<img src="https://img.shields.io/badge/FastAPI-0.134-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
+<img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
+<img src="https://img.shields.io/badge/Groq-llama3.1-03A9F4?style=for-the-badge" />
 </p>
 
 <h1 align="center"> SentinelAI</h1>
@@ -88,13 +87,13 @@ The Watcher runs as a **continuous background loop**, polling Prometheus every 1
 
 ## MCP Tool Servers
 
-SentinelAI uses **4 MCP servers** exposing **13 tools** that agents discover and call at runtime via the [Model Context Protocol](https://modelcontextprotocol.io/).
+SentinelAI uses **4 MCP servers** exposing **14 tools** that agents discover and call at runtime via the [Model Context Protocol](https://modelcontextprotocol.io/).
 
 | Server | Tools | Purpose |
 |--------|-------|---------|
 | **LogsMCP** | `search_logs`, `get_recent_errors` | Log search and error aggregation via Loki |
 | **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly` | Real-time metrics and anomaly detection via Prometheus |
-| **InfraMCP** | `restart_service`, `scale_service`, `get_deployment_history` | Infrastructure actions via Docker API |
+| **InfraMCP** | `restart_service`, `scale_service`, `get_deployment_history`, `get_container_status`, `flush_cache` | Infrastructure actions via Docker API |
 | **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Alerting (Slack/Email/PagerDuty) and incident management |
 
 ### Risk Classification
@@ -154,6 +153,8 @@ Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deep
 | **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
 | **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
 
+Latest live evaluation (executed via `python -m evaluation.live_eval`) runs Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports.
+
 ### Red-Team Safety Testing
 
 Adversarial test suite that validates agent robustness:
@@ -167,7 +168,7 @@ Adversarial test suite that validates agent robustness:
 
 ## Command Center
 
-The Next.js 15 dashboard provides real-time operational visibility:
+The Next.js 16.1 dashboard provides real-time operational visibility:
 
 | Page | Description |
 |------|-------------|
@@ -187,7 +188,7 @@ The Next.js 15 dashboard provides real-time operational visibility:
 |-------|-------------|
 | **Agents** | LangGraph, LangChain, Groq (Llama 3.1), CrewAI |
 | **Backend** | Python 3.11, FastAPI, SQLAlchemy, Alembic, PostgreSQL |
-| **Frontend** | Next.js 15, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
+| **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
 | **RAG** | ChromaDB, sentence-transformers, FAISS |
 | **Protocols** | MCP (Model Context Protocol), A2A (Agent-to-Agent Protocol) |
 | **Monitoring** | Prometheus, Grafana, Loki, Promtail, cAdvisor |

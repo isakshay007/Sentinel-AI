@@ -1,0 +1,7 @@
+#!/bin/sh
+# Rejects commit messages that credit AI tools. Enable once per clone:
+#   git config core.hooksPath .githooks
+if grep -Eiq 'co-authored-by:.*(claude|anthropic|noreply@anthropic\.com)|generated with .*claude|claude code|🤖' "$1"; then
+  echo "commit-msg: AI attribution found in the commit message. Remove it and commit again." >&2
+  exit 1
+fi

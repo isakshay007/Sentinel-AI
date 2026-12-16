@@ -21,3 +21,5 @@ evaluation/results/
 # Frontend (if not in subdir .gitignore)
 frontend/.next/
 frontend/out/
+# Claude Code local settings
+.claude/settings.local.json

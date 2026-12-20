@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P0-T3 final lean stack
+- Done: `docs/v2/STACK.md` (final tools, removals, per-component decisions), ADR-0002, PLAN.md rewritten to
+  match (8 phases, 2027-01-04 → 09-05), ARCHITECTURE.md and CLAUDE.md updated.
+- Removed from the plan: A2A, CrewAI, ChromaDB/FAISS, Redis, Groq, self-run Prometheus/Loki/Grafana, Pub/Sub,
+  dbt, Firestore, Langfuse, ADK, Agent Runtime, Inference Gateway, Cloud Run, Temporal.
+- Decisions: ADR-0002 (lean stack, no A2A, Postgres for all state).
+- Next: P1-T1 (pyproject + uv) on branch `v2/phase-1-cleanup`.
+
 ## 2026-12-16 — P0 v2 foundation
 - Done: v2 plan, architecture (8 agents, incident state machine, 16 situations), workflow, templates,
   ADR-0001, progress log, project skills, commit-msg hook that rejects AI attribution.

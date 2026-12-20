@@ -10,6 +10,7 @@ Read these before any work:
 | --- | --- |
 | `docs/v2/PLAN.md` | The v2 plan: phases, task IDs, status. **The single source of truth for what to do next.** |
 | `docs/v2/ARCHITECTURE.md` | Target architecture, the 8 agents, the incident state machine, every situation's flow |
+| `docs/v2/STACK.md` | The only tools allowed, what was removed and why, keep/rebuild/remove per component |
 | `docs/v2/WORKFLOW.md` | How a task is done here, step by step (the loop below in full) |
 | `docs/progress/LOG.md` | What happened in earlier sessions, newest first |
 | `docs/adr/` | Decisions already made. Don't reopen one without writing a new ADR that supersedes it |
@@ -50,6 +51,8 @@ Slash commands wrap this loop: `/next-task`, `/start-phase`, `/finish-phase`, `/
 - Any LLM call goes through `backend/llm.py` (later the LiteLLM gateway), never a provider SDK directly in an agent.
 - Every agent step and tool call must be traceable (OpenTelemetry span from phase 5 on).
 - Prefer deleting dead code over keeping it "just in case".
+- **Lean stack:** use only tools listed in `docs/v2/STACK.md`. A new dependency needs an ADR that updates STACK.md.
+  One tool per job: never add a second library for something the stack already does.
 
 ## Commands
 
@@ -68,13 +71,13 @@ python -m evaluation.red_team.safety_runner
 ```
 agents/          LangGraph agents (v2: commander, watcher, triage, diagnostician, strategist,
                  policy_guard, executor, verifier, scribe)
-a2a/             agent-to-agent protocol
+a2a/             removed in P1-T2 (ADR-0002)
 mcp_servers/     MCP tool servers
 backend/         FastAPI app, DB models, approvals, Alembic migrations
 rag/             incident memory
 evaluation/      evals and red-team suites
-services/        demo microservices (replaced by the OpenTelemetry Demo in phase 2)
-monitoring/      Prometheus, Loki, Grafana config
+services/        demo microservices (removed in P2-T3; OpenTelemetry Demo replaces them)
+monitoring/      Prometheus, Loki, Grafana config (removed in P2-T4; Google Cloud Observability)
 frontend/        Next.js console
 docs/            v2 plan, architecture, ADRs, task specs, progress log
 ```

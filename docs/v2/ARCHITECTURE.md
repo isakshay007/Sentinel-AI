@@ -8,23 +8,23 @@ resolved, dismissed, or handed to a human — never stuck.
 
 | Layer | Components |
 | --- | --- |
-| Interfaces | Next.js console (Cloud Run + IAP), Slack and PagerDuty, GitHub pull requests |
-| Control plane | Incident Commander (LangGraph supervisor), Postgres checkpointer, per-service locks |
-| Agents | Watcher, Triage, Diagnostician, Strategist, Policy Guard, Executor, Verifier, Scribe (A2A between them) |
+| Interfaces | Next.js console on GKE behind IAP, Slack (updates and approvals), GitHub pull requests, Sentinel MCP server |
+| Control plane | Incident Commander (LangGraph state machine), Postgres checkpointer, per-service locks, `interrupt` for approvals |
+| Agents | Watcher, Triage, Diagnostician, Strategist, Policy Guard, Executor, Verifier, Scribe (one LangGraph process; no A2A, see ADR-0002) |
 | Tools (MCP) | Telemetry (metrics, logs, traces), Kubernetes (scoped RBAC), GitOps (Argo CD pull requests), Agent Sandbox (gVisor) |
 | Target system | OpenTelemetry Demo on GKE, faults injected by Chaos Mesh |
-| Data and training | OTel Collector → Pub/Sub → BigQuery; PySpark on Dataproc Serverless; dbt; Agent Platform (Vertex AI) Pipelines; SFT + GRPO |
-| Models and serving | ML detectors (Isolation Forest, LSTM autoencoder, LightGBM, log clustering); LiteLLM gateway → fine-tuned model on vLLM, Gemini and Claude as fallback |
-| Observability and evals | OTel GenAI traces → Cloud Trace + Langfuse; Managed Prometheus; SLOs and burn-rate alerts; Evidently drift; eval suite in CI; red-team suite; Model Armor |
+| Data and training | Cloud Logging sink + metrics export → BigQuery; PySpark on Dataproc Serverless; Agent Platform (formerly Vertex AI) Pipelines; SFT + GRPO with TRL |
+| Models and serving | ML detectors (Isolation Forest, LSTM autoencoder, LightGBM, log clustering) loaded in the Watcher; LiteLLM → fine-tuned model on vLLM, Gemini, Claude as fallback |
+| Observability and evals | OpenTelemetry → Managed Prometheus, Cloud Logging, Cloud Trace (incl. GenAI agent spans); Cloud Monitoring SLOs and burn-rate alerts; Evidently drift; DeepEval suite in CI; Model Armor |
 
 ## Agents
 
 | Agent | Job | How it works | LLM? |
 | --- | --- | --- | --- |
 | Incident Commander | Runs the state machine, routes work, enforces retry limits and timeouts | LangGraph supervisor graph, Postgres checkpointer | Only to summarize |
-| Watcher | Detects anomalies, groups related alerts | ML detectors on streaming telemetry; no LLM on the hot path | No |
+| Watcher | Detects anomalies, groups related alerts | ML detectors over Managed Prometheus every 15 s; challenger detector in shadow; no LLM on the hot path | No |
 | Triage | Severity, blast radius, real or noise | Dependency graph from OTel traces, LightGBM incident-type prior, maintenance calendar | Small model |
-| Diagnostician | Root cause | Hypothesis-driven ReAct; parallel sub-investigations (metrics, logs, traces, recent changes); scripts in Agent Sandbox; RAG over past postmortems | Yes |
+| Diagnostician | Root cause | Hypothesis-driven ReAct; parallel sub-investigations (metrics, logs, traces, recent changes); scripts in Agent Sandbox; pgvector memory of past postmortems | Yes |
 | Strategist | Fix options | 2–3 plans, each with risk tier, blast radius, rollback step, verification check | Yes |
 | Policy Guard | What may run | Deterministic policy as code: freeze windows, risk tiers, rate limits, one action per service; injection check on evidence | No |
 | Executor | Applies the fix | Kubernetes API or GitOps pull request; dry-run first; idempotency keys | No |
@@ -96,10 +96,4 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 
 ## Today → v2 mapping
 
-| Today (`agents/`) | v2 |
-| --- | --- |
-| `watcher.py` + `watcher_loop.py` (thresholds + LLM) | Watcher on ML detectors; LLM removed from the hot path |
-| `diagnostician.py` (ReAct + ChromaDB) | Diagnostician v2 + Triage split out |
-| `strategist.py` (plans + approval gate) | Strategist v2; gating moves to Policy Guard |
-| `executor_crew.py` (MCP dispatch) | Executor v2 (Kubernetes / GitOps, dry-run, idempotent) |
-| — | Incident Commander, Policy Guard, Verifier, Scribe (new) |
+Per-component keep / refactor / rebuild / remove decisions are in `docs/v2/STACK.md`.

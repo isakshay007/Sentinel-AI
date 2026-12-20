@@ -67,15 +67,28 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]  # slowapi's handler is narrower than Starlette's signature
 app.add_middleware(SlowAPIMiddleware)
 
-# CORS: use CORS_ORIGINS env (comma-separated) or allow all for dev
-_cors_origins = os.getenv("CORS_ORIGINS", "*")
-origins = [o.strip() for o in _cors_origins.split(",")] if _cors_origins else ["*"]
+DEFAULT_CORS_ORIGINS = "http://localhost:3000"
+
+
+def parse_cors_origins(raw: str | None) -> list[str]:
+    """Origins allowed to call the API from a browser: the console's, listed explicitly.
+
+    A wildcard is ignored: any website an operator has open could otherwise call the approval and chaos
+    endpoints (see docs/security/THREAT_MODEL.md, T2).
+    """
+    origins = [o.strip().rstrip("/") for o in (raw or DEFAULT_CORS_ORIGINS).split(",") if o.strip()]
+    if "*" in origins:
+        log.warning("CORS_ORIGINS contains '*'; ignoring it. List the console's origin explicitly.")
+        origins = [o for o in origins if o != "*"]
+    return origins or [DEFAULT_CORS_ORIGINS]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=parse_cors_origins(os.getenv("CORS_ORIGINS")),
+    allow_credentials=False,  # the console sends no cookies or auth headers; IAP handles identity in P2-T8
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 # Register routers

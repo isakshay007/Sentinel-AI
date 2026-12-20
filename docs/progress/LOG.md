@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T6 CORS and threat model
+- Done: CORS limited to the console origin (no `*`, no credentials, GET/POST only); `docs/security/THREAT_MODEL.md`.
+- Verified: CORS preflight tests; 397 tests pass.
+- Open gaps recorded with owner tasks: API auth (P2-T8), fail-open tool risk + CLI bypass (P3), docker.sock (P2-T5).
+- Next: P1-T7 (README pass).
+
 ## 2026-12-20 — P1-T5 CI
 - Done: `.github/workflows/ci.yml` — Ruff, format, mypy, pytest with 70% coverage floor, backend image build.
 - Verified: all steps pass in a fresh clone with default dependency groups; image builds without dev tools.

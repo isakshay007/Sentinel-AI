@@ -91,7 +91,7 @@ services:
       LOKI_URL: http://loki:3100
       WATCHER_ENABLED: "1"
       WATCHER_POLL_INTERVAL: "15"
-      CORS_ORIGINS: "*"
+      CORS_ORIGINS: "http://localhost:3000"
     volumes:
       - .:/app
       - /var/run/docker.sock:/var/run/docker.sock

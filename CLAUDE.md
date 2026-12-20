@@ -13,6 +13,7 @@ Read these before any work:
 | `docs/v2/STACK.md` | The only tools allowed, what was removed and why, keep/rebuild/remove per component |
 | `docs/v2/WORKFLOW.md` | How a task is done here, step by step (the loop below in full) |
 | `docs/progress/LOG.md` | What happened in earlier sessions, newest first |
+| `docs/security/THREAT_MODEL.md` | Assets, trust boundaries, threats and which task closes each; update it when a boundary changes |
 | `docs/adr/` | Decisions already made. Don't reopen one without writing a new ADR that supersedes it |
 
 ## The working loop (summary of `docs/v2/WORKFLOW.md`)

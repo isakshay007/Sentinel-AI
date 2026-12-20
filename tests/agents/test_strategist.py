@@ -255,22 +255,12 @@ async def test_scale_service_replicas_clamped_and_scale_down_needs_approval(repl
     assert (scale["risk_level"], scale["requires_approval"]) == (risk, needs_approval)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="strategist.py:394 int(replicas) is unguarded: a non-numeric LLM value crashes the whole strategist graph",
-)
 async def test_non_numeric_replicas_does_not_crash_planning():
     plans = [plan("Plan A", action("scale_service", service=SERVICE, replicas="three"))]
     out = await strategist.rank_and_select(base_state(plans=plans))
     assert out["actions"][0]["requires_approval"] is True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="strategist.py:393 clamps replicas into a detached dict when the action has no tool_args, "
-    "so the action is executed with {} instead of the clamped replica count",
-)
 async def test_scale_without_tool_args_gets_clamped_args_attached():
     scale = action("scale_service")
     del scale["tool_args"]

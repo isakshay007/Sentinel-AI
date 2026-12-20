@@ -82,6 +82,14 @@ def execute_single_tool(tool: str, tool_args: dict) -> dict:
     try:
         result = _call_mcp_sync(server, tool, tool_args)
 
+        # The MCP helper turns transport failures into {"error": ...}, and tools report their own failures
+        # the same way (or with status=failed). Either way the action did not happen.
+        if result.get("error") or result.get("status") == "failed":
+            error = str(result.get("error") or "tool reported failure")
+            logger.error("[EXECUTOR] Tool=%s failed: %s", tool, error)
+            logger.info("[DEMO] Executor | tool=%s | status=failed | error=%s", tool, error[:80])
+            return {"status": "failed", "error": error, "result": result}
+
         # Post-step: if we just restarted Redis, also flush cache
         if tool == "restart_service" and tool_args.get("service") == "redis":
             logger.info("[EXECUTOR] Redis restart detected — running flush_cache post-step")

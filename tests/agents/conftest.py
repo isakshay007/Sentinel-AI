@@ -7,30 +7,12 @@ fixtures below replace both per module.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from types import ModuleType
 
 import pytest
 
 from tests.agents.fakes import FakeLLM, FakeMCP, LLMReply, ToolReply
-
-
-def _import_agents_without_dotenv_leak() -> None:
-    """watcher/diagnostician/strategist call ``load_dotenv()`` at import time, which copies the developer's
-    ``.env`` (e.g. SENTINEL_DEV_MODE=1, real service URLs) into ``os.environ`` for the rest of the session and
-    changes how other test packages see the app. Import them once here and undo that side effect."""
-    before = dict(os.environ)
-    import agents.diagnostician
-    import agents.strategist
-    import agents.watcher  # noqa: F401
-
-    for key in set(os.environ) - set(before):
-        del os.environ[key]
-    os.environ.update(before)
-
-
-_import_agents_without_dotenv_leak()
 
 
 @pytest.fixture

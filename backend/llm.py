@@ -1,8 +1,5 @@
-from dotenv import load_dotenv
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
-
-load_dotenv()
 
 
 def get_llm(model: str = "llama-3.1-8b-instant", temperature: float = 0.1):

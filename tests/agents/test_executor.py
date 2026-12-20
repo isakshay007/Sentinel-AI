@@ -90,24 +90,16 @@ def test_exception_from_transport_marks_tool_failed(sync_mcp):
     assert executor.execute_single_tool("scale_service", {}) == {"error": "30s timeout", "status": "failed"}
 
 
-def test_mcp_error_payload_is_currently_reported_as_completed(sync_mcp):
-    """Documents current behaviour: _call_mcp_sync swallows errors into a dict, so execute_single_tool says
-    'completed' even though the tool never ran. See the xfail below for the expected behaviour."""
-    sync_mcp({"restart_service": {"error": "Connection closed", "tool": "restart_service"}})
-    out = executor.execute_single_tool("restart_service", {"service": "user-service"})
-    assert out["status"] == "completed"
-    assert out["result"]["error"] == "Connection closed"
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="executor.py:99 returns status=completed even when the MCP call returned an error payload, "
-    "so an approved restart that never ran is shown as done",
-)
 def test_mcp_error_payload_marks_tool_failed(sync_mcp):
+    """An approved restart that never ran must not be reported as done (it would resolve the incident)."""
     sync_mcp({"restart_service": {"error": "Connection closed", "tool": "restart_service"}})
     out = executor.execute_single_tool("restart_service", {"service": "user-service"})
-    assert out["status"] == "failed"
+    assert (out["status"], out["error"]) == ("failed", "Connection closed")
+
+
+def test_tool_reported_failure_marks_tool_failed(sync_mcp):
+    sync_mcp({"scale_service": {"tool": "scale_service", "status": "failed", "error": "compose exited 1"}})
+    assert executor.execute_single_tool("scale_service", {})["status"] == "failed"
 
 
 # ── _call_mcp_sync (real helper, fake transport) ──────────────────────────────

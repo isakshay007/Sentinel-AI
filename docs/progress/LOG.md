@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T4 follow-up: bugs found by the tests
+- Fixed: executor reported failed MCP calls as completed (an approval could resolve an incident whose restart
+  never ran); strategist crashed on non-numeric replicas and dropped clamped args; agents and `backend/llm.py` no
+  longer call `load_dotenv()` at import (local backend: `uvicorn --env-file .env`; Docker already uses `env_file`).
+- Verified: 388 passed, 0 xfail, coverage 90.8%.
+- Next: P1-T5 (CI).
+
 ## 2026-12-20 — P1-T4 test suite
 - Done: 385 tests (agents, backend, MCP servers) on real Postgres 16 via Testcontainers; coverage 90.7%.
   Missing `incident_id` indexes migrated; models-vs-migrations drift test; lifespan replaces `on_event`.

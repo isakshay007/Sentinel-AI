@@ -26,8 +26,6 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from pydantic import SecretStr
 
-load_dotenv()
-
 logger = logging.getLogger(__name__)
 
 
@@ -390,8 +388,14 @@ async def rank_and_select(state: StrategistState) -> dict:
             action["requires_approval"] = False
         elif tool == "scale_service":
             # Fix 7: clamp replicas to 1-5
-            ta = action.get("tool_args", {})
-            replicas = max(1, min(5, int(ta.get("replicas", 2))))
+            ta = action.get("tool_args") or {}
+            action["tool_args"] = ta
+            try:
+                requested = int(ta.get("replicas", 2))
+            except (TypeError, ValueError):
+                logger.warning("[STRATEGIST] Non-numeric replicas %r for %s; using 2", ta.get("replicas"), service)
+                requested = 2
+            replicas = max(1, min(5, requested))
             ta["replicas"] = replicas
             action["risk_level"] = "safe" if replicas > 2 else "risky"
             action["requires_approval"] = replicas <= 2

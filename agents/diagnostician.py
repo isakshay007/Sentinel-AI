@@ -29,8 +29,6 @@ from pydantic import SecretStr
 
 from rag.chroma_store import IncidentKnowledgeBase
 
-load_dotenv()
-
 logger = logging.getLogger(__name__)
 
 

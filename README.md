@@ -237,7 +237,7 @@ This starts **12 containers**: PostgreSQL, Redis, 3 microservices, backend, fron
 ```bash
 # Terminal 1: Backend (migrations run automatically on startup)
 uv sync                                  # installs Python 3.11 deps from uv.lock
-uv run uvicorn backend.main:app --reload --port 8000
+uv run uvicorn backend.main:app --reload --port 8000 --env-file .env
 
 # Terminal 2: Frontend
 cd frontend && npm install && npm run dev

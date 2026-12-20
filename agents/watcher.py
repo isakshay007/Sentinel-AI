@@ -25,8 +25,6 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from pydantic import SecretStr
 
-load_dotenv()
-
 logger = logging.getLogger(__name__)
 
 

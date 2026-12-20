@@ -526,10 +526,12 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
             diagnosis["root_cause_category"] = "error_rate_spike"
         # keep LLM's label only if no metric evidence overrides it
 
+        rc = str(diagnosis.get("root_cause", "?"))[:120]
         logger.info("[DIAGNOSTICIAN] Root cause: category=%s confidence=%.2f summary=%s",
                     diagnosis.get("root_cause_category", "?"),
                     float(diagnosis.get("confidence", 0)),
-                    str(diagnosis.get("root_cause", "?"))[:200])
+                    rc)
+        logger.info("[DEMO] Diagnostician done | root_cause=%s | confidence=%.2f", rc, float(diagnosis.get("confidence", 0)))
         reasoning_chain.append({
             "step": "produce_diagnosis",
             "root_cause": diagnosis.get("root_cause", "?"),

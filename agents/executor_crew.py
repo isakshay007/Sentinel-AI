@@ -92,9 +92,11 @@ def execute_single_tool(tool: str, tool_args: dict) -> dict:
                 }
 
         logger.info("[EXECUTOR] Tool=%s completed success=%s", tool, "completed")
+        logger.info("[DEMO] Executor | tool=%s | status=completed", tool)
         return {"status": "completed", "result": result}
     except Exception as e:
         logger.error("[EXECUTOR] Tool=%s completed success=%s error=%s", tool, "failed", e)
+        logger.info("[DEMO] Executor | tool=%s | status=failed | error=%s", tool, str(e)[:80])
         return {"error": str(e), "status": "failed"}
 
 

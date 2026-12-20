@@ -16,7 +16,7 @@
 
 ---
 
-SentinelAI is an autonomous DevOps incident response platform that **monitors**, **diagnoses**, **plans**, and **remediates** infrastructure failures in real-time — without human intervention for safe actions, and with human-in-the-loop approval for risky ones.
+SentinelAI is an autonomous DevOps incident response platform that **monitors**, **diagnoses**, **plans**, and **remediates** infrastructure failures in real-time — without human intervention for safe actions, and with human-in-the-loop approval for risky ones. The stack combines LangGraph agents, MCP tool servers, and a PostgreSQL-backed approval/audit pipe so every decision is traceable.
 
 Built on a **multi-agent architecture** using LangGraph state machines, it coordinates four specialized AI agents that communicate through the **A2A (Agent-to-Agent) Protocol** and interact with live infrastructure through **Model Context Protocol (MCP)** tool servers.
 

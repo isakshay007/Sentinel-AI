@@ -107,6 +107,7 @@ def add_approval_request(
         db.commit()
         db.refresh(row)
         logger.info("Approval created: %s (incident=%s)", action[:50], (incident_id or "N/A")[:8])
+        logger.info("[DEMO] Approval created | tool=%s | service=%s | incident_id=%s", tool, service, (incident_id or "N/A")[:8])
         return _row_to_request(row)
     finally:
         db.close()
@@ -310,8 +311,10 @@ def approve_action(request: Request, action_id: str, decision: Optional[Approval
         emit_incident_event(incident_id or None, "approval", {"action_id": action_id, "status": "approved", "tool": req.tool})
 
         logger.info("[APPROVAL] Execution result: tool=%s success=%s", req.tool, exec_out.get("status", "unknown"))
+        logger.info("[DEMO] Executor ran | tool=%s | status=%s | incident_resolved=%s", req.tool, exec_out.get("status", "unknown"), will_resolve and incident_resolved)
         if will_resolve and incident_id and exec_out.get("status") == "completed":
             logger.info("[APPROVAL] All approvals done for incident=%s, marking resolved", incident_id[:12])
+            logger.info("[DEMO] Incident resolved | incident_id=%s", incident_id[:12])
 
     except Exception as e:
         execution_result = {"error": str(e), "status": "failed"}

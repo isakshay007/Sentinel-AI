@@ -44,9 +44,9 @@ export default function RootLayout({
                 <TerminalWindowsProvider>
                   <div className="flex min-h-screen">
                     <Sidebar />
-                    <div className="flex-1 flex flex-col min-w-0 ml-[230px]">
+                    <div className="flex-1 flex flex-col min-w-0">
                       <Header />
-                      <main className="flex-1 px-5 py-4 overflow-auto">{children}</main>
+                      <main className="flex-1 pl-2 pr-4 py-4 overflow-auto max-w-full">{children}</main>
                     </div>
                   </div>
                   <InjectFaultDialog />

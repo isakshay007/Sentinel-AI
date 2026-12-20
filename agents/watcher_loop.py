@@ -18,6 +18,7 @@ Changes from original:
 import asyncio
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from typing import Dict, Optional, Set
 
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 POLL_INTERVAL = int(os.getenv("WATCHER_POLL_INTERVAL", "15"))  # seconds
 INITIAL_DELAY = 15  # brief wait for Prometheus to have data after startup
+STARTUP_GRACE_SECONDS = int(os.getenv("WATCHER_STARTUP_GRACE", "90"))  # ignore liveness failures for N sec after loop start
 CONSECUTIVE_THRESHOLD = 2  # require N consecutive anomalous checks before alerting
 VERIFICATION_CHECKS = 3
 HEALTHY_RESOLVE_STREAK = 3  # consecutive healthy polls before auto-resolving
@@ -49,12 +51,12 @@ DEPENDENCIES: Dict[str, list[str]] = {
     "user-service": ["redis"],
 }
 
-# Ports for direct HTTP health checks (catches dead containers that
-# stop emitting Prometheus metrics, so check_anomalies returns None)
+# Ports for direct HTTP health checks (must match each service's EXPOSE/listen port)
+# api-gateway listens on 8003 per docker-compose / services/api-gateway
 SERVICE_PORTS: Dict[str, int] = {
     "user-service": 8001,
     "payment-service": 8002,
-    "api-gateway": 8000,
+    "api-gateway": 8003,
 }
 
 
@@ -130,6 +132,7 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
     )
 
     logger.info("WatcherLoop: starting full pipeline for service=%s", service)
+    logger.info("[DEMO] Pipeline started | service=%s | reason=%s", service, anomaly.get("worst_severity", "anomaly"))
 
     result = await full_pipeline(service, None, detection_context=anomaly)
     watcher = result.get("watcher", {}) or {}
@@ -144,6 +147,8 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
         return
 
     incident_id_for_log = watcher.get("incident_id") or (strat.get("incident_id") if strat else None)
+    if incident_id_for_log:
+        logger.info("[DEMO] Watcher | incident_id=%s | severity=%s", incident_id_for_log[:8], watcher.get("severity", "?"))
 
     # Persist diagnostician if we got a diagnosis
     if diag:
@@ -198,6 +203,8 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
         final_status,
         pending_count,
     )
+    short_id = (incident_id_for_log or "")[:8]
+    logger.info("[DEMO] Pipeline done | incident_id=%s | status=%s | pending_approvals=%s", short_id, final_status, pending_count)
 
 
 def get_open_incident_for_service(service: str) -> Optional[Incident]:
@@ -263,11 +270,13 @@ async def watcher_loop() -> None:
     the full agent pipeline when anomalies persist.
     """
     global _last_check
+    _loop_start = time.monotonic()
 
     logger.info(
-        "WatcherLoop starting with POLL_INTERVAL=%ss, services=%s",
+        "WatcherLoop starting with POLL_INTERVAL=%ss, services=%s, startup_grace=%ss",
         POLL_INTERVAL,
         ", ".join(SERVICES),
+        STARTUP_GRACE_SECONDS,
     )
 
     await asyncio.sleep(INITIAL_DELAY)
@@ -287,6 +296,13 @@ async def watcher_loop() -> None:
             # ------------------------------------------------------------------
             liveness_fail = await _check_service_liveness(service)
             if liveness_fail is not None:
+                # During startup grace, do not trigger pipeline (services may not be ready yet)
+                if (time.monotonic() - _loop_start) < STARTUP_GRACE_SECONDS:
+                    logger.debug(
+                        "[WATCHER_LOOP] %s health check failed — inside startup grace, skipping",
+                        service,
+                    )
+                    continue
                 logger.warning(
                     "[WATCHER_LOOP] %s FAILED health check — treating as critical",
                     service,

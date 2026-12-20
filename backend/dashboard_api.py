@@ -533,6 +533,7 @@ async def inject_fault(body: dict):
     intensity = int(body.get("intensity", 90))
     duration = int(body.get("duration", 120))
     logger.info("[CHAOS] Injecting fault: target=%s type=%s intensity=%s duration=%s", target, fault_type, intensity, duration)
+    logger.info("[DEMO] Chaos injected | target=%s | type=%s", target, fault_type)
 
     result: dict
 

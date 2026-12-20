@@ -422,8 +422,11 @@ async def approval_gate(state: StrategistState) -> dict:
                 "approved_at": datetime.now(timezone.utc).isoformat(),
             })
 
-    logger.info("[STRATEGIST] Safe actions (auto-execute): %s", [a.get("tool", "?") for a in approved])
-    logger.info("[STRATEGIST] Risky actions (need approval): %s", [a.get("tool", "?") for a in pending])
+    safe_tools = [a.get("tool", "?") for a in approved]
+    pending_tools = [a.get("tool", "?") for a in pending]
+    logger.info("[STRATEGIST] Safe actions (auto-execute): %s", safe_tools)
+    logger.info("[STRATEGIST] Risky actions (need approval): %s", pending_tools)
+    logger.info("[DEMO] Strategist done | auto_execute=%s | need_approval=%s", safe_tools, pending_tools)
     return {
         "approved_actions": approved,
         "pending_actions": pending,

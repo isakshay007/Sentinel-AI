@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T5 CI
+- Done: `.github/workflows/ci.yml` — Ruff, format, mypy, pytest with 70% coverage floor, backend image build.
+- Verified: all steps pass in a fresh clone with default dependency groups; image builds without dev tools.
+- Pending: first run on GitHub after the user pushes; branch protection is the user's setting.
+- Next: P1-T6 (CORS, threat model).
+
 ## 2026-12-20 — P1-T4 follow-up: bugs found by the tests
 - Fixed: executor reported failed MCP calls as completed (an approval could resolve an incident whose restart
   never ran); strategist crashed on non-numeric replicas and dropped clamped args; agents and `backend/llm.py` no

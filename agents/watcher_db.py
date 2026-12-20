@@ -5,14 +5,13 @@ Runs the watcher and stores all results in PostgreSQL.
 
 import asyncio
 import json
-from datetime import datetime, timezone
 
 from agents.watcher import run_watcher
 from backend.database import SessionLocal
-from backend.models import Incident, AgentDecision, AuditLog
+from backend.models import AgentDecision, AuditLog, Incident
 
 
-def persist_watcher_result(result: dict, service: str, scenario: str = None) -> None:
+def persist_watcher_result(result: dict, service: str, scenario: str | None = None) -> None:
     """Persist watcher result to DB (incident, decision, audits). Used by API pipeline."""
     db = SessionLocal()
     try:
@@ -20,11 +19,13 @@ def persist_watcher_result(result: dict, service: str, scenario: str = None) -> 
             incident_id=result.get("incident_id"),
             agent_name="watcher",
             decision_type="detect",
-            reasoning=json.dumps({
-                "analysis": result.get("analysis"),
-                "summary": result.get("summary"),
-                "severity": result.get("severity"),
-            }),
+            reasoning=json.dumps(
+                {
+                    "analysis": result.get("analysis"),
+                    "summary": result.get("summary"),
+                    "severity": result.get("severity"),
+                }
+            ),
             confidence=result.get("confidence", 0.0),
             tool_calls=result.get("tool_calls", []),
         )
@@ -79,14 +80,14 @@ def persist_watcher_result(result: dict, service: str, scenario: str = None) -> 
 
         db.commit()
 
-    except Exception as e:
+    except Exception:
         db.rollback()
         raise
     finally:
         db.close()
 
 
-async def run_and_persist(service: str, scenario: str = None) -> dict:
+async def run_and_persist(service: str, scenario: str | None = None) -> dict:
     result = await run_watcher(service, scenario)
     try:
         persist_watcher_result(result, service, scenario)

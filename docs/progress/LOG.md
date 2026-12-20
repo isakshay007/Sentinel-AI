@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T3 Ruff, mypy, pre-commit
+- Done: Ruff (478 → 0) and mypy (82 → 0) clean; pre-commit via `.githooks/pre-commit`; models typed with `Mapped[]`.
+- Fixed along the way: dropped asyncio task references (5), blocking subprocess in the event loop, silent excepts,
+  unchecked MCP content blocks, `None` state fields in the watcher.
+- Verified: `alembic check` unchanged before/after; backend boots; approval flow works on Postgres 16.
+- Found: 4 `incident_id` indexes declared in models but never migrated → P1-T4.
+- Next: P1-T4 (tests with Testcontainers).
+
 ## 2026-12-20 — P1-T2 remove dead weight
 - Done: removed `a2a/`, Render/Railway configs, empty `DEPLOY.md`, root LLM scripts; untracked the ChromaDB
   index and DeepEval telemetry; renamed `executor_crew.py` → `executor.py`.

@@ -17,19 +17,18 @@ import json
 import logging
 import subprocess
 import time
-from typing import Optional
 
-import docker
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+import docker
 from backend import prometheus_client
 
 logger = logging.getLogger(__name__)
 
 mcp = FastMCP("SentinelAI-Infra")
 
-_docker_client: Optional[docker.DockerClient] = None
+_docker_client: docker.DockerClient | None = None
 
 SERVICE_PORTS = {
     "user-service": 8001,
@@ -97,8 +96,8 @@ def restart_service(service: str, reason: str = "") -> str:
                 resp = httpx.get(url, timeout=5.0)
                 if resp.status_code == 200:
                     break
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Waiting for %s to come back: %s", service, exc)
             time.sleep(1)
 
     downtime = round(time.time() - start, 1)
@@ -142,8 +141,8 @@ def scale_service(service: str, replicas: int, reason: str = "") -> str:
     risk = "safe" if direction == "up" else "risky"
 
     try:
-        subprocess.run(
-            ["docker-compose", "up", "-d", "--scale", f"{service}={replicas}", "--no-recreate"],
+        subprocess.run(  # noqa: S603 - fixed argv; replaced by the K8s MCP server in P2-T5
+            ["docker-compose", "up", "-d", "--scale", f"{service}={replicas}", "--no-recreate"],  # noqa: S607
             check=True,
         )
     except subprocess.CalledProcessError as e:

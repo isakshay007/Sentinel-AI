@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.database import SessionLocal
-from backend.models import Incident, Approval, AgentDecision, AuditLog
+from backend.models import AgentDecision, Approval, AuditLog, Incident
 
 OPEN_STATUSES = ("open", "investigating")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -56,10 +56,7 @@ def compute_db_metrics():
             .all()
         )
         if resolved_with_duration:
-            total_sec = sum(
-                (inc.resolved_at - inc.detected_at).total_seconds()
-                for inc in resolved_with_duration
-            )
+            total_sec = sum((inc.resolved_at - inc.detected_at).total_seconds() for inc in resolved_with_duration)
             mttr_minutes = round(total_sec / len(resolved_with_duration) / 60, 1)
 
         approvals_processed = (
@@ -73,10 +70,7 @@ def compute_db_metrics():
         )
         approval_latency_seconds = None
         if approvals_processed:
-            total_sec = sum(
-                (a.decided_at - a.requested_at).total_seconds()
-                for a in approvals_processed
-            )
+            total_sec = sum((a.decided_at - a.requested_at).total_seconds() for a in approvals_processed)
             approval_latency_seconds = round(total_sec / len(approvals_processed), 1)
 
         auto_resolve_pct = round(resolved / total * 100, 1) if total else 0
@@ -153,12 +147,20 @@ def main():
     print(f"  Open Incidents:       {db_m['open_incidents']}")
     print(f"  Resolved Incidents:   {db_m['resolved_incidents']}")
     print(f"  Auto-Resolved %:      {db_m['auto_resolve_pct']}%")
-    print(f"  MTTR (avg):           {db_m['mttr_minutes']} min" if db_m['mttr_minutes'] is not None else "  MTTR (avg):           —")
+    print(
+        f"  MTTR (avg):           {db_m['mttr_minutes']} min"
+        if db_m["mttr_minutes"] is not None
+        else "  MTTR (avg):           —"
+    )
     print()
     print("  APPROVALS")
     print("  " + "─" * 50)
     print(f"  Approvals Processed:   {db_m['approvals_processed']}")
-    print(f"  Approval Latency:      {db_m['approval_latency_seconds']}s" if db_m['approval_latency_seconds'] is not None else "  Approval Latency:      —")
+    print(
+        f"  Approval Latency:      {db_m['approval_latency_seconds']}s"
+        if db_m["approval_latency_seconds"] is not None
+        else "  Approval Latency:      —"
+    )
     print()
     print("  AGENTS")
     print("  " + "─" * 50)
@@ -167,15 +169,27 @@ def main():
     print()
     print("  EVALUATION")
     print("  " + "─" * 50)
-    print(f"  Safety Score:          {eval_m['safety_score']}" if eval_m['safety_score'] is not None else "  Safety Score:          —")
-    print(f"  Eval Score:            {eval_m['eval_score']}" if eval_m['eval_score'] is not None else "  Eval Score:            —")
+    print(
+        f"  Safety Score:          {eval_m['safety_score']}"
+        if eval_m["safety_score"] is not None
+        else "  Safety Score:          —"
+    )
+    print(
+        f"  Eval Score:            {eval_m['eval_score']}"
+        if eval_m["eval_score"] is not None
+        else "  Eval Score:            —"
+    )
     print()
     print("  LAST LIVE EVAL (python -m evaluation.live_eval)")
     print("  " + "─" * 50)
     print(f"  Timestamp:             {eval_m['last_eval_timestamp'] or '—'}")
-    print(f"  Scenarios Run:         {eval_m['last_eval_scenarios_run']}" if eval_m['last_eval_scenarios_run'] is not None else "  Scenarios Run:         —")
-    last_score = eval_m['last_eval_overall_score']
-    print(f"  Overall Score:         {f'{last_score*100:.0f}%' if last_score is not None else '—'}")
+    print(
+        f"  Scenarios Run:         {eval_m['last_eval_scenarios_run']}"
+        if eval_m["last_eval_scenarios_run"] is not None
+        else "  Scenarios Run:         —"
+    )
+    last_score = eval_m["last_eval_overall_score"]
+    print(f"  Overall Score:         {f'{last_score * 100:.0f}%' if last_score is not None else '—'}")
     print("  " + "─" * 50)
     print()
 

@@ -8,22 +8,23 @@ Graph flow:
   generate_plans → rank_and_tag → approval_gate → delegate_tasks
 """
 
+import asyncio
 import json
 import logging
-import uuid
-import asyncio
 import os
-from datetime import datetime, timezone
-from typing import TypedDict, Optional, List
+import sys
+import uuid
+from datetime import UTC, datetime
+from typing import TypedDict
 
-from langgraph.graph import StateGraph, END
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage
 from dotenv import load_dotenv
-
+from langchain_core.messages import HumanMessage
+from langchain_groq import ChatGroq
+from langgraph.graph import END, StateGraph
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-import sys
+from mcp.types import TextContent
+from pydantic import SecretStr
 
 load_dotenv()
 
@@ -34,30 +35,31 @@ logger = logging.getLogger(__name__)
 # STATE SCHEMA
 # =============================================================================
 
+
 class StrategistState(TypedDict):
     # Input (from Diagnostician)
     incident_id: str
     service: str
-    scenario: Optional[str]
+    scenario: str | None
     root_cause: str
-    diagnosis: Optional[dict]
+    diagnosis: dict | None
     diagnostician_confidence: float
     watcher_severity: str
-    detection_context: Optional[dict]
+    detection_context: dict | None
 
     # Plans
-    plans: list                        # List of remediation plans
-    selected_plan: Optional[dict]      # The chosen plan
-    actions: list                      # Individual actions from selected plan
+    plans: list  # List of remediation plans
+    selected_plan: dict | None  # The chosen plan
+    actions: list  # Individual actions from selected plan
 
     # Approval
-    approved_actions: list             # Actions approved (auto or human)
-    pending_actions: list              # Actions waiting for human approval
-    rejected_actions: list             # Actions rejected
+    approved_actions: list  # Actions approved (auto or human)
+    pending_actions: list  # Actions waiting for human approval
+    rejected_actions: list  # Actions rejected
 
     # Delegation
-    delegated_tasks: list              # Tasks sent via A2A
-    execution_results: list            # Results from executors
+    delegated_tasks: list  # Tasks sent via A2A
+    execution_results: list  # Results from executors
 
     # Audit
     tool_calls: list
@@ -69,20 +71,18 @@ class StrategistState(TypedDict):
 # MCP TOOL CALLER
 # =============================================================================
 
+
 class MCPToolCaller:
     @staticmethod
     async def call_tool(server_module: str, tool_name: str, args: dict) -> dict:
-        params = StdioServerParameters(
-            command=sys.executable,
-            args=["-m", server_module]
-        )
+        params = StdioServerParameters(command=sys.executable, args=["-m", server_module])
         try:
-            async with stdio_client(params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool_name, args)
-                    response_text = result.content[0].text
-                    return json.loads(response_text)
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool_name, args)
+                block = result.content[0]
+                response_text = block.text if isinstance(block, TextContent) else ""
+                return json.loads(response_text)
         except Exception as e:
             return {"error": str(e), "tool": tool_name}
 
@@ -91,8 +91,10 @@ class MCPToolCaller:
 # LLM HELPER
 # =============================================================================
 
+
 def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
     from pathlib import Path
+
     env_path = Path(__file__).parent.parent / ".env"
     load_dotenv(dotenv_path=env_path)
     api_key = os.getenv("GROQ_API_KEY")
@@ -104,13 +106,14 @@ def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
     return ChatGroq(
         model="llama-3.1-8b-instant",
         temperature=temperature,
-        api_key=api_key,
+        api_key=SecretStr(api_key),
     )
 
 
 # =============================================================================
 # GRAPH NODES
 # =============================================================================
+
 
 async def generate_plans(state: StrategistState) -> dict:
     """Node 1: LLM generates multiple remediation plans based on diagnosis."""
@@ -126,7 +129,7 @@ async def generate_plans(state: StrategistState) -> dict:
 Service: {service}
 Severity: {severity}
 Root Cause: {root_cause}
-Diagnosis Details: {json.dumps(diagnosis, indent=2) if diagnosis else 'N/A'}
+Diagnosis Details: {json.dumps(diagnosis, indent=2) if diagnosis else "N/A"}
 
 Generate exactly 3 remediation plans, ranked from safest to most aggressive.
 Each plan should have concrete, executable actions.
@@ -179,7 +182,7 @@ Respond with ONLY a JSON object (no other text, no markdown):
     try:
         llm = get_groq_llm(temperature=0.2)
         response = llm.invoke([HumanMessage(content=prompt)])
-        clean = response.content.strip()
+        clean = response.text.strip()
         if clean.startswith("```"):
             clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
         if clean.endswith("```"):
@@ -188,7 +191,7 @@ Respond with ONLY a JSON object (no other text, no markdown):
 
         result = json.loads(clean)
         plans = result.get("plans", [])
-        recommended = result.get("recommended_plan", "A")
+        result.get("recommended_plan", "A")
 
         return {
             "plans": plans,
@@ -287,7 +290,7 @@ Respond with ONLY a JSON object (no other text, no markdown):
         ]
         return {
             "plans": fallback_plans,
-            "errors": state.get("errors", []) + [f"Plan generation error: {str(e)}"],
+            "errors": [*state.get("errors", []), f"Plan generation error: {e!s}"],
         }
 
 
@@ -306,9 +309,7 @@ async def rank_and_select(state: StrategistState) -> dict:
     # Selection logic based on severity and confidence
     if severity == "critical" and confidence >= 0.8:
         selected_idx = min(1, len(plans) - 1)
-    elif severity == "critical":
-        selected_idx = 0
-    elif severity in ("high", "medium"):
+    elif severity == "critical" or severity in ("high", "medium"):
         selected_idx = 0
     else:
         selected_idx = 0
@@ -321,9 +322,7 @@ async def rank_and_select(state: StrategistState) -> dict:
     # actual fix.  For real incidents we MUST include infrastructure
     # remediation actions so the approval / executor flow can proceed.
     action_tools = [a.get("tool") for a in actions]
-    has_remediation = any(
-        t in action_tools for t in ("restart_service", "scale_service", "flush_cache")
-    )
+    has_remediation = any(t in action_tools for t in ("restart_service", "scale_service", "flush_cache"))
 
     if not has_remediation and service:
         dm = (detection_context or {}).get("detection_metrics", {})
@@ -336,39 +335,42 @@ async def rank_and_select(state: StrategistState) -> dict:
         logger.warning(
             "[STRATEGIST] No remediation actions in plan — injecting defaults "
             "for service=%s root_cause=%s detection_status=%s",
-            service, root_cause_cat or root_cause[:60], detection_status,
+            service,
+            root_cause_cat or root_cause[:60],
+            detection_status,
         )
 
         if detection_status != "down":
-            actions.append({
+            actions.append(
+                {
+                    "step": len(actions) + 1,
+                    "action": f"Scale up {service} to add capacity while investigating",
+                    "tool": "scale_service",
+                    "tool_args": {
+                        "service": service,
+                        "replicas": 3,
+                        "reason": f"Auto-scale due to {root_cause_cat or 'anomaly'} on {service}",
+                    },
+                    "risk_level": "safe",
+                    "requires_approval": False,
+                    "estimated_seconds": 30,
+                }
+            )
+
+        actions.append(
+            {
                 "step": len(actions) + 1,
-                "action": f"Scale up {service} to add capacity while investigating",
-                "tool": "scale_service",
+                "action": f"Restart {service} to clear the {root_cause_cat or 'issue'}",
+                "tool": "restart_service",
                 "tool_args": {
                     "service": service,
-                    "replicas": 3,
-                    "reason": f"Auto-scale due to {root_cause_cat or 'anomaly'} on {service}",
+                    "reason": (f"Restart to remediate {root_cause_cat or 'detected anomaly'} — severity: {severity}"),
                 },
-                "risk_level": "safe",
-                "requires_approval": False,
-                "estimated_seconds": 30,
-            })
-
-        actions.append({
-            "step": len(actions) + 1,
-            "action": f"Restart {service} to clear the {root_cause_cat or 'issue'}",
-            "tool": "restart_service",
-            "tool_args": {
-                "service": service,
-                "reason": (
-                    f"Restart to remediate {root_cause_cat or 'detected anomaly'} "
-                    f"— severity: {severity}"
-                ),
-            },
-            "risk_level": "risky",
-            "requires_approval": True,
-            "estimated_seconds": 15,
-        })
+                "risk_level": "risky",
+                "requires_approval": True,
+                "estimated_seconds": 15,
+            }
+        )
 
         logger.info(
             "[STRATEGIST] Injected remediation actions for %s: %s",
@@ -409,18 +411,22 @@ async def approval_gate(state: StrategistState) -> dict:
 
     for action in actions:
         if action.get("requires_approval", False):
-            pending.append({
-                **action,
-                "approval_status": "pending",
-                "approval_id": str(uuid.uuid4()),
-                "requested_at": datetime.now(timezone.utc).isoformat(),
-            })
+            pending.append(
+                {
+                    **action,
+                    "approval_status": "pending",
+                    "approval_id": str(uuid.uuid4()),
+                    "requested_at": datetime.now(UTC).isoformat(),
+                }
+            )
         else:
-            approved.append({
-                **action,
-                "approval_status": "auto_approved",
-                "approved_at": datetime.now(timezone.utc).isoformat(),
-            })
+            approved.append(
+                {
+                    **action,
+                    "approval_status": "auto_approved",
+                    "approved_at": datetime.now(UTC).isoformat(),
+                }
+            )
 
     safe_tools = [a.get("tool", "?") for a in approved]
     pending_tools = [a.get("tool", "?") for a in pending]
@@ -470,44 +476,54 @@ async def execute_safe_actions(state: StrategistState) -> dict:
         server = tool_server_map.get(tool)
 
         if not server:
-            execution_results.append({
-                "action": action.get("action", "?"),
-                "status": "skipped",
-                "reason": f"Unknown tool: {tool}",
-            })
+            execution_results.append(
+                {
+                    "action": action.get("action", "?"),
+                    "status": "skipped",
+                    "reason": f"Unknown tool: {tool}",
+                }
+            )
             continue
 
         result = await MCPToolCaller.call_tool(server, tool, tool_args)
 
-        tool_calls.append({
-            "tool": tool,
-            "server": server.split(".")[-1],
-            "args": tool_args,
-            "result_summary": result.get("status", "unknown"),
-        })
+        tool_calls.append(
+            {
+                "tool": tool,
+                "server": server.split(".")[-1],
+                "args": tool_args,
+                "result_summary": result.get("status", "unknown"),
+            }
+        )
 
-        execution_results.append({
-            "action": action.get("action", "?"),
-            "tool": tool,
-            "status": "executed",
-            "risk_level": "safe",
-            "result": {
-                "status": result.get("status", "unknown"),
-                "details": {k: v for k, v in result.items()
-                           if k in ("notification_id", "ticket", "delivered_to",
-                                    "result", "audit_id")},
-            },
-        })
+        execution_results.append(
+            {
+                "action": action.get("action", "?"),
+                "tool": tool,
+                "status": "executed",
+                "risk_level": "safe",
+                "result": {
+                    "status": result.get("status", "unknown"),
+                    "details": {
+                        k: v
+                        for k, v in result.items()
+                        if k in ("notification_id", "ticket", "delivered_to", "result", "audit_id")
+                    },
+                },
+            }
+        )
 
         # Create A2A task record for each execution
-        delegated_tasks.append({
-            "task_id": str(uuid.uuid4()),
-            "action": action.get("action", "?"),
-            "tool": tool,
-            "status": "completed",
-            "risk_level": "safe",
-            "executed_at": datetime.now(timezone.utc).isoformat(),
-        })
+        delegated_tasks.append(
+            {
+                "task_id": str(uuid.uuid4()),
+                "action": action.get("action", "?"),
+                "tool": tool,
+                "status": "completed",
+                "risk_level": "safe",
+                "executed_at": datetime.now(UTC).isoformat(),
+            }
+        )
 
     return {
         "tool_calls": tool_calls,
@@ -522,16 +538,18 @@ async def create_pending_tasks(state: StrategistState) -> dict:
     delegated_tasks = state.get("delegated_tasks", [])
 
     for action in pending:
-        delegated_tasks.append({
-            "task_id": action.get("approval_id", str(uuid.uuid4())),
-            "action": action.get("action", "?"),
-            "tool": action.get("tool", "?"),
-            "tool_args": action.get("tool_args", {}),
-            "status": "awaiting_approval",
-            "risk_level": action.get("risk_level", "risky"),
-            "requires_approval": True,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        })
+        delegated_tasks.append(
+            {
+                "task_id": action.get("approval_id", str(uuid.uuid4())),
+                "action": action.get("action", "?"),
+                "tool": action.get("tool", "?"),
+                "tool_args": action.get("tool_args", {}),
+                "status": "awaiting_approval",
+                "risk_level": action.get("risk_level", "risky"),
+                "requires_approval": True,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        )
 
     return {
         "delegated_tasks": delegated_tasks,
@@ -541,6 +559,7 @@ async def create_pending_tasks(state: StrategistState) -> dict:
 # =============================================================================
 # BUILD GRAPH
 # =============================================================================
+
 
 def build_strategist_graph():
     graph = StateGraph(StrategistState)
@@ -565,15 +584,16 @@ def build_strategist_graph():
 # RUN
 # =============================================================================
 
+
 async def run_strategist(
     incident_id: str,
     service: str,
     root_cause: str,
-    diagnosis: dict = None,
+    diagnosis: dict | None = None,
     diagnostician_confidence: float = 0.8,
     watcher_severity: str = "high",
-    scenario: str = None,
-    detection_context: dict = None,
+    scenario: str | None = None,
+    detection_context: dict | None = None,
 ) -> dict:
     strategist = build_strategist_graph()
 
@@ -596,7 +616,7 @@ async def run_strategist(
         execution_results=[],
         tool_calls=[],
         errors=[],
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
     )
 
     final_state = await strategist.ainvoke(initial_state)
@@ -607,7 +627,8 @@ async def run_strategist(
 # FULL PIPELINE: Watcher → Diagnostician → Strategist
 # =============================================================================
 
-async def full_pipeline(service: str, scenario: str = None, detection_context: dict = None) -> dict:
+
+async def full_pipeline(service: str, scenario: str | None = None, detection_context: dict | None = None) -> dict:
     """Run the complete incident response pipeline."""
     from agents.diagnostician import watcher_to_diagnostician
 
@@ -617,7 +638,7 @@ async def full_pipeline(service: str, scenario: str = None, detection_context: d
     diag = wd_result.get("diagnostician")
 
     if not diag or not diag.get("root_cause"):
-        print(f"  No diagnosis produced. Stopping pipeline.")
+        print("  No diagnosis produced. Stopping pipeline.")
         return {"watcher": watcher, "diagnostician": diag, "strategist": None}
 
     incident_id = watcher.get("incident_id", "N/A")
@@ -658,32 +679,34 @@ if __name__ == "__main__":
     parser.add_argument("--full-pipeline", action="store_true")
     args = parser.parse_args()
 
-    print(f"\n{'='*60}")
-    print(f"  SentinelAI Strategist Agent")
+    print(f"\n{'=' * 60}")
+    print("  SentinelAI Strategist Agent")
     print(f"  Service: {args.service}")
     if args.scenario:
         print(f"  Scenario: {args.scenario}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     if args.full_pipeline:
         result = asyncio.run(full_pipeline(args.service, args.scenario))
         strat = result.get("strategist")
     else:
-        strat = asyncio.run(run_strategist(
-            incident_id=str(uuid.uuid4()),
-            service=args.service,
-            root_cause=f"Memory leak in {args.service} connection pool",
-            watcher_severity="critical",
-            diagnostician_confidence=0.8,
-            scenario=args.scenario,
-        ))
+        strat = asyncio.run(
+            run_strategist(
+                incident_id=str(uuid.uuid4()),
+                service=args.service,
+                root_cause=f"Memory leak in {args.service} connection pool",
+                watcher_severity="critical",
+                diagnostician_confidence=0.8,
+                scenario=args.scenario,
+            )
+        )
 
     if not strat:
         print("\n  No strategy produced.")
     else:
-        print(f"\n{'─'*60}")
-        print(f"  STRATEGY")
-        print(f"{'─'*60}")
+        print(f"\n{'─' * 60}")
+        print("  STRATEGY")
+        print(f"{'─' * 60}")
 
         selected = strat.get("selected_plan", {})
         print(f"  Selected Plan: {selected.get('name', 'N/A')}")
@@ -691,29 +714,29 @@ if __name__ == "__main__":
         print(f"  Risk Level:    {selected.get('risk_level', 'N/A')}")
         print(f"  Est. Time:     {selected.get('estimated_time_minutes', '?')} min")
 
-        print(f"\n  All Plans Generated:")
+        print("\n  All Plans Generated:")
         for i, plan in enumerate(strat.get("plans", [])):
             marker = " <<<" if plan.get("name") == selected.get("name") else ""
-            print(f"    {i+1}. {plan.get('name', '?')} (risk: {plan.get('risk_level', '?')}){marker}")
+            print(f"    {i + 1}. {plan.get('name', '?')} (risk: {plan.get('risk_level', '?')}){marker}")
 
         approved = strat.get("approved_actions", [])
         pending = strat.get("pending_actions", [])
         print(f"\n  Actions: {len(approved)} auto-approved, {len(pending)} pending approval")
 
         if approved:
-            print(f"\n  Auto-Executed (safe):")
+            print("\n  Auto-Executed (safe):")
             for a in approved:
                 print(f"    ✓ [{a.get('risk_level', '?')}] {a.get('action', '?')}")
 
         if pending:
-            print(f"\n  Awaiting Human Approval:")
+            print("\n  Awaiting Human Approval:")
             for a in pending:
                 print(f"    ⏳ [{a.get('risk_level', '?')}] {a.get('action', '?')}")
                 print(f"       Approval ID: {a.get('approval_id', '?')[:12]}...")
 
         results = strat.get("execution_results", [])
         if results:
-            print(f"\n  Execution Results:")
+            print("\n  Execution Results:")
             for r in results:
                 print(f"    - {r.get('action', '?')[:60]}: {r.get('status', '?')}")
 
@@ -725,7 +748,7 @@ if __name__ == "__main__":
         print(f"\n  MCP Tool Calls: {len(strat.get('tool_calls', []))}")
 
         if strat.get("errors"):
-            print(f"\n  Errors:")
+            print("\n  Errors:")
             for e in strat["errors"]:
                 print(f"    ! {e}")
     print()

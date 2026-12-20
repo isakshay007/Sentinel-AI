@@ -13,13 +13,12 @@ Run:
 import asyncio
 import json
 import logging
-from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-logger = logging.getLogger(__name__)
-
 from backend.prometheus_client import query_loki
+
+logger = logging.getLogger(__name__)
 
 # Initialize the MCP server
 mcp = FastMCP("SentinelAI-Logs")
@@ -39,6 +38,7 @@ def _run(coro):
 
     if loop and loop.is_running():
         import concurrent.futures
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(asyncio.run, coro)
             return future.result(timeout=15)
@@ -49,8 +49,8 @@ def _run(coro):
 @mcp.tool()
 def search_logs(
     query: str,
-    severity: Optional[str] = None,
-    service: Optional[str] = None,
+    severity: str | None = None,
+    service: str | None = None,
     minutes_ago: int = 60,
     max_results: int = 20,
 ) -> str:
@@ -82,7 +82,7 @@ def search_logs(
     # Filter by severity if provided (case-insensitive)
     if severity:
         sev_upper = severity.upper()
-        logs = [l for l in logs if l.get("level", "").upper() == sev_upper]
+        logs = [line for line in logs if line.get("level", "").upper() == sev_upper]
 
     results = logs[:max_results]
 
@@ -105,7 +105,7 @@ def search_logs(
 @mcp.tool()
 def get_recent_errors(
     minutes: int = 30,
-    service: Optional[str] = None,
+    service: str | None = None,
     include_warnings: bool = True,
     max_results: int = 50,
 ) -> str:
@@ -138,7 +138,7 @@ def get_recent_errors(
         target_levels.add("WARN")
         target_levels.add("WARNING")
 
-    filtered = [l for l in logs if l.get("level", "").upper() in target_levels]
+    filtered = [line for line in logs if line.get("level", "").upper() in target_levels]
     filtered = filtered[:max_results]
 
     return json.dumps(

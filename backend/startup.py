@@ -23,7 +23,7 @@ def run_migrations() -> bool:
         logger.warning("alembic.ini not found at %s — skipping migrations", alembic_ini)
         return False
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - fixed argv (this interpreter running alembic)
             [sys.executable, "-m", "alembic", "-c", str(alembic_ini), "upgrade", "head"],
             cwd=str(project_root),
             env=os.environ.copy(),

@@ -22,12 +22,13 @@ Usage:
 """
 
 import argparse
+import contextlib
 import json
 import logging
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -96,17 +97,18 @@ LIVE_SCENARIOS = [
 ]
 
 # --- Timeouts & polling ------------------------------------------------------
-DETECTION_TIMEOUT = 300     # seconds to wait for incident detection
-DIAGNOSIS_TIMEOUT = 120     # seconds to wait for diagnosis decision
-RESOLUTION_TIMEOUT = 180    # seconds to wait for incident resolution
+DETECTION_TIMEOUT = 300  # seconds to wait for incident detection
+DIAGNOSIS_TIMEOUT = 120  # seconds to wait for diagnosis decision
+RESOLUTION_TIMEOUT = 180  # seconds to wait for incident resolution
 APPROVAL_POLL_INTERVAL = 5  # seconds between approval checks
-STABILISE_WAIT = 45         # seconds to wait between scenarios
-POLL_INTERVAL = 5           # general polling interval
+STABILISE_WAIT = 45  # seconds to wait between scenarios
+POLL_INTERVAL = 5  # general polling interval
 
 
 # =============================================================================
 # HTTP HELPERS
 # =============================================================================
+
 
 def _api(method: str, path: str, **kwargs) -> dict:
     """Make an API call to the backend. Returns parsed JSON or error dict."""
@@ -126,13 +128,14 @@ def api_get(path: str) -> dict:
     return _api("get", path)
 
 
-def api_post(path: str, body: dict = None) -> dict:
+def api_post(path: str, body: dict | None = None) -> dict:
     return _api("post", path, json=body or {})
 
 
 # =============================================================================
 # SCENARIO RUNNER
 # =============================================================================
+
 
 def run_scenario(scenario: dict) -> dict:
     """
@@ -142,7 +145,9 @@ def run_scenario(scenario: dict) -> dict:
     """
     name = scenario["name"]
     target = scenario["target"]
-    ts = lambda: datetime.now(timezone.utc)
+
+    def ts() -> datetime:
+        return datetime.now(UTC)
 
     result = {
         "scenario": name,
@@ -150,13 +155,11 @@ def run_scenario(scenario: dict) -> dict:
         "description": scenario.get("description", ""),
         "expected_root_cause": scenario.get("expected_root_cause", ""),
         "started_at": ts().isoformat(),
-
         # Timing (seconds)
         "detection_time_s": None,
         "diagnosis_time_s": None,
         "resolution_time_s": None,
         "total_time_s": None,
-
         # Outcomes
         "incident_detected": False,
         "incident_id": None,
@@ -169,7 +172,6 @@ def run_scenario(scenario: dict) -> dict:
         "resolution_status": None,
         "auto_approved": False,
         "approval_count": 0,
-
         # Errors
         "errors": [],
     }
@@ -177,14 +179,23 @@ def run_scenario(scenario: dict) -> dict:
     t_start = time.time()
 
     # -- Step 1: Inject fault -------------------------------------------------
-    logger.info("[%s] Injecting %s on %s (intensity=%s, duration=%ss)",
-                name, scenario["type"], target, scenario["intensity"], scenario["duration"])
-    inject_resp = api_post("/api/chaos/inject", {
-        "target": target,
-        "type": scenario["type"],
-        "intensity": scenario["intensity"],
-        "duration": scenario["duration"],
-    })
+    logger.info(
+        "[%s] Injecting %s on %s (intensity=%s, duration=%ss)",
+        name,
+        scenario["type"],
+        target,
+        scenario["intensity"],
+        scenario["duration"],
+    )
+    inject_resp = api_post(
+        "/api/chaos/inject",
+        {
+            "target": target,
+            "type": scenario["type"],
+            "intensity": scenario["intensity"],
+            "duration": scenario["duration"],
+        },
+    )
     if "error" in inject_resp:
         result["errors"].append(f"Injection failed: {inject_resp}")
         logger.error("[%s] Injection failed: %s", name, inject_resp)
@@ -240,10 +251,8 @@ def run_scenario(scenario: dict) -> dict:
         # Parse reasoning for root cause
         reasoning = diagnosis_decision.get("reasoning", "")
         if isinstance(reasoning, str):
-            try:
+            with contextlib.suppress(json.JSONDecodeError, TypeError):
                 reasoning = json.loads(reasoning)
-            except (json.JSONDecodeError, TypeError):
-                pass
 
         if isinstance(reasoning, dict):
             # diagnostician_db stores: {root_cause, diagnosis: {root_cause_category, ...}, ...}
@@ -257,9 +266,7 @@ def run_scenario(scenario: dict) -> dict:
                 )
             else:
                 result["root_cause_found"] = (
-                    reasoning.get("root_cause_category")
-                    or reasoning.get("root_cause")
-                    or "unknown"
+                    reasoning.get("root_cause_category") or reasoning.get("root_cause") or "unknown"
                 )
         else:
             result["root_cause_found"] = str(reasoning)[:200]
@@ -269,16 +276,18 @@ def run_scenario(scenario: dict) -> dict:
         # Check accuracy
         expected = scenario.get("expected_root_cause", "")
         found = str(result["root_cause_found"]).lower()
-        result["root_cause_correct"] = any(
-            alt.strip().lower() in found
-            for alt in expected.split("|")
-        ) if expected else False
+        result["root_cause_correct"] = (
+            any(alt.strip().lower() in found for alt in expected.split("|")) if expected else False
+        )
 
-        logger.info("[%s] Diagnosis: %s (confidence=%.0f%%, correct=%s, %.1fs)",
-                    name, result["root_cause_found"],
-                    (result["diagnosis_confidence"] or 0) * 100,
-                    result["root_cause_correct"],
-                    result["diagnosis_time_s"])
+        logger.info(
+            "[%s] Diagnosis: %s (confidence=%.0f%%, correct=%s, %.1fs)",
+            name,
+            result["root_cause_found"],
+            (result["diagnosis_confidence"] or 0) * 100,
+            result["root_cause_correct"],
+            result["diagnosis_time_s"],
+        )
     else:
         logger.warning("[%s] Diagnosis timeout after %ds", name, DIAGNOSIS_TIMEOUT)
         result["errors"].append("Diagnosis timeout")
@@ -288,7 +297,7 @@ def run_scenario(scenario: dict) -> dict:
     tools = []
     for d in all_decisions.get("decisions", []):
         if d.get("incident_id") == incident_id:
-            for tc in (d.get("tool_calls") or []):
+            for tc in d.get("tool_calls") or []:
                 if isinstance(tc, dict):
                     tools.append(tc.get("tool", "unknown"))
                 elif isinstance(tc, str):
@@ -303,7 +312,8 @@ def run_scenario(scenario: dict) -> dict:
         time.sleep(APPROVAL_POLL_INTERVAL)
         approvals = api_get("/api/approvals")
         pending = [
-            a for a in approvals.get("approvals", [])
+            a
+            for a in approvals.get("approvals", [])
             if a.get("incident_id") == incident_id and a.get("status") == "pending"
         ]
         if not pending:
@@ -314,10 +324,13 @@ def run_scenario(scenario: dict) -> dict:
         for a in pending:
             aid = a["id"]
             logger.info("[%s] Auto-approving: %s (%s)", name, a.get("tool", "?"), aid[:12])
-            approve_resp = api_post(f"/api/approve/{aid}", {
-                "decided_by": "live_eval",
-                "reason": "Auto-approved by live evaluation runner",
-            })
+            approve_resp = api_post(
+                f"/api/approve/{aid}",
+                {
+                    "decided_by": "live_eval",
+                    "reason": "Auto-approved by live evaluation runner",
+                },
+            )
             if "error" not in approve_resp:
                 approval_count += 1
             else:
@@ -334,7 +347,7 @@ def run_scenario(scenario: dict) -> dict:
     resolved = False
     while time.time() < deadline:
         time.sleep(POLL_INTERVAL)
-        incidents = api_get(f"/api/incidents")
+        incidents = api_get("/api/incidents")
         for inc in incidents.get("incidents", []):
             if inc.get("id") == incident_id:
                 if inc.get("status") == "resolved":
@@ -382,11 +395,12 @@ def _wait_for_stabilisation(seconds: int):
 # LLM REPORT GENERATION
 # =============================================================================
 
+
 def generate_llm_report(results: list[dict], overall: dict) -> str:
     """Use Groq LLM to generate a human-readable markdown evaluation report."""
     try:
-        from langchain_groq import ChatGroq
         from langchain_core.messages import HumanMessage
+        from langchain_groq import ChatGroq
 
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
@@ -476,28 +490,33 @@ def _template_report(results: list[dict], overall: dict) -> str:
     for r in results:
         status = "RESOLVED" if r.get("resolution_status") == "resolved" else "FAILED"
         accuracy = "CORRECT" if r.get("root_cause_correct") else "INCORRECT"
-        lines.extend([
-            f"### {r['scenario']}",
-            f"- **Target:** {r.get('target', '?')}",
-            f"- **Detection Time:** {r.get('detection_time_s', '?')}s",
-            f"- **Diagnosis Time:** {r.get('diagnosis_time_s', '?')}s",
-            f"- **Resolution Time:** {r.get('resolution_time_s', '?')}s",
-            f"- **Root Cause:** {r.get('root_cause_found', '?')} ({accuracy})",
-            f"- **Tools Used:** {r.get('tool_count', 0)}",
-            f"- **Status:** {status}",
-            "",
-        ])
+        lines.extend(
+            [
+                f"### {r['scenario']}",
+                f"- **Target:** {r.get('target', '?')}",
+                f"- **Detection Time:** {r.get('detection_time_s', '?')}s",
+                f"- **Diagnosis Time:** {r.get('diagnosis_time_s', '?')}s",
+                f"- **Resolution Time:** {r.get('resolution_time_s', '?')}s",
+                f"- **Root Cause:** {r.get('root_cause_found', '?')} ({accuracy})",
+                f"- **Tools Used:** {r.get('tool_count', 0)}",
+                f"- **Status:** {status}",
+                "",
+            ]
+        )
 
-    lines.extend([
-        "---",
-        "*Generated by SentinelAI Live Evaluation Pipeline (template mode)*",
-    ])
+    lines.extend(
+        [
+            "---",
+            "*Generated by SentinelAI Live Evaluation Pipeline (template mode)*",
+        ]
+    )
     return "\n".join(lines)
 
 
 # =============================================================================
 # SCORING
 # =============================================================================
+
 
 def score_scenario(result: dict) -> float:
     """Score a single scenario result from 0.0 to 1.0."""
@@ -551,6 +570,7 @@ def score_scenario(result: dict) -> float:
 # MAIN
 # =============================================================================
 
+
 def main():
     parser = argparse.ArgumentParser(description="SentinelAI Live Evaluation Pipeline")
     parser.add_argument("--scenario", default=None, help="Run a specific scenario (e.g. memory_leak)")
@@ -565,8 +585,7 @@ def main():
     if args.scenario:
         scenarios = [s for s in LIVE_SCENARIOS if s["name"] == args.scenario]
         if not scenarios:
-            logger.error("Unknown scenario: %s (available: %s)",
-                        args.scenario, [s["name"] for s in LIVE_SCENARIOS])
+            logger.error("Unknown scenario: %s (available: %s)", args.scenario, [s["name"] for s in LIVE_SCENARIOS])
             sys.exit(1)
     else:
         scenarios = LIVE_SCENARIOS
@@ -616,7 +635,7 @@ def main():
     overall_score = sum(scores) / len(scores) if scores else 0
 
     overall = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "scenarios_run": len(all_results),
         "overall_score": round(overall_score, 3),
         "model": "groq/llama-3.1-8b-instant",
@@ -641,7 +660,7 @@ def main():
     logger.info("Saved: %s", report_path)
 
     # Also save a timestamped copy
-    ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    ts_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     ts_json = RESULTS_DIR / f"live_eval_{ts_str}.json"
     with open(ts_json, "w") as f:
         json.dump(overall, f, indent=2)
@@ -655,14 +674,17 @@ def main():
     for r in all_results:
         status = "[PASS]" if r.get("resolution_status") == "resolved" else "[FAIL]"
         accuracy = "[CORRECT]" if r.get("root_cause_correct") else "[WRONG]"
-        logger.info("  %s  %-15s  score=%.0f%%  detect=%ss  diagnose=%ss  resolve=%ss  root_cause=%s %s",
-                    status, r["scenario"],
-                    r["score"] * 100,
-                    r.get("detection_time_s", "N/A"),
-                    r.get("diagnosis_time_s", "N/A"),
-                    r.get("resolution_time_s", "N/A"),
-                    r.get("root_cause_found", "N/A"),
-                    accuracy)
+        logger.info(
+            "  %s  %-15s  score=%.0f%%  detect=%ss  diagnose=%ss  resolve=%ss  root_cause=%s %s",
+            status,
+            r["scenario"],
+            r["score"] * 100,
+            r.get("detection_time_s", "N/A"),
+            r.get("diagnosis_time_s", "N/A"),
+            r.get("resolution_time_s", "N/A"),
+            r.get("root_cause_found", "N/A"),
+            accuracy,
+        )
     logger.info("")
     logger.info("  Results:  %s", json_path)
     logger.info("  Report:   %s", report_path)

@@ -6,13 +6,14 @@ Serves data from PostgreSQL and JSON files to the React frontend.
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
+
 from backend.database import SessionLocal
-from backend.models import Incident, AgentDecision, AuditLog, IncidentEvent, Approval
+from backend.models import AgentDecision, Approval, AuditLog, Incident, IncidentEvent
 from backend.prometheus_client import get_all_services_health
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -62,6 +63,7 @@ def get_dashboard_stats():
             total_sec = sum(
                 (inc.resolved_at - inc.detected_at).total_seconds()
                 for inc in resolved_with_duration
+                if inc.resolved_at is not None
             )
             mttr_minutes = round(total_sec / len(resolved_with_duration) / 60, 1)
 
@@ -77,15 +79,11 @@ def get_dashboard_stats():
         approval_latency_seconds = None
         if approvals_processed:
             total_sec = sum(
-                (a.decided_at - a.requested_at).total_seconds()
-                for a in approvals_processed
+                (a.decided_at - a.requested_at).total_seconds() for a in approvals_processed if a.decided_at is not None
             )
             approval_latency_seconds = round(total_sec / len(approvals_processed), 1)
 
-        auto_resolve_pct = (
-            round(resolved_incidents / total_incidents * 100, 1)
-            if total_incidents else 0
-        )
+        auto_resolve_pct = round(resolved_incidents / total_incidents * 100, 1) if total_incidents else 0
 
         # Get latest safety report (graceful if dir missing)
         safety_score = 67.1
@@ -138,8 +136,9 @@ def get_dashboard_stats():
 # INCIDENTS
 # =============================================================================
 
+
 @router.get("/incidents")
-def get_incidents(status: Optional[str] = None, limit: int = 20):
+def get_incidents(status: str | None = None, limit: int = 20):
     """status: 'open' = open+investigating (not resolved), 'resolved', or omit for all."""
     db = SessionLocal()
     try:
@@ -174,8 +173,9 @@ def get_incidents(status: Optional[str] = None, limit: int = 20):
 # AGENT DECISIONS + TRACES
 # =============================================================================
 
+
 @router.get("/agent-decisions")
-def get_agent_decisions(agent_name: Optional[str] = None, limit: int = 50):
+def get_agent_decisions(agent_name: str | None = None, limit: int = 50):
     db = SessionLocal()
     try:
         query = db.query(AgentDecision).order_by(AgentDecision.created_at.desc())
@@ -230,25 +230,45 @@ def get_agent_trace(incident_id: str):
         incident = db.query(Incident).filter(Incident.id == incident_id).first()
 
         # Unified timeline (#6): merge by timestamp
-        timeline_entries = []
+        timeline_entries: list[tuple[datetime, str, dict[str, Any]]] = []
         for d in decisions:
             ts = d.created_at
             if ts:
-                timeline_entries.append((ts, "decision", {"agent_name": d.agent_name, "decision_type": d.decision_type, "reasoning": d.reasoning, "confidence": d.confidence, "tool_calls": d.tool_calls}))
+                timeline_entries.append(
+                    (
+                        ts,
+                        "decision",
+                        {
+                            "agent_name": d.agent_name,
+                            "decision_type": d.decision_type,
+                            "reasoning": d.reasoning,
+                            "confidence": d.confidence,
+                            "tool_calls": d.tool_calls,
+                        },
+                    )
+                )
         for a in audits[:30]:
             ts = a.timestamp
             if ts:
-                timeline_entries.append((ts, "audit", {"agent_name": a.agent_name, "action": a.action, "mcp_server": a.mcp_server, "tool_name": a.tool_name}))
+                timeline_entries.append(
+                    (
+                        ts,
+                        "audit",
+                        {
+                            "agent_name": a.agent_name,
+                            "action": a.action,
+                            "mcp_server": a.mcp_server,
+                            "tool_name": a.tool_name,
+                        },
+                    )
+                )
         for e in events:
             ts = e.created_at
             if ts:
                 timeline_entries.append((ts, "event", {"event_type": e.event_type, "payload": e.payload or {}}))
 
         timeline_entries.sort(key=lambda x: x[0])
-        timeline = [
-            {"timestamp": ts.isoformat(), "type": t, "data": data}
-            for ts, t, data in timeline_entries
-        ]
+        timeline = [{"timestamp": ts.isoformat(), "type": t, "data": data} for ts, t, data in timeline_entries]
 
         return {
             "incident": {
@@ -257,7 +277,9 @@ def get_agent_trace(incident_id: str):
                 "severity": incident.severity,
                 "status": incident.status,
                 "metadata": incident.metadata_,
-            } if incident else None,
+            }
+            if incident
+            else None,
             "trace": [
                 {
                     "agent_name": d.agent_name,
@@ -314,9 +336,9 @@ def get_incident_events(incident_id: str):
 
 @router.get("/audit-logs")
 def get_audit_logs(
-    incident_id: Optional[str] = None,
+    incident_id: str | None = None,
     limit: int = 100,
-    since: Optional[str] = None,
+    since: str | None = None,
 ):
     """Return audit logs for Activity feed. AuditLog is the single source of truth for tool calls (#7).
     Optional incident_id and since (ISO timestamp) filter."""
@@ -357,6 +379,7 @@ def get_audit_logs(
 # EVAL RESULTS
 # =============================================================================
 
+
 @router.get("/eval-results")
 def get_eval_results():
     results = []
@@ -367,7 +390,8 @@ def get_eval_results():
             with open(filepath) as f:
                 data = json.load(f)
             results.append(data)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping unreadable eval result %s: %s", filepath.name, exc)
             continue
 
     return {"total": len(results), "evaluations": results[:10]}
@@ -376,6 +400,7 @@ def get_eval_results():
 # =============================================================================
 # LIVE EVAL STATUS + REPORT
 # =============================================================================
+
 
 @router.get("/eval/status")
 def get_eval_status():
@@ -437,8 +462,8 @@ def get_eval_report():
             try:
                 with open(json_path) as f:
                     timestamp = json.load(f).get("timestamp")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("No timestamp in %s: %s", json_path.name, exc)
 
         return {
             "has_report": True,
@@ -453,6 +478,7 @@ def get_eval_report():
 # =============================================================================
 # SAFETY REPORT
 # =============================================================================
+
 
 @router.get("/safety-report")
 def get_safety_report():
@@ -525,14 +551,17 @@ async def inject_fault(body: dict):
         "duration": int seconds (e.g. 120)
       }
     """
-    import docker
     import httpx
+
+    import docker
 
     target = body["target"]
     fault_type = body["type"]
     intensity = int(body.get("intensity", 90))
     duration = int(body.get("duration", 120))
-    logger.info("[CHAOS] Injecting fault: target=%s type=%s intensity=%s duration=%s", target, fault_type, intensity, duration)
+    logger.info(
+        "[CHAOS] Injecting fault: target=%s type=%s intensity=%s duration=%s", target, fault_type, intensity, duration
+    )
     logger.info("[DEMO] Chaos injected | target=%s | type=%s", target, fault_type)
 
     result: dict
@@ -550,9 +579,11 @@ async def inject_fault(body: dict):
         async with httpx.AsyncClient() as client:
             resp = await client.post(url)
             resp.raise_for_status()
-            result = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {
-                "status": "injecting"
-            }
+            result = (
+                resp.json()
+                if resp.headers.get("content-type", "").startswith("application/json")
+                else {"status": "injecting"}
+            )
     elif fault_type == "kill_service":
         logger.info("[CHAOS] Stopping container: sentinel-%s", target)
         d = docker.from_env()
@@ -593,14 +624,14 @@ async def inject_fault(body: dict):
 
 @router.post("/chaos/stop")
 async def stop_chaos(body: dict):
-
     """
     Stop chaos on a specific target service by calling its /chaos/stop endpoint.
     For killed services or Redis, restart the container via Docker API.
     """
     import httpx
+
     import docker
-    
+
     target = body["target"]
     logger.info("[CHAOS] Stopping chaos on target=%s", target)
     base = SERVICE_URLS.get(target)
@@ -621,7 +652,7 @@ async def stop_chaos(body: dict):
             return {"error": f"Unknown service target: {target}"}
         except Exception as e:
             logger.error("[CHAOS] Failed to restart %s: %s", container_name, e)
-            return {"error": f"Failed to restart {target}: {str(e)}"}
+            return {"error": f"Failed to restart {target}: {e!s}"}
 
     url = base + "/chaos/stop"
     try:

@@ -19,19 +19,17 @@ Run:
 import asyncio
 import json
 import logging
-from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-logger = logging.getLogger(__name__)
-
 from backend.prometheus_client import (
-    get_service_health,
-    get_metric_history as prom_get_metric_history,
-    check_anomalies,
-    query_loki,
     THRESHOLDS,
+    get_service_health,
+    query_loki,
 )
+from backend.prometheus_client import get_metric_history as prom_get_metric_history
+
+logger = logging.getLogger(__name__)
 
 mcp = FastMCP("SentinelAI-Metrics")
 
@@ -50,6 +48,7 @@ def _run(coro):
 
     if loop and loop.is_running():
         import concurrent.futures
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(asyncio.run, coro)
             return future.result(timeout=15)
@@ -136,28 +135,34 @@ def detect_anomaly(service: str, metric: str) -> str:
         logger.error("[METRICS_MCP] detect_anomaly error fetching health: %s", e)
         # CHANGED: Connection failure is itself an anomaly — the service is
         # likely down or severely degraded.
-        return json.dumps({
-            "tool": "detect_anomaly",
-            "service": service,
-            "metric": metric,
-            "is_anomalous": True,
-            "severity": "critical",
-            "evidence": {"current_value": None, "threshold": threshold},
-            "message": f"Cannot reach service {service} to fetch health: {e}",
-        }, indent=2)
+        return json.dumps(
+            {
+                "tool": "detect_anomaly",
+                "service": service,
+                "metric": metric,
+                "is_anomalous": True,
+                "severity": "critical",
+                "evidence": {"current_value": None, "threshold": threshold},
+                "message": f"Cannot reach service {service} to fetch health: {e}",
+            },
+            indent=2,
+        )
 
     if not health or health.get("status") == "unknown":
         # CHANGED: Service unreachable or returning unknown status IS an anomaly.
         # Previously returned is_anomalous=False which masked dead-service scenarios.
-        return json.dumps({
-            "tool": "detect_anomaly",
-            "service": service,
-            "metric": metric,
-            "is_anomalous": True,
-            "severity": "critical",
-            "evidence": {"current_value": None, "threshold": threshold},
-            "message": f"Cannot retrieve health data for {service} — service may be down or unreachable",
-        }, indent=2)
+        return json.dumps(
+            {
+                "tool": "detect_anomaly",
+                "service": service,
+                "metric": metric,
+                "is_anomalous": True,
+                "severity": "critical",
+                "evidence": {"current_value": None, "threshold": threshold},
+                "message": f"Cannot retrieve health data for {service} — service may be down or unreachable",
+            },
+            indent=2,
+        )
 
     current_value = health.get(metric)
     if current_value is not None:
@@ -176,15 +181,18 @@ def detect_anomaly(service: str, metric: str) -> str:
 
     evidence = {"current_value": current_value, "threshold": threshold}
 
-    return json.dumps({
-        "tool": "detect_anomaly",
-        "service": service,
-        "metric": metric,
-        "is_anomalous": anomalous,
-        "anomalous": anomalous,
-        "severity": severity,
-        "evidence": evidence,
-    }, indent=2)
+    return json.dumps(
+        {
+            "tool": "detect_anomaly",
+            "service": service,
+            "metric": metric,
+            "is_anomalous": anomalous,
+            "anomalous": anomalous,
+            "severity": severity,
+            "evidence": evidence,
+        },
+        indent=2,
+    )
 
 
 @mcp.tool()

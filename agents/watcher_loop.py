@@ -19,33 +19,35 @@ import asyncio
 import logging
 import os
 import time
-from datetime import datetime, timezone
-from typing import Dict, Optional, Set
+from datetime import UTC, datetime
 
-import docker
 import httpx
 import redis as redis_lib
 
-from backend.prometheus_client import check_anomalies, SERVICES
+import docker
+from backend.background import spawn
 from backend.database import SessionLocal
 from backend.models import Incident
+from backend.prometheus_client import SERVICES, check_anomalies
 
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL = int(os.getenv("WATCHER_POLL_INTERVAL", "15"))  # seconds
 INITIAL_DELAY = 15  # brief wait for Prometheus to have data after startup
-STARTUP_GRACE_SECONDS = int(os.getenv("WATCHER_STARTUP_GRACE", "90"))  # ignore liveness failures for N sec after loop start
+STARTUP_GRACE_SECONDS = int(
+    os.getenv("WATCHER_STARTUP_GRACE", "90")
+)  # ignore liveness failures for N sec after loop start
 CONSECUTIVE_THRESHOLD = 2  # require N consecutive anomalous checks before alerting
 VERIFICATION_CHECKS = 3
 HEALTHY_RESOLVE_STREAK = 3  # consecutive healthy polls before auto-resolving
 
-_anomaly_streak: Dict[str, int] = {svc: 0 for svc in SERVICES}
-_healthy_streak: Dict[str, int] = {svc: 0 for svc in SERVICES}
-_cooldown: Dict[str, int] = {}  # service → remaining cooldown cycles
-_pipeline_running: Set[str] = set()
-_last_check: Optional[str] = None
+_anomaly_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
+_healthy_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
+_cooldown: dict[str, int] = {}  # service → remaining cooldown cycles
+_pipeline_running: set[str] = set()
+_last_check: str | None = None
 
-DEPENDENCIES: Dict[str, list[str]] = {
+DEPENDENCIES: dict[str, list[str]] = {
     "api-gateway": ["user-service", "payment-service", "redis"],
     "payment-service": ["redis"],
     "user-service": ["redis"],
@@ -53,7 +55,7 @@ DEPENDENCIES: Dict[str, list[str]] = {
 
 # Ports for direct HTTP health checks (must match each service's EXPOSE/listen port)
 # api-gateway listens on 8003 per docker-compose / services/api-gateway
-SERVICE_PORTS: Dict[str, int] = {
+SERVICE_PORTS: dict[str, int] = {
     "user-service": 8001,
     "payment-service": 8002,
     "api-gateway": 8003,
@@ -64,7 +66,8 @@ SERVICE_PORTS: Dict[str, int] = {
 # LIVENESS CHECKS
 # =============================================================================
 
-async def _check_service_liveness(service: str) -> Optional[dict]:
+
+async def _check_service_liveness(service: str) -> dict | None:
     """Direct HTTP health check for a service.
 
     When a container is dead/unresponsive, Prometheus has no fresh data and
@@ -82,8 +85,8 @@ async def _check_service_liveness(service: str) -> Optional[dict]:
             resp = await client.get(f"http://{service}:{port}/health")
             if resp.status_code == 200:
                 return None  # Healthy
-    except Exception:
-        pass  # Connection refused / timeout / DNS failure = service is down
+    except Exception as exc:  # connection refused / timeout / DNS failure = service is down
+        logger.debug("[WATCHER_LOOP] %s health check failed: %s", service, exc)
 
     return {
         "service": service,
@@ -99,8 +102,10 @@ async def _check_redis_liveness() -> bool:
     """Direct Redis PING.  Returns True if reachable, False otherwise."""
     try:
         r = redis_lib.Redis(
-            host="redis", port=6379,
-            socket_timeout=2, socket_connect_timeout=2,
+            host="redis",
+            port=6379,
+            socket_timeout=2,
+            socket_connect_timeout=2,
         )
         r.ping()
         r.close()
@@ -113,23 +118,24 @@ async def _check_redis_liveness() -> bool:
 # PIPELINE RUNNER
 # =============================================================================
 
+
 async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
     """
     Run full pipeline (Watcher → Diagnostician → Strategist) for a service,
     then persist results and register approvals. This mirrors the previous
     /api/run-scenario implementation but triggered automatically.
     """
-    from agents.strategist import full_pipeline
-    from agents.watcher_db import persist_watcher_result
     from agents.diagnostician_db import persist_diagnostician_result
+    from agents.strategist import full_pipeline
     from agents.strategist_db import persist_strategist_result
+    from agents.watcher_db import persist_watcher_result
     from backend.approval import add_approval_request
     from backend.database import SessionLocal
-    from backend.models import Incident, AgentDecision, AuditLog
     from backend.incident_service import (
         mark_investigating_if_open,
         transition_incident_status,
     )
+    from backend.models import Incident
 
     logger.info("WatcherLoop: starting full pipeline for service=%s", service)
     logger.info("[DEMO] Pipeline started | service=%s | reason=%s", service, anomaly.get("worst_severity", "anomaly"))
@@ -148,7 +154,9 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
 
     incident_id_for_log = watcher.get("incident_id") or (strat.get("incident_id") if strat else None)
     if incident_id_for_log:
-        logger.info("[DEMO] Watcher | incident_id=%s | severity=%s", incident_id_for_log[:8], watcher.get("severity", "?"))
+        logger.info(
+            "[DEMO] Watcher | incident_id=%s | severity=%s", incident_id_for_log[:8], watcher.get("severity", "?")
+        )
 
     # Persist diagnostician if we got a diagnosis
     if diag:
@@ -204,10 +212,15 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
         pending_count,
     )
     short_id = (incident_id_for_log or "")[:8]
-    logger.info("[DEMO] Pipeline done | incident_id=%s | status=%s | pending_approvals=%s", short_id, final_status, pending_count)
+    logger.info(
+        "[DEMO] Pipeline done | incident_id=%s | status=%s | pending_approvals=%s",
+        short_id,
+        final_status,
+        pending_count,
+    )
 
 
-def get_open_incident_for_service(service: str) -> Optional[Incident]:
+def get_open_incident_for_service(service: str) -> Incident | None:
     """Return the first open/investigating incident for a given service, if any."""
     db = SessionLocal()
     try:
@@ -244,7 +257,9 @@ async def verify_remediation(service: str, incident_id: str) -> bool:
                     if len(containers) > 1:
                         logger.info("Scaling %s back to 1 replica after verified remediation", service)
                         import subprocess
-                        subprocess.run(
+
+                        await asyncio.to_thread(
+                            subprocess.run,
                             ["docker-compose", "up", "-d", "--scale", f"{service}=1"],
                             check=False,
                         )
@@ -264,6 +279,7 @@ async def verify_remediation(service: str, incident_id: str) -> bool:
 # MAIN LOOP
 # =============================================================================
 
+
 async def watcher_loop() -> None:
     """
     Always-on loop that checks each service for anomalies and triggers
@@ -282,7 +298,7 @@ async def watcher_loop() -> None:
     await asyncio.sleep(INITIAL_DELAY)
 
     while True:
-        _last_check = datetime.now(timezone.utc).isoformat()
+        _last_check = datetime.now(UTC).isoformat()
 
         for service in SERVICES:
             # Post-pipeline cooldown — skip 1 cycle after completion
@@ -337,7 +353,7 @@ async def watcher_loop() -> None:
                             _anomaly_streak[svc] = 0
                             _cooldown[svc] = 1
 
-                    asyncio.create_task(_runner_down())
+                    spawn(_runner_down())
                 continue
             # ------------------------------------------------------------------
             # END liveness check
@@ -360,11 +376,14 @@ async def watcher_loop() -> None:
                         open_inc = get_open_incident_for_service(service)
                         if open_inc:
                             from backend.incident_service import transition_incident_status
+
                             resolved = transition_incident_status(open_inc.id, "resolved")
                             if resolved:
                                 logger.info(
                                     "[WATCHER_LOOP] Auto-resolved incident %s for service=%s (healthy for %d polls)",
-                                    open_inc.id[:12], service, _healthy_streak[service],
+                                    open_inc.id[:12],
+                                    service,
+                                    _healthy_streak[service],
                                 )
                     except Exception as e:
                         logger.warning("[WATCHER_LOOP] auto-resolve DB check failed for %s: %s", service, e)
@@ -402,11 +421,10 @@ async def watcher_loop() -> None:
                 logger.warning("[WATCHER_LOOP] DB dedup check failed for %s: %s", service, e)
                 continue
 
-            if (
-                _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD
-                and service not in _pipeline_running
-            ):
-                logger.info("[WATCHER_LOOP] TRIGGERING PIPELINE for service=%s streak=%d", service, _anomaly_streak[service])
+            if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD and service not in _pipeline_running:
+                logger.info(
+                    "[WATCHER_LOOP] TRIGGERING PIPELINE for service=%s streak=%d", service, _anomaly_streak[service]
+                )
                 _pipeline_running.add(service)
 
                 async def _runner(svc=service, a=anomaly):
@@ -420,7 +438,7 @@ async def watcher_loop() -> None:
                         _anomaly_streak[svc] = 0
                         _cooldown[svc] = 1
 
-                asyncio.create_task(_runner())
+                spawn(_runner())
             elif service in _pipeline_running:
                 pass
 
@@ -437,8 +455,7 @@ async def watcher_loop() -> None:
                 if not get_open_incident_for_service("redis"):
                     affected = [s for s in SERVICES]
                     logger.info(
-                        "[WATCHER_LOOP] Redis PING failed — triggering cache_failure pipeline. "
-                        "Affected services: %s",
+                        "[WATCHER_LOOP] Redis PING failed — triggering cache_failure pipeline. Affected services: %s",
                         affected,
                     )
                     _pipeline_running.add("redis")
@@ -469,7 +486,7 @@ async def watcher_loop() -> None:
                             for s in affected_svcs:
                                 _anomaly_streak[s] = 0
 
-                    asyncio.create_task(_runner_cache())
+                    spawn(_runner_cache())
             except Exception as e:
                 logger.warning("[WATCHER_LOOP] Redis liveness/dedup check failed: %s", e)
         # ------------------------------------------------------------------
@@ -480,12 +497,12 @@ async def watcher_loop() -> None:
 
 
 __all__ = [
-    "watcher_loop",
-    "POLL_INTERVAL",
     "INITIAL_DELAY",
-    "_anomaly_streak",
-    "_healthy_streak",
-    "_cooldown",
-    "_last_check",
+    "POLL_INTERVAL",
     "SERVICES",
+    "_anomaly_streak",
+    "_cooldown",
+    "_healthy_streak",
+    "_last_check",
+    "watcher_loop",
 ]

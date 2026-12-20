@@ -1,6 +1,6 @@
+import asyncio
 import logging
 import os
-import asyncio
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,10 +8,11 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from backend.limiter import limiter
 from backend.approval import router as approval_router
+from backend.background import spawn
 from backend.dashboard_api import router as dashboard_router
 from backend.dev_api import router as dev_router
+from backend.limiter import limiter
 
 # Configure logging (uvicorn will override handler; this sets levels)
 logging.basicConfig(
@@ -21,7 +22,7 @@ logging.basicConfig(
 
 app = FastAPI(title="SentinelAI", version="0.1.0")
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]  # slowapi's handler is narrower than Starlette's signature
 app.add_middleware(SlowAPIMiddleware)
 
 # CORS: use CORS_ORIGINS env (comma-separated) or allow all for dev
@@ -49,6 +50,7 @@ async def startup_event() -> None:
     """Run migrations, then start background watcher loop if enabled."""
     log = logging.getLogger(__name__)
     from backend.startup import run_migrations
+
     if run_migrations():
         log.info("Database migrations applied")
     else:
@@ -68,7 +70,7 @@ async def startup_event() -> None:
                 log.exception("WatcherLoop crashed: %s — restarting in 10s", e)
                 await asyncio.sleep(10)
 
-    asyncio.create_task(_runner())
+    spawn(_runner())
 
 
 @app.get("/health")
@@ -85,8 +87,8 @@ def health_ready():
     """
     import httpx
     import redis as redis_lib
-    from sqlalchemy import text
     from fastapi.responses import JSONResponse
+    from sqlalchemy import text
 
     results = {}
     all_ok = True
@@ -94,6 +96,7 @@ def health_ready():
     # Postgres
     try:
         from backend.database import engine
+
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         results["postgres"] = "ok"

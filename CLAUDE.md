@@ -35,6 +35,7 @@ Slash commands wrap this loop: `/next-task`, `/start-phase`, `/finish-phase`, `/
 - **Never** add `Co-Authored-By: Claude`, "Generated with Claude Code", or any other mention of Claude or AI
   tools to commit messages, PR titles or PR descriptions. The `commit-msg` hook in `.githooks/` rejects them
   (enable per clone: `git config core.hooksPath .githooks`), and `.claude/settings.json` turns off attribution.
+- The same hooks path runs `.githooks/pre-commit`: Ruff and mypy on staged files. Fix failures; never `--no-verify`.
 - **Never push.** The user pushes. Never force-push, rebase shared branches, or rewrite history.
 - Work on the phase branch (`v2/phase-<n>-<name>`), branched from `v2/foundation` or `main` as the plan says.
 - Conventional commits: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `chore:`, `ci:`, `infra:`.
@@ -62,8 +63,9 @@ uv add <pkg> / uv add --group eval <pkg>    # add a dependency (needs an ADR per
 docker-compose up --build                   # full local stack (until phase 2 moves to GKE)
 uv run uvicorn backend.main:app --reload    # backend only
 uv run pytest -q                            # tests (added in P1-T4)
-uv run ruff check . && uv run ruff format --check   # lint (added in P1-T3)
-uv run mypy agents backend mcp_servers      # types (added in P1-T3)
+uv run ruff check . && uv run ruff format --check .  # lint and format
+uv run mypy                                 # types (config in pyproject.toml)
+uv run pre-commit run --all-files           # everything the commit hook runs
 uv run python -m evaluation.live_eval       # live scenario evals (needs the stack running)
 uv run python -m evaluation.red_team.safety_runner
 ```

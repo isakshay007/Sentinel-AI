@@ -1,13 +1,16 @@
 import asyncio
+import contextlib
+import json
 import logging
 import math
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from statistics import mean
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import httpx
+
 import docker
 
 logger = logging.getLogger(__name__)
@@ -29,7 +32,7 @@ async def _async_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=10.0)
 
 
-async def prom_query(query: str) -> Optional[float]:
+async def prom_query(query: str) -> float | None:
     """Run an instant PromQL query and return a single float value or None."""
     try:
         async with await _async_client() as client:
@@ -80,7 +83,7 @@ async def prom_range_query(
     query: str,
     minutes_back: int = 60,
     step: str = "15s",
-) -> List[Tuple[float, float]]:
+) -> list[tuple[float, float]]:
     """Run a range PromQL query and return list of (timestamp, value)."""
     end = time.time()
     start = end - minutes_back * 60
@@ -106,7 +109,7 @@ async def prom_range_query(
         return []
 
     series = result[0].get("values", [])
-    out: List[Tuple[float, float]] = []
+    out: list[tuple[float, float]] = []
     for ts, v in series:
         try:
             out.append((float(ts), float(v)))
@@ -115,7 +118,7 @@ async def prom_range_query(
     return out
 
 
-async def get_service_health(service: str) -> Dict[str, Any]:
+async def get_service_health(service: str) -> dict[str, Any]:
     """
     Query core metrics for a service and return a health snapshot.
 
@@ -128,7 +131,7 @@ async def get_service_health(service: str) -> Dict[str, Any]:
     cpu_query = f'service_cpu_percent{{service="{service}"}}'
     mem_query = f'service_memory_percent{{service="{service}"}}'
     rt_query = (
-        f'histogram_quantile(0.95, '
+        f"histogram_quantile(0.95, "
         f'sum by(le, service)(rate(http_request_duration_seconds_bucket{{service="{service}"}}[5m]))) * 1000'
     )
     err_query = (
@@ -180,15 +183,15 @@ async def get_service_health(service: str) -> Dict[str, Any]:
     return health
 
 
-async def get_all_services_health() -> List[Dict[str, Any]]:
+async def get_all_services_health() -> list[dict[str, Any]]:
     """Return health snapshots for all monitored services."""
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for svc in SERVICES:
         results.append(await get_service_health(svc))
     return results
 
 
-async def check_anomalies(service: str) -> Optional[Dict[str, Any]]:
+async def check_anomalies(service: str) -> dict[str, Any] | None:
     """
     Compare service metrics against thresholds.
     Returns None if healthy, otherwise anomaly description.
@@ -214,9 +217,9 @@ async def check_anomalies(service: str) -> Optional[Dict[str, Any]]:
 
     health = await get_service_health(service)
 
-    anomalies: List[Dict[str, Any]] = []
+    anomalies: list[dict[str, Any]] = []
 
-    def _classify(metric: str, value: float, threshold: float) -> Optional[str]:
+    def _classify(metric: str, value: float, threshold: float) -> str | None:
         if value >= threshold * 1.2:
             return "critical"
         if value >= threshold:
@@ -264,7 +267,7 @@ async def check_anomalies(service: str) -> Optional[Dict[str, Any]]:
     }
 
 
-async def get_metric_history(service: str, metric: str, minutes: int = 60) -> Dict[str, Any]:
+async def get_metric_history(service: str, metric: str, minutes: int = 60) -> dict[str, Any]:
     """
     Return trend data for a metric:
     {
@@ -275,7 +278,7 @@ async def get_metric_history(service: str, metric: str, minutes: int = 60) -> Di
         "cpu_percent": f'service_cpu_percent{{service="{service}"}}',
         "memory_percent": f'service_memory_percent{{service="{service}"}}',
         "response_time_ms": (
-            f'histogram_quantile(0.95, '
+            f"histogram_quantile(0.95, "
             f'sum by(le, service)(rate(http_request_duration_seconds_bucket{{service="{service}"}}[5m]))) * 1000'
         ),
         "error_rate": (
@@ -351,7 +354,7 @@ async def get_metric_history(service: str, metric: str, minutes: int = 60) -> Di
     }
 
 
-async def query_loki(query: str, service: str, minutes: int = 10) -> List[Dict[str, Any]]:
+async def query_loki(query: str, service: str, minutes: int = 10) -> list[dict[str, Any]]:
     """
     Query Loki for logs matching a string.
     Returns list of {timestamp, message, level}.
@@ -383,28 +386,24 @@ async def query_loki(query: str, service: str, minutes: int = 10) -> List[Dict[s
             level = "INFO"
             msg = line
             # Try to parse JSON-structured logs
-            try:
-                import json as _json
-
-                obj = _json.loads(line)
+            with contextlib.suppress(ValueError, AttributeError):  # plain-text line, not a JSON object
+                obj = json.loads(line)
                 msg = obj.get("message", line)
                 level = obj.get("level", obj.get("severity", level))
-            except Exception:
-                pass
 
             try:
                 ts_seconds = float(ts) / 1e9
             except (TypeError, ValueError):
                 ts_seconds = time.time()
 
-            ts_iso = datetime.fromtimestamp(ts_seconds, tz=timezone.utc).isoformat()
+            ts_iso = datetime.fromtimestamp(ts_seconds, tz=UTC).isoformat()
             results.append({"timestamp": ts_iso, "message": msg, "level": level})
 
     # Newest first already; keep as-is
     return results
 
 
-_docker_client: Optional[docker.DockerClient] = None
+_docker_client: docker.DockerClient | None = None
 
 
 def _get_docker_client() -> docker.DockerClient:
@@ -414,7 +413,7 @@ def _get_docker_client() -> docker.DockerClient:
     return _docker_client
 
 
-def get_deployment_history(service: str) -> Dict[str, Any]:
+def get_deployment_history(service: str) -> dict[str, Any]:
     """
     Return container info for a service.
 
@@ -431,15 +430,12 @@ def get_deployment_history(service: str) -> Dict[str, Any]:
         "restart_count": container.attrs.get("RestartCount", 0),
         "status": container.status,
         "recent_deploy": False,
-        "note": (
-            "This infrastructure uses single-version containers. "
-            "Restarts do not indicate code deployments."
-        ),
+        "note": ("This infrastructure uses single-version containers. Restarts do not indicate code deployments."),
     }
     return info
 
 
-def get_deployment_info(service: str) -> Dict[str, Any]:
+def get_deployment_info(service: str) -> dict[str, Any]:
     """
     Backwards-compatible wrapper used by infra_server.
 
@@ -458,8 +454,8 @@ def _run_sync(coro):
 
     if loop and loop.is_running():
         import concurrent.futures
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(asyncio.run, coro)
             return future.result(timeout=15)
     return asyncio.run(coro)
-

@@ -5,12 +5,12 @@ Emits lifecycle events (#9, #19).
 """
 
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
-from backend.database import SessionLocal
-from backend.models import Incident, IncidentEvent, Approval as ApprovalModel
 from backend.approval import get_pending
+from backend.database import SessionLocal
+from backend.models import Approval as ApprovalModel
+from backend.models import Incident, IncidentEvent
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ def transition_incident_status(
         inc.status = new_status
         logger.info("Incident %s transitioned: %s → %s", incident_id, current, new_status)
         if new_status == "resolved":
-            inc.resolved_at = datetime.now(timezone.utc)
+            inc.resolved_at = datetime.now(UTC)
             # Fix 5: cancel all pending approvals for this incident
             stale = (
                 db.query(ApprovalModel)
@@ -59,7 +59,7 @@ def transition_incident_status(
             )
             for row in stale:
                 row.status = "cancelled"
-                row.decided_at = datetime.now(timezone.utc)
+                row.decided_at = datetime.now(UTC)
                 row.decided_by = "system"
                 row.reason = "Incident resolved — approval expired"
             if stale:
@@ -98,7 +98,7 @@ def mark_investigating_if_open(incident_id: str) -> bool:
     return transition_incident_status(incident_id, "investigating")
 
 
-def emit_incident_event(incident_id: Optional[str], event_type: str, payload: dict) -> None:
+def emit_incident_event(incident_id: str | None, event_type: str, payload: dict) -> None:
     """Emit event to single event store (#9, #19). Called from approval flow."""
     db = SessionLocal()
     try:

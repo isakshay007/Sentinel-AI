@@ -1,5 +1,6 @@
 import time
 
+
 class MetricsCollector:
     def __init__(self):
         self.incident_start = {}
@@ -28,7 +29,8 @@ class MetricsCollector:
         return {
             "average_mttr_seconds": round(avg_mttr, 2),
             "root_cause_accuracy_percent": round(rca_acc, 2),
-            "incidents": len(self.mttr_values)
+            "incidents": len(self.mttr_values),
         }
+
 
 metrics = MetricsCollector()

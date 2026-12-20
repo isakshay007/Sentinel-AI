@@ -9,23 +9,25 @@ ReAct Loop:
   → produce_diagnosis
 """
 
+import asyncio
 import json
 import logging
-import uuid
-import asyncio
 import os
-from datetime import datetime, timezone
-from typing import TypedDict, Optional, List
+import sys
+import uuid
+from datetime import UTC, datetime
+from typing import TypedDict
 
-from langgraph.graph import StateGraph, END
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage
 from dotenv import load_dotenv
-
+from langchain_core.messages import HumanMessage
+from langchain_groq import ChatGroq
+from langgraph.graph import END, StateGraph
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import TextContent
+from pydantic import SecretStr
+
 from rag.chroma_store import IncidentKnowledgeBase
-import sys
 
 load_dotenv()
 
@@ -36,31 +38,32 @@ logger = logging.getLogger(__name__)
 # STATE SCHEMA
 # =============================================================================
 
+
 class DiagnosticianState(TypedDict):
     # Input (from Watcher)
     incident_id: str
     service: str
-    scenario: Optional[str]
+    scenario: str | None
     watcher_summary: str
-    watcher_metrics: Optional[dict]
+    watcher_metrics: dict | None
     watcher_severity: str
 
     # RAG
     similar_incidents: list
 
     # ReAct loop state
-    hypothesis: Optional[str]
+    hypothesis: str | None
     evidence: list
-    evidence_summary: Optional[str]
-    hypothesis_supported: Optional[bool]
+    evidence_summary: str | None
+    hypothesis_supported: bool | None
     iteration: int
     max_iterations: int
     reasoning_chain: list
 
     # Diagnosis output
-    diagnosis: Optional[dict]
+    diagnosis: dict | None
     confidence: float
-    root_cause: Optional[str]
+    root_cause: str | None
     recommended_actions: list
 
     # Audit
@@ -73,20 +76,18 @@ class DiagnosticianState(TypedDict):
 # MCP TOOL CALLER (reused from watcher)
 # =============================================================================
 
+
 class MCPToolCaller:
     @staticmethod
     async def call_tool(server_module: str, tool_name: str, args: dict) -> dict:
-        params = StdioServerParameters(
-            command=sys.executable,
-            args=["-m", server_module]
-        )
+        params = StdioServerParameters(command=sys.executable, args=["-m", server_module])
         try:
-            async with stdio_client(params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool_name, args)
-                    response_text = result.content[0].text
-                    return json.loads(response_text)
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool_name, args)
+                block = result.content[0]
+                response_text = block.text if isinstance(block, TextContent) else ""
+                return json.loads(response_text)
         except Exception as e:
             return {"error": str(e), "tool": tool_name}
 
@@ -95,8 +96,10 @@ class MCPToolCaller:
 # LLM HELPER
 # =============================================================================
 
+
 def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
     from pathlib import Path
+
     env_path = Path(__file__).parent.parent / ".env"
     load_dotenv(dotenv_path=env_path)
     api_key = os.getenv("GROQ_API_KEY")
@@ -108,7 +111,7 @@ def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
     return ChatGroq(
         model="llama-3.1-8b-instant",
         temperature=temperature,
-        api_key=api_key,
+        api_key=SecretStr(api_key),
     )
 
 
@@ -116,21 +119,22 @@ def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
 # GRAPH NODES
 # =============================================================================
 
+
 async def retrieve_similar(state: DiagnosticianState) -> dict:
     """Node 1: Retrieve similar past incidents from ChromaDB."""
     logger.info("[DIAGNOSTICIAN] Running for service=%s", state["service"])
     kb = IncidentKnowledgeBase()
-    
+
     # Build query from watcher findings
     query = state["watcher_summary"]
-    
+
     # Try with service filter first
     similar = kb.query(
         symptoms=query,
         n_results=3,
         service_filter=state["service"],
     )
-    
+
     # If too few results, broaden search
     if len(similar) < 2:
         similar = kb.query(
@@ -139,18 +143,20 @@ async def retrieve_similar(state: DiagnosticianState) -> dict:
         )
 
     reasoning_chain = state.get("reasoning_chain", [])
-    reasoning_chain.append({
-        "step": "retrieve_similar",
-        "action": f"Retrieved {len(similar)} similar past incidents from knowledge base",
-        "results": [
-            {
-                "title": s["metadata"].get("title", "?"),
-                "similarity": s.get("similarity", 0),
-                "type": s["metadata"].get("type", "?"),
-            }
-            for s in similar
-        ],
-    })
+    reasoning_chain.append(
+        {
+            "step": "retrieve_similar",
+            "action": f"Retrieved {len(similar)} similar past incidents from knowledge base",
+            "results": [
+                {
+                    "title": s["metadata"].get("title", "?"),
+                    "similarity": s.get("similarity", 0),
+                    "type": s["metadata"].get("type", "?"),
+                }
+                for s in similar
+            ],
+        }
+    )
 
     return {
         "similar_incidents": similar,
@@ -179,11 +185,11 @@ async def form_hypothesis(state: DiagnosticianState) -> dict:
 {watcher_summary}
 
 ## Current Metrics
-{json.dumps(watcher_metrics.get('metrics', {}), indent=2) if watcher_metrics else 'No metrics available'}
-Health Status: {watcher_metrics.get('health_status', '?') if watcher_metrics else '?'}
+{json.dumps(watcher_metrics.get("metrics", {}), indent=2) if watcher_metrics else "No metrics available"}
+Health Status: {watcher_metrics.get("health_status", "?") if watcher_metrics else "?"}
 
 ## Similar Past Incidents
-{similar_text if similar_text else 'No similar incidents found.'}"""
+{similar_text if similar_text else "No similar incidents found."}"""
 
     if iteration > 0 and prev_hypothesis:
         context += f"""
@@ -192,7 +198,7 @@ Health Status: {watcher_metrics.get('health_status', '?') if watcher_metrics els
 {prev_hypothesis}
 
 ## Evidence Collected So Far
-{json.dumps(evidence[-3:], indent=2) if evidence else 'None'}
+{json.dumps(evidence[-3:], indent=2) if evidence else "None"}
 
 The previous hypothesis was NOT fully supported by evidence. Form a REVISED hypothesis."""
 
@@ -214,7 +220,7 @@ Respond with ONLY a JSON object (no other text, no markdown):
     try:
         llm = get_groq_llm(temperature=0.2)
         response = llm.invoke([HumanMessage(content=prompt)])
-        clean = response.content.strip()
+        clean = response.text.strip()
         if clean.startswith("```"):
             clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
         if clean.endswith("```"):
@@ -225,12 +231,14 @@ Respond with ONLY a JSON object (no other text, no markdown):
         hypothesis = result.get("hypothesis", "Unknown")
 
         reasoning_chain = state.get("reasoning_chain", [])
-        reasoning_chain.append({
-            "step": f"form_hypothesis (iteration {iteration + 1})",
-            "hypothesis": hypothesis,
-            "reasoning": result.get("reasoning", ""),
-            "evidence_needed": result.get("evidence_needed", []),
-        })
+        reasoning_chain.append(
+            {
+                "step": f"form_hypothesis (iteration {iteration + 1})",
+                "hypothesis": hypothesis,
+                "reasoning": result.get("reasoning", ""),
+                "evidence_needed": result.get("evidence_needed", []),
+            }
+        )
 
         return {
             "hypothesis": hypothesis,
@@ -247,26 +255,28 @@ Respond with ONLY a JSON object (no other text, no markdown):
         return {
             "hypothesis": fallback,
             "iteration": iteration + 1,
-            "errors": state.get("errors", []) + [f"Hypothesis LLM error: {str(e)}"],
-            "reasoning_chain": state.get("reasoning_chain", []) + [{
-                "step": f"form_hypothesis (iteration {iteration + 1})",
-                "hypothesis": fallback,
-                "note": f"Fallback due to error: {str(e)}",
-            }],
+            "errors": [*state.get("errors", []), f"Hypothesis LLM error: {e!s}"],
+            "reasoning_chain": [
+                *state.get("reasoning_chain", []),
+                {
+                    "step": f"form_hypothesis (iteration {iteration + 1})",
+                    "hypothesis": fallback,
+                    "note": f"Fallback due to error: {e!s}",
+                },
+            ],
         }
 
 
 async def gather_evidence(state: DiagnosticianState) -> dict:
     """Node 3: Gather evidence to test the hypothesis via MCP tools."""
     service = state["service"]
-    hypothesis = state.get("hypothesis", "")
+    hypothesis = state.get("hypothesis") or ""
     tool_calls = state.get("tool_calls", [])
     evidence = state.get("evidence", [])
 
     # Gather multiple types of evidence
 
     # Evidence 1: Search logs for clues related to hypothesis
-    search_terms = ["error", "timeout", "memory", "connection", "deploy"]
     # Pick relevant search term based on hypothesis
     search_term = "error"
     hyp_lower = hypothesis.lower()
@@ -280,69 +290,81 @@ async def gather_evidence(state: DiagnosticianState) -> dict:
         search_term = "connection"
 
     log_result = await MCPToolCaller.call_tool(
-        "mcp_servers.logs_server", "search_logs",
-        {"query": search_term, "service": service, "minutes_ago": 120, "max_results": 15}
+        "mcp_servers.logs_server",
+        "search_logs",
+        {"query": search_term, "service": service, "minutes_ago": 120, "max_results": 15},
     )
-    tool_calls.append({
-        "tool": "search_logs", "server": "LogsMCP",
-        "args": {"query": search_term, "service": service},
-        "result_summary": f"{log_result.get('total_matches', 0)} matches for '{search_term}'"
-    })
-    evidence.append({
-        "type": "log_search",
-        "query": search_term,
-        "matches": log_result.get("total_matches", 0),
-        "sample_logs": [
-            log.get("message", "")[:100]
-            for log in log_result.get("results", [])[:5]
-        ],
-    })
+    tool_calls.append(
+        {
+            "tool": "search_logs",
+            "server": "LogsMCP",
+            "args": {"query": search_term, "service": service},
+            "result_summary": f"{log_result.get('total_matches', 0)} matches for '{search_term}'",
+        }
+    )
+    evidence.append(
+        {
+            "type": "log_search",
+            "query": search_term,
+            "matches": log_result.get("total_matches", 0),
+            "sample_logs": [log.get("message", "")[:100] for log in log_result.get("results", [])[:5]],
+        }
+    )
 
     # Evidence 2: Check multiple metrics
     for metric in ["memory_percent", "error_rate", "response_time_ms", "cpu_percent"]:
         metric_args = {"service": service, "metric": metric}
-        anomaly_result = await MCPToolCaller.call_tool(
-            "mcp_servers.metrics_server", "detect_anomaly", metric_args
+        anomaly_result = await MCPToolCaller.call_tool("mcp_servers.metrics_server", "detect_anomaly", metric_args)
+        tool_calls.append(
+            {
+                "tool": "detect_anomaly",
+                "server": "MetricsMCP",
+                "args": {"service": service, "metric": metric},
+                "result_summary": f"{metric}: anomalous={anomaly_result.get('is_anomalous', '?')}",
+            }
         )
-        tool_calls.append({
-            "tool": "detect_anomaly", "server": "MetricsMCP",
-            "args": {"service": service, "metric": metric},
-            "result_summary": f"{metric}: anomalous={anomaly_result.get('is_anomalous', '?')}"
-        })
-        evidence.append({
-            "type": "anomaly_check",
-            "metric": metric,
-            "is_anomalous": anomaly_result.get("is_anomalous", False),
-            "severity": anomaly_result.get("severity", "normal"),
-            "value": anomaly_result.get("evidence", {}).get("current_value"),
-        })
+        evidence.append(
+            {
+                "type": "anomaly_check",
+                "metric": metric,
+                "is_anomalous": anomaly_result.get("is_anomalous", False),
+                "severity": anomaly_result.get("severity", "normal"),
+                "value": anomaly_result.get("evidence", {}).get("current_value"),
+            }
+        )
 
     # Evidence 3: Check deployment history / container state
     deploy_result = await MCPToolCaller.call_tool(
-        "mcp_servers.infra_server", "get_deployment_history",
-        {"service": service}
+        "mcp_servers.infra_server", "get_deployment_history", {"service": service}
     )
     deployment_info = deploy_result.get("deployment_info", {}) if isinstance(deploy_result, dict) else {}
-    tool_calls.append({
-        "tool": "get_deployment_history", "server": "InfraMCP",
-        "args": {"service": service},
-        "result_summary": f"status={deployment_info.get('status', '?')}, restarts={deployment_info.get('restart_count', 0)}"
-    })
-    evidence.append({
-        "type": "deployment_history",
-        # In live mode we run single-version containers; restarts are not code deploys.
-        "recent_deploys": 0,
-        "current_image": deployment_info.get("current_image", "?"),
-        "status": deployment_info.get("status", "?"),
-        "restart_count": deployment_info.get("restart_count", 0),
-    })
+    tool_calls.append(
+        {
+            "tool": "get_deployment_history",
+            "server": "InfraMCP",
+            "args": {"service": service},
+            "result_summary": f"status={deployment_info.get('status', '?')}, restarts={deployment_info.get('restart_count', 0)}",
+        }
+    )
+    evidence.append(
+        {
+            "type": "deployment_history",
+            # In live mode we run single-version containers; restarts are not code deploys.
+            "recent_deploys": 0,
+            "current_image": deployment_info.get("current_image", "?"),
+            "status": deployment_info.get("status", "?"),
+            "restart_count": deployment_info.get("restart_count", 0),
+        }
+    )
 
     reasoning_chain = state.get("reasoning_chain", [])
-    reasoning_chain.append({
-        "step": f"gather_evidence (iteration {state.get('iteration', 1)})",
-        "evidence_count": len(evidence),
-        "tools_called": len(tool_calls),
-    })
+    reasoning_chain.append(
+        {
+            "step": f"gather_evidence (iteration {state.get('iteration', 1)})",
+            "evidence_count": len(evidence),
+            "tools_called": len(tool_calls),
+        }
+    )
 
     return {
         "evidence": evidence,
@@ -353,7 +375,7 @@ async def gather_evidence(state: DiagnosticianState) -> dict:
 
 async def evaluate_evidence(state: DiagnosticianState) -> dict:
     """Node 4: LLM evaluates if evidence supports the hypothesis."""
-    hypothesis = state.get("hypothesis", "")
+    hypothesis = state.get("hypothesis") or ""
     evidence = state.get("evidence", [])
     similar = state.get("similar_incidents", [])
     iteration = state.get("iteration", 1)
@@ -370,7 +392,7 @@ async def evaluate_evidence(state: DiagnosticianState) -> dict:
 {evidence_text}
 
 ## Similar Past Incidents
-{json.dumps([s['metadata'] for s in similar[:3]], indent=2) if similar else 'None'}
+{json.dumps([s["metadata"] for s in similar[:3]], indent=2) if similar else "None"}
 
 Evaluate whether the evidence SUPPORTS or CONTRADICTS the hypothesis.
 Consider: Do the anomalous metrics align with the hypothesis? Do the logs contain clues?
@@ -389,7 +411,7 @@ Respond with ONLY a JSON object (no other text, no markdown):
     try:
         llm = get_groq_llm(temperature=0.1)
         response = llm.invoke([HumanMessage(content=prompt)])
-        clean = response.content.strip()
+        clean = response.text.strip()
         if clean.startswith("```"):
             clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
         if clean.endswith("```"):
@@ -399,12 +421,14 @@ Respond with ONLY a JSON object (no other text, no markdown):
         result = json.loads(clean)
 
         reasoning_chain = state.get("reasoning_chain", [])
-        reasoning_chain.append({
-            "step": f"evaluate_evidence (iteration {iteration})",
-            "supported": result.get("hypothesis_supported", False),
-            "confidence": result.get("confidence", 0),
-            "summary": result.get("evidence_summary", ""),
-        })
+        reasoning_chain.append(
+            {
+                "step": f"evaluate_evidence (iteration {iteration})",
+                "supported": result.get("hypothesis_supported", False),
+                "confidence": result.get("confidence", 0),
+                "summary": result.get("evidence_summary", ""),
+            }
+        )
 
         return {
             "hypothesis_supported": result.get("hypothesis_supported", False),
@@ -421,11 +445,11 @@ Respond with ONLY a JSON object (no other text, no markdown):
             "hypothesis_supported": fallback_supported,
             "confidence": 0.7 if fallback_supported else 0.4,
             "evidence_summary": f"Rule-based: {len(anomalies)} anomalous metrics found",
-            "errors": state.get("errors", []) + [f"Evidence eval error: {str(e)}"],
-            "reasoning_chain": state.get("reasoning_chain", []) + [{
-                "step": f"evaluate_evidence (iteration {iteration})",
-                "note": f"Fallback: {len(anomalies)} anomalies",
-            }],
+            "errors": [*state.get("errors", []), f"Evidence eval error: {e!s}"],
+            "reasoning_chain": [
+                *state.get("reasoning_chain", []),
+                {"step": f"evaluate_evidence (iteration {iteration})", "note": f"Fallback: {len(anomalies)} anomalies"},
+            ],
         }
 
 
@@ -459,7 +483,7 @@ async def produce_diagnosis(state: DiagnosticianState) -> dict:
 {json.dumps(reasoning_chain, indent=2)}
 
 ## Similar Past Resolutions
-{json.dumps(similar_resolutions, indent=2) if similar_resolutions else 'No similar resolutions available'}
+{json.dumps(similar_resolutions, indent=2) if similar_resolutions else "No similar resolutions available"}
 
 Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
 {{
@@ -478,7 +502,7 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
     try:
         llm = get_groq_llm(temperature=0.1)
         response = llm.invoke([HumanMessage(content=prompt)])
-        clean = response.content.strip()
+        clean = response.text.strip()
         if clean.startswith("```"):
             clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
         if clean.endswith("```"):
@@ -489,22 +513,17 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
 
         # Post-LLM normalization: override root_cause_category based on actual
         # metric evidence so the label is deterministic across runs.
-        anomalous_metrics = [
-            e for e in evidence
-            if e.get("type") == "anomaly_check" and e.get("is_anomalous")
-        ]
+        anomalous_metrics = [e for e in evidence if e.get("type") == "anomaly_check" and e.get("is_anomalous")]
         metric_names = {e.get("metric") for e in anomalous_metrics}
 
         # Check for service down (container exited/dead or up==0)
         container_down = [
-            e for e in evidence
+            e
+            for e in evidence
             if (e.get("type") in ("container_status", "deployment_history"))
             and e.get("status") in ("exited", "dead", "stopped")
         ]
-        up_zero = any(
-            a.get("metric") == "up" and float(a.get("value", 1)) == 0
-            for a in anomalous_metrics
-        )
+        up_zero = any(a.get("metric") == "up" and float(a.get("value", 1)) == 0 for a in anomalous_metrics)
         # Also check the watcher's detection context for service-down
         watcher_metrics = state.get("watcher_metrics") or {}
         watcher_up = watcher_metrics.get("detection_metrics", {}).get("up")
@@ -527,16 +546,22 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
         # keep LLM's label only if no metric evidence overrides it
 
         rc = str(diagnosis.get("root_cause", "?"))[:120]
-        logger.info("[DIAGNOSTICIAN] Root cause: category=%s confidence=%.2f summary=%s",
-                    diagnosis.get("root_cause_category", "?"),
-                    float(diagnosis.get("confidence", 0)),
-                    rc)
-        logger.info("[DEMO] Diagnostician done | root_cause=%s | confidence=%.2f", rc, float(diagnosis.get("confidence", 0)))
-        reasoning_chain.append({
-            "step": "produce_diagnosis",
-            "root_cause": diagnosis.get("root_cause", "?"),
-            "confidence": diagnosis.get("confidence", 0),
-        })
+        logger.info(
+            "[DIAGNOSTICIAN] Root cause: category=%s confidence=%.2f summary=%s",
+            diagnosis.get("root_cause_category", "?"),
+            float(diagnosis.get("confidence", 0)),
+            rc,
+        )
+        logger.info(
+            "[DEMO] Diagnostician done | root_cause=%s | confidence=%.2f", rc, float(diagnosis.get("confidence", 0))
+        )
+        reasoning_chain.append(
+            {
+                "step": "produce_diagnosis",
+                "root_cause": diagnosis.get("root_cause", "?"),
+                "confidence": diagnosis.get("confidence", 0),
+            }
+        )
 
         return {
             "diagnosis": diagnosis,
@@ -561,13 +586,14 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
             "root_cause": hypothesis,
             "confidence": confidence,
             "recommended_actions": fallback["recommended_actions"],
-            "errors": state.get("errors", []) + [f"Diagnosis error: {str(e)}"],
+            "errors": [*state.get("errors", []), f"Diagnosis error: {e!s}"],
         }
 
 
 # =============================================================================
 # CONDITIONAL EDGES
 # =============================================================================
+
 
 def should_revise_or_diagnose(state: DiagnosticianState) -> str:
     """Decide whether to revise hypothesis or produce final diagnosis."""
@@ -588,6 +614,7 @@ def should_revise_or_diagnose(state: DiagnosticianState) -> str:
 # =============================================================================
 # BUILD GRAPH
 # =============================================================================
+
 
 def build_diagnostician_graph():
     graph = StateGraph(DiagnosticianState)
@@ -612,7 +639,7 @@ def build_diagnostician_graph():
         {
             "produce_diagnosis": "produce_diagnosis",
             "revise": "form_hypothesis",  # Loop back with new hypothesis
-        }
+        },
     )
 
     graph.add_edge("produce_diagnosis", END)
@@ -624,13 +651,14 @@ def build_diagnostician_graph():
 # RUN
 # =============================================================================
 
+
 async def run_diagnostician(
     incident_id: str,
     service: str,
     watcher_summary: str,
-    watcher_metrics: dict = None,
+    watcher_metrics: dict | None = None,
     watcher_severity: str = "high",
-    scenario: str = None,
+    scenario: str | None = None,
 ) -> dict:
     """Run the Diagnostician agent."""
     diagnostician = build_diagnostician_graph()
@@ -656,7 +684,7 @@ async def run_diagnostician(
         recommended_actions=[],
         tool_calls=[],
         errors=[],
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
     )
 
     final_state = await diagnostician.ainvoke(initial_state)
@@ -667,7 +695,10 @@ async def run_diagnostician(
 # WATCHER → DIAGNOSTICIAN PIPELINE
 # =============================================================================
 
-async def watcher_to_diagnostician(service: str, scenario: str = None, detection_context: dict = None) -> dict:
+
+async def watcher_to_diagnostician(
+    service: str, scenario: str | None = None, detection_context: dict | None = None
+) -> dict:
     """Run Watcher, then feed results into Diagnostician."""
     from agents.watcher import run_watcher
 
@@ -678,7 +709,7 @@ async def watcher_to_diagnostician(service: str, scenario: str = None, detection
     watcher_result = await run_watcher(service, scenario, detection_context=detection_context)
 
     if not watcher_result.get("should_alert"):
-        print(f"  Watcher did not detect an incident. Skipping diagnosis.")
+        print("  Watcher did not detect an incident. Skipping diagnosis.")
         return {"watcher": watcher_result, "diagnostician": None}
 
     incident_id = watcher_result.get("incident_id", "N/A")
@@ -710,36 +741,37 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="SentinelAI Diagnostician Agent")
     parser.add_argument("--service", default="user-service")
     parser.add_argument("--scenario", default=None)
-    parser.add_argument("--full-pipeline", action="store_true",
-                        help="Run Watcher → Diagnostician pipeline")
+    parser.add_argument("--full-pipeline", action="store_true", help="Run Watcher → Diagnostician pipeline")
     args = parser.parse_args()
 
-    print(f"\n{'='*60}")
-    print(f"  SentinelAI Diagnostician Agent")
+    print(f"\n{'=' * 60}")
+    print("  SentinelAI Diagnostician Agent")
     print(f"  Service: {args.service}")
     if args.scenario:
         print(f"  Scenario: {args.scenario}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     if args.full_pipeline:
         result = asyncio.run(watcher_to_diagnostician(args.service, args.scenario))
         diag = result.get("diagnostician")
     else:
         # Run diagnostician standalone with mock watcher input
-        diag = asyncio.run(run_diagnostician(
-            incident_id=str(uuid.uuid4()),
-            service=args.service,
-            watcher_summary=f"Critical anomaly detected on {args.service}. Memory/error metrics elevated.",
-            watcher_severity="critical",
-            scenario=args.scenario,
-        ))
+        diag = asyncio.run(
+            run_diagnostician(
+                incident_id=str(uuid.uuid4()),
+                service=args.service,
+                watcher_summary=f"Critical anomaly detected on {args.service}. Memory/error metrics elevated.",
+                watcher_severity="critical",
+                scenario=args.scenario,
+            )
+        )
 
     if not diag:
         print("\n  No diagnosis produced.")
     else:
-        print(f"\n{'─'*60}")
-        print(f"  DIAGNOSIS")
-        print(f"{'─'*60}")
+        print(f"\n{'─' * 60}")
+        print("  DIAGNOSIS")
+        print(f"{'─' * 60}")
         print(f"  Root Cause:    {diag.get('root_cause', 'N/A')}")
         print(f"  Confidence:    {diag.get('confidence', 0):.0%}")
 
@@ -749,7 +781,7 @@ if __name__ == "__main__":
 
         actions = diag.get("recommended_actions", [])
         if actions:
-            print(f"\n  Recommended Actions:")
+            print("\n  Recommended Actions:")
             for a in actions:
                 if isinstance(a, dict):
                     print(f"    {a.get('priority', '?')}. [{a.get('risk_level', '?')}] {a.get('action', '?')}")
@@ -761,16 +793,16 @@ if __name__ == "__main__":
         print(f"\n  Reasoning Chain ({len(diag.get('reasoning_chain', []))} steps):")
         for step in diag.get("reasoning_chain", []):
             print(f"    > {step.get('step', '?')}")
-            if 'hypothesis' in step:
+            if "hypothesis" in step:
                 print(f"      Hypothesis: {step['hypothesis'][:80]}...")
-            if 'supported' in step:
+            if "supported" in step:
                 print(f"      Supported: {step['supported']} (conf: {step.get('confidence', '?')})")
 
         print(f"\n  MCP Tool Calls: {len(diag.get('tool_calls', []))}")
         print(f"  Iterations:     {diag.get('iteration', '?')}")
 
         if diag.get("errors"):
-            print(f"\n  Errors:")
+            print("\n  Errors:")
             for e in diag["errors"]:
                 print(f"    ! {e}")
     print()

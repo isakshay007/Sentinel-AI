@@ -13,10 +13,11 @@ import concurrent.futures
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import TextContent
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ _TOOL_SERVER_MAP = {
 
 # ─── MCP call helper ─────────────────────────────────────────────────────────
 
+
 def _call_mcp_sync(server_module: str, tool_name: str, args: dict) -> dict:
     """Call an MCP tool synchronously by spawning the server as a subprocess."""
 
@@ -44,11 +46,11 @@ def _call_mcp_sync(server_module: str, tool_name: str, args: dict) -> dict:
             args=["-m", server_module],
         )
         try:
-            async with stdio_client(params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool_name, args)
-                    return json.loads(result.content[0].text)
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool_name, args)
+                block = result.content[0]
+                return json.loads(block.text if isinstance(block, TextContent) else "")
         except Exception as e:
             return {"error": str(e), "tool": tool_name}
 
@@ -65,6 +67,7 @@ def _call_mcp_sync(server_module: str, tool_name: str, args: dict) -> dict:
 
 
 # ─── Single-tool executor (called by approve_action) ─────────────────────────
+
 
 def execute_single_tool(tool: str, tool_args: dict) -> dict:
     """
@@ -102,6 +105,7 @@ def execute_single_tool(tool: str, tool_args: dict) -> dict:
 
 # ─── Multi-action executor (for full-pipeline CLI / testing) ─────────────────
 
+
 def execute_actions(
     service: str,
     actions: list,
@@ -128,17 +132,18 @@ def execute_actions(
         "service": service,
         "tasks_executed": len(actions),
         "results": results,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
 # ─── Full pipeline (Watcher → Diagnostician → Strategist → Executor) ─────────
 
-async def full_pipeline_with_execution(service: str, scenario: str = None) -> dict:
+
+async def full_pipeline_with_execution(service: str, scenario: str | None = None) -> dict:
     """Run the complete incident response pipeline including execution."""
     from agents.strategist import full_pipeline
 
-    print(f"\n  Phases 1-3: Watcher → Diagnostician → Strategist...")
+    print("\n  Phases 1-3: Watcher → Diagnostician → Strategist...")
     pipeline_result = await full_pipeline(service, scenario)
 
     watcher = pipeline_result.get("watcher", {})
@@ -196,11 +201,11 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    print(f"\n{'='*60}")
-    print(f"  SentinelAI Executor (Direct MCP)")
+    print(f"\n{'=' * 60}")
+    print("  SentinelAI Executor (Direct MCP)")
     print(f"  Service: {args.service}")
     print(f"  Scenario: {args.scenario}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     if args.full_pipeline:
         result = asyncio.run(full_pipeline_with_execution(args.service, args.scenario))
@@ -232,9 +237,9 @@ if __name__ == "__main__":
             severity="critical",
         )
 
-    print(f"\n{'─'*60}")
-    print(f"  EXECUTION RESULT")
-    print(f"{'─'*60}")
+    print(f"\n{'─' * 60}")
+    print("  EXECUTION RESULT")
+    print(f"{'─' * 60}")
     print(f"  Status:         {exec_result.get('status', 'N/A')}")
     print(f"  Tasks Executed: {exec_result.get('tasks_executed', 0)}")
     for r in exec_result.get("results", []):

@@ -28,6 +28,11 @@ dependencies = [
 ]
 
 [dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.8",
+]
 eval = [
     "deepeval>=3.8.8,<4",
 ]
@@ -36,3 +41,41 @@ eval = [
 package = false
 # deepeval 3.x pulls in sentry-sdk unbounded and passes options sentry-sdk 3 removed
 constraint-dependencies = ["sentry-sdk<3"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["services", "frontend", "backend/alembic/versions"]
+force-exclude = true # honour the excludes when pre-commit passes file names
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "S", "RUF"]
+ignore = [
+    "E501", # line length is the formatter's job; long prompt strings stay readable
+]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Body", "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"] # assert is how pytest works
+
+[tool.mypy]
+python_version = "3.11"
+files = ["agents", "backend", "mcp_servers"]
+exclude = ["backend/alembic/"]
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+# docker-py ships no type hints; without this mypy resolves `import docker` to this repo's docker/ folder
+module = ["docker", "docker.*"]
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+# ChromaDB store is replaced by pgvector in phase 3; not worth typing against chromadb's stubs first
+module = ["rag.*"]
+ignore_errors = true

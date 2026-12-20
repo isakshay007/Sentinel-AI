@@ -8,11 +8,12 @@ Usage:
   python -m rag.chroma_store --query "memory usage climbing steadily"
 """
 
-import json
-import uuid
-import chromadb
+import logging
 from pathlib import Path
-from typing import List, Dict, Optional
+
+import chromadb
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # SYNTHETIC PAST INCIDENTS — Seeds the knowledge base
@@ -206,26 +207,25 @@ PAST_INCIDENTS = [
 # CHROMA STORE
 # =============================================================================
 
+
 class IncidentKnowledgeBase:
     """
     ChromaDB-backed knowledge base for similar incident retrieval.
     Uses sentence-transformers embeddings for semantic search.
     """
 
-    def __init__(self, persist_dir: str = None):
+    def __init__(self, persist_dir: str | None = None):
         if persist_dir:
             self.client = chromadb.PersistentClient(path=persist_dir)
         else:
-            self.client = chromadb.PersistentClient(
-                path=str(Path(__file__).parent.parent / "data" / "chromadb")
-            )
+            self.client = chromadb.PersistentClient(path=str(Path(__file__).parent.parent / "data" / "chromadb"))
 
         self.collection = self.client.get_or_create_collection(
             name="past_incidents",
             metadata={"hnsw:space": "cosine"},
         )
 
-    def seed(self, incidents: List[Dict] = None):
+    def seed(self, incidents: list[dict] | None = None):
         """Seed the knowledge base with past incidents."""
         incidents = incidents or PAST_INCIDENTS
 
@@ -254,13 +254,15 @@ class IncidentKnowledgeBase:
 
             ids.append(inc["id"])
             documents.append(doc)
-            metadatas.append({
-                "title": inc["title"],
-                "service": inc["service"],
-                "type": inc["type"],
-                "severity": inc["severity"],
-                "time_to_resolve": inc["time_to_resolve_minutes"],
-            })
+            metadatas.append(
+                {
+                    "title": inc["title"],
+                    "service": inc["service"],
+                    "type": inc["type"],
+                    "severity": inc["severity"],
+                    "time_to_resolve": inc["time_to_resolve_minutes"],
+                }
+            )
 
         self.collection.upsert(
             ids=ids,
@@ -269,9 +271,9 @@ class IncidentKnowledgeBase:
         )
         print(f"  Seeded {len(incidents)} past incidents into ChromaDB")
 
-    def query(self, symptoms: str, n_results: int = 3,
-              service_filter: str = None,
-              type_filter: str = None) -> List[Dict]:
+    def query(
+        self, symptoms: str, n_results: int = 3, service_filter: str | None = None, type_filter: str | None = None
+    ) -> list[dict]:
         """
         Find similar past incidents based on symptom description.
 
@@ -318,16 +320,18 @@ class IncidentKnowledgeBase:
                 distance = results["distances"][0][i] if results["distances"] else None
                 similarity = round(1 - distance, 4) if distance is not None else None
 
-                similar_incidents.append({
-                    "id": doc_id,
-                    "similarity": similarity,
-                    "metadata": results["metadatas"][0][i] if results["metadatas"] else {},
-                    "document": results["documents"][0][i] if results["documents"] else "",
-                })
+                similar_incidents.append(
+                    {
+                        "id": doc_id,
+                        "similarity": similarity,
+                        "metadata": results["metadatas"][0][i] if results["metadatas"] else {},
+                        "document": results["documents"][0][i] if results["documents"] else "",
+                    }
+                )
 
         return similar_incidents
 
-    def get_incident(self, incident_id: str) -> Optional[Dict]:
+    def get_incident(self, incident_id: str) -> dict | None:
         """Retrieve a specific incident by ID."""
         try:
             result = self.collection.get(
@@ -340,8 +344,8 @@ class IncidentKnowledgeBase:
                     "metadata": result["metadatas"][0] if result["metadatas"] else {},
                     "document": result["documents"][0] if result["documents"] else "",
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Incident %s lookup failed: %s", incident_id, exc)
         return None
 
     def count(self) -> int:
@@ -371,15 +375,13 @@ if __name__ == "__main__":
         print(f"  Total incidents: {kb.count()}")
 
     elif args.query:
-        print(f"\n  Searching: \"{args.query}\"")
+        print(f'\n  Searching: "{args.query}"')
         if args.service:
             print(f"  Filter: service={args.service}")
         if args.type:
             print(f"  Filter: type={args.type}")
 
-        results = kb.query(args.query, n_results=3,
-                          service_filter=args.service,
-                          type_filter=args.type)
+        results = kb.query(args.query, n_results=3, service_filter=args.service, type_filter=args.type)
 
         print(f"\n  Found {len(results)} similar incidents:\n")
         for i, r in enumerate(results, 1):

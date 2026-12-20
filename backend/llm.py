@@ -1,8 +1,9 @@
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage, SystemMessage
 from dotenv import load_dotenv
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_groq import ChatGroq
 
 load_dotenv()
+
 
 def get_llm(model: str = "llama-3.1-8b-instant", temperature: float = 0.1):
     return ChatGroq(
@@ -10,11 +11,12 @@ def get_llm(model: str = "llama-3.1-8b-instant", temperature: float = 0.1):
         temperature=temperature,
     )
 
-def quick_prompt(prompt: str, system: str = None, model: str = "llama-3.1-8b-instant") -> str:
+
+def quick_prompt(prompt: str, system: str | None = None, model: str = "llama-3.1-8b-instant") -> str:
     llm = get_llm(model)
-    messages = []
+    messages: list[BaseMessage] = []
     if system:
         messages.append(SystemMessage(content=system))
     messages.append(HumanMessage(content=prompt))
     response = llm.invoke(messages)
-    return response.content
+    return response.text

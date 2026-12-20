@@ -19,17 +19,19 @@ def persist_strategist_result(strat: dict) -> None:
             incident_id=strat.get("incident_id"),
             agent_name="strategist",
             decision_type="plan",
-            reasoning=json.dumps({
-                "selected_plan": strat.get("selected_plan", {}).get("name"),
-                "total_plans": len(strat.get("plans", [])),
-                "approved_actions": len(strat.get("approved_actions", [])),
-                "pending_actions": len(strat.get("pending_actions", [])),
-                "execution_results": strat.get("execution_results", []),
-                "delegated_tasks": [
-                    {"action": t.get("action"), "status": t.get("status"), "risk": t.get("risk_level")}
-                    for t in strat.get("delegated_tasks", [])
-                ],
-            }),
+            reasoning=json.dumps(
+                {
+                    "selected_plan": strat.get("selected_plan", {}).get("name"),
+                    "total_plans": len(strat.get("plans", [])),
+                    "approved_actions": len(strat.get("approved_actions", [])),
+                    "pending_actions": len(strat.get("pending_actions", [])),
+                    "execution_results": strat.get("execution_results", []),
+                    "delegated_tasks": [
+                        {"action": t.get("action"), "status": t.get("status"), "risk": t.get("risk_level")}
+                        for t in strat.get("delegated_tasks", [])
+                    ],
+                }
+            ),
             confidence=strat.get("diagnostician_confidence", 0.0),
             tool_calls=strat.get("tool_calls", []),
         )
@@ -54,7 +56,7 @@ def persist_strategist_result(strat: dict) -> None:
         db.close()
 
 
-async def run_and_persist(service: str, scenario: str = None) -> dict:
+async def run_and_persist(service: str, scenario: str | None = None) -> dict:
     result = await full_pipeline(service, scenario)
     strat = result.get("strategist")
 

@@ -6,6 +6,7 @@ DO NOT use in production.
 
 import logging
 import os
+
 from fastapi import APIRouter, HTTPException
 
 router = APIRouter(prefix="/api/dev", tags=["dev"])
@@ -25,9 +26,9 @@ def dev_reset():
     if not _DEV_ENABLED:
         raise HTTPException(status_code=403, detail="Dev reset disabled. Set SENTINEL_DEV_MODE=1 to enable.")
 
-    from backend.database import SessionLocal
-    from backend.models import Incident, AgentDecision, AuditLog, EvalResult, Approval, IncidentEvent
     from backend.approval import clear_approval_store
+    from backend.database import SessionLocal
+    from backend.models import AgentDecision, Approval, AuditLog, EvalResult, Incident, IncidentEvent
 
     db = SessionLocal()
     try:
@@ -42,7 +43,7 @@ def dev_reset():
     except Exception as e:
         db.rollback()
         logger.exception("DEV RESET failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
     finally:
         db.close()
 

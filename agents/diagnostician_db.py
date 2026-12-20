@@ -5,7 +5,6 @@ Runs full Watcher → Diagnostician pipeline and stores everything in PostgreSQL
 
 import asyncio
 import json
-from datetime import datetime, timezone
 
 from agents.diagnostician import watcher_to_diagnostician
 from backend.database import SessionLocal
@@ -20,18 +19,19 @@ def persist_diagnostician_result(diag: dict) -> None:
             incident_id=diag.get("incident_id"),
             agent_name="diagnostician",
             decision_type="diagnose",
-            reasoning=json.dumps({
-                "root_cause": diag.get("root_cause"),
-                "hypothesis": diag.get("hypothesis"),
-                "evidence_summary": diag.get("evidence_summary"),
-                "diagnosis": diag.get("diagnosis"),
-                "reasoning_chain": diag.get("reasoning_chain"),
-                "iterations": diag.get("iteration"),
-                "similar_incidents": [
-                    s.get("metadata", {}).get("title")
-                    for s in diag.get("similar_incidents", [])
-                ],
-            }),
+            reasoning=json.dumps(
+                {
+                    "root_cause": diag.get("root_cause"),
+                    "hypothesis": diag.get("hypothesis"),
+                    "evidence_summary": diag.get("evidence_summary"),
+                    "diagnosis": diag.get("diagnosis"),
+                    "reasoning_chain": diag.get("reasoning_chain"),
+                    "iterations": diag.get("iteration"),
+                    "similar_incidents": [
+                        s.get("metadata", {}).get("title") for s in diag.get("similar_incidents", [])
+                    ],
+                }
+            ),
             confidence=diag.get("confidence", 0.0),
             tool_calls=diag.get("tool_calls", []),
         )
@@ -56,7 +56,7 @@ def persist_diagnostician_result(diag: dict) -> None:
         db.close()
 
 
-async def run_and_persist(service: str, scenario: str = None) -> dict:
+async def run_and_persist(service: str, scenario: str | None = None) -> dict:
     result = await watcher_to_diagnostician(service, scenario)
     diag = result.get("diagnostician")
 

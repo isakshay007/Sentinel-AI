@@ -27,12 +27,12 @@ SERVERS = {
             {
                 "tool": "search_logs",
                 "args": {"query": "error", "severity": "ERROR", "minutes_ago": 120},
-                "description": "Search for ERROR logs"
+                "description": "Search for ERROR logs",
             },
             {
                 "tool": "get_recent_errors",
                 "args": {"minutes": 60, "include_warnings": True},
-                "description": "Get recent errors and warnings"
+                "description": "Get recent errors and warnings",
             },
         ],
     },
@@ -43,17 +43,17 @@ SERVERS = {
             {
                 "tool": "get_current_metrics",
                 "args": {"service": "user-service"},
-                "description": "Get current user-service metrics"
+                "description": "Get current user-service metrics",
             },
             {
                 "tool": "get_metric_history",
                 "args": {"service": "user-service", "metric": "memory_percent", "minutes": 120},
-                "description": "Get memory history for user-service"
+                "description": "Get memory history for user-service",
             },
             {
                 "tool": "detect_anomaly",
                 "args": {"service": "user-service", "metric": "memory_percent"},
-                "description": "Check memory anomaly on user-service"
+                "description": "Check memory anomaly on user-service",
             },
         ],
     },
@@ -64,17 +64,17 @@ SERVERS = {
             {
                 "tool": "get_deployment_history",
                 "args": {"service": "payment-service", "limit": 5},
-                "description": "Get payment-service deploy history"
+                "description": "Get payment-service deploy history",
             },
             {
                 "tool": "scale_service",
                 "args": {"service": "api-gateway", "replicas": 4, "reason": "integration test"},
-                "description": "Scale api-gateway to 4 replicas"
+                "description": "Scale api-gateway to 4 replicas",
             },
             {
                 "tool": "restart_service",
                 "args": {"service": "user-service", "reason": "integration test"},
-                "description": "Restart user-service"
+                "description": "Restart user-service",
             },
         ],
     },
@@ -82,11 +82,7 @@ SERVERS = {
         "command": sys.executable,
         "args": ["-m", "mcp_servers.alert_server"],
         "test_calls": [
-            {
-                "tool": "get_on_call_engineer",
-                "args": {},
-                "description": "Get current on-call info"
-            },
+            {"tool": "get_on_call_engineer", "args": {}, "description": "Get current on-call info"},
             {
                 "tool": "send_notification",
                 "args": {
@@ -95,7 +91,7 @@ SERVERS = {
                     "severity": "high",
                     "service": "user-service",
                 },
-                "description": "Send Slack notification"
+                "description": "Send Slack notification",
             },
             {
                 "tool": "create_incident_ticket",
@@ -105,7 +101,7 @@ SERVERS = {
                     "priority": "P1",
                     "service": "user-service",
                 },
-                "description": "Create P1 incident ticket"
+                "description": "Create P1 incident ticket",
             },
         ],
     },
@@ -114,9 +110,9 @@ SERVERS = {
 
 async def test_server(name: str, config: dict) -> dict:
     """Test a single MCP server by connecting, listing tools, and calling them."""
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"  Testing: {name}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     results = {
         "server": name,
@@ -132,65 +128,65 @@ async def test_server(name: str, config: dict) -> dict:
     )
 
     try:
-        async with stdio_client(server_params) as (read, write):
-            async with ClientSession(read, write) as session:
-                # Initialize
-                await session.initialize()
-                print(f"  ✓ Connected to {name}")
+        async with stdio_client(server_params) as (read, write), ClientSession(read, write) as session:
+            # Initialize
+            await session.initialize()
+            print(f"  ✓ Connected to {name}")
 
-                # List tools
-                tools_response = await session.list_tools()
-                tools = tools_response.tools
-                results["tools_discovered"] = [
-                    {"name": t.name, "description": t.description[:80]}
-                    for t in tools
-                ]
-                print(f"  ✓ Discovered {len(tools)} tools:")
-                for t in tools:
-                    print(f"      • {t.name}: {t.description[:60]}...")
+            # List tools
+            tools_response = await session.list_tools()
+            tools = tools_response.tools
+            results["tools_discovered"] = [{"name": t.name, "description": t.description[:80]} for t in tools]
+            print(f"  ✓ Discovered {len(tools)} tools:")
+            for t in tools:
+                print(f"      • {t.name}: {t.description[:60]}...")
 
-                # Call each test tool
-                for test in config["test_calls"]:
-                    tool_name = test["tool"]
-                    tool_args = test["args"]
-                    desc = test["description"]
+            # Call each test tool
+            for test in config["test_calls"]:
+                tool_name = test["tool"]
+                tool_args = test["args"]
+                desc = test["description"]
 
-                    try:
-                        result = await session.call_tool(tool_name, tool_args)
+                try:
+                    result = await session.call_tool(tool_name, tool_args)
 
-                        # Parse the response
-                        response_text = ""
-                        for content in result.content:
-                            if hasattr(content, "text"):
-                                response_text = content.text
+                    # Parse the response
+                    response_text = ""
+                    for content in result.content:
+                        if hasattr(content, "text"):
+                            response_text = content.text
 
-                        response_data = json.loads(response_text)
-                        has_error = "error" in response_data
+                    response_data = json.loads(response_text)
+                    has_error = "error" in response_data
 
-                        status = "FAIL" if has_error else "PASS"
-                        icon = "✗" if has_error else "✓"
+                    status = "FAIL" if has_error else "PASS"
+                    icon = "✗" if has_error else "✓"
 
-                        print(f"  {icon} {desc}: {status}")
+                    print(f"  {icon} {desc}: {status}")
 
-                        if has_error:
-                            print(f"      Error: {response_data['error']}")
+                    if has_error:
+                        print(f"      Error: {response_data['error']}")
 
-                        results["test_results"].append({
+                    results["test_results"].append(
+                        {
                             "tool": tool_name,
                             "description": desc,
                             "status": status,
                             "response_preview": str(response_data)[:200],
-                        })
+                        }
+                    )
 
-                    except Exception as e:
-                        print(f"  ✗ {desc}: EXCEPTION — {e}")
-                        results["test_results"].append({
+                except Exception as e:
+                    print(f"  ✗ {desc}: EXCEPTION — {e}")
+                    results["test_results"].append(
+                        {
                             "tool": tool_name,
                             "description": desc,
                             "status": "EXCEPTION",
                             "error": str(e),
-                        })
-                        results["errors"].append(str(e))
+                        }
+                    )
+                    results["errors"].append(str(e))
 
         results["status"] = "passed" if not results["errors"] else "failed"
 
@@ -223,9 +219,9 @@ async def run_all_tests():
                 total_passed += 1
 
     # Summary
-    print(f"\n{'='*60}")
-    print(f"  SUMMARY")
-    print(f"{'='*60}")
+    print(f"\n{'=' * 60}")
+    print("  SUMMARY")
+    print(f"{'=' * 60}")
     print(f"  Servers tested:  {len(all_results)}")
     print(f"  Tools discovered: {total_tools}")
     print(f"  Tests run:       {total_tests}")
@@ -239,12 +235,11 @@ async def run_all_tests():
     # Save results
     output_path = Path("tests/results/mcp_integration_test.json")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w") as f:
-        json.dump(all_results, f, indent=2)
+    await asyncio.to_thread(output_path.write_text, json.dumps(all_results, indent=2))
     print(f"\n  Results saved to {output_path}")
 
     if total_passed == total_tests:
-        print(f"\n  🎉 All tests passed!")
+        print("\n  🎉 All tests passed!")
     else:
         print(f"\n  ⚠️  {total_tests - total_passed} test(s) failed")
 

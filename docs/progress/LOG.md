@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T2 remove dead weight
+- Done: removed `a2a/`, Render/Railway configs, empty `DEPLOY.md`, root LLM scripts; untracked the ChromaDB
+  index and DeepEval telemetry; renamed `executor_crew.py` → `executor.py`.
+- Verified: no references left in code or configs; all modules import.
+- Next: P1-T3 (Ruff, mypy, pre-commit).
+
 ## 2026-12-20 — P1-T1 pyproject + uv
 - Done: `pyproject.toml` + `uv.lock` replace the 198-line `requirements.txt`; Dockerfile uses uv; `.dockerignore`;
   README and CLAUDE.md commands use uv.

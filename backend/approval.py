@@ -203,7 +203,7 @@ def approve_action(request: Request, action_id: str, decision: Optional[Approval
         if not req or req.status != "pending":
             raise HTTPException(status_code=400, detail=f"Action already {req.status if req else 'not found'}")
 
-        from agents.executor_crew import execute_single_tool
+        from agents.executor import execute_single_tool
         from backend.models import AgentDecision, AuditLog, Incident
         from backend.database import SessionLocal
         from backend.incident_service import (

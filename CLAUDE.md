@@ -73,7 +73,6 @@ uv run python -m evaluation.red_team.safety_runner
 ```
 agents/          LangGraph agents (v2: commander, watcher, triage, diagnostician, strategist,
                  policy_guard, executor, verifier, scribe)
-a2a/             removed in P1-T2 (ADR-0002)
 mcp_servers/     MCP tool servers
 backend/         FastAPI app, DB models, approvals, Alembic migrations
 rag/             incident memory

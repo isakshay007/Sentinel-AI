@@ -113,7 +113,7 @@ def execute_actions(
     Execute a list of actions sequentially via direct MCP calls.
     Each action dict should have ``tool`` and ``tool_args`` keys.
 
-    Returns a summary dict compatible with the old ``build_executor_crew`` shape.
+    Returns a summary dict (used by the CLI and ``full_pipeline_with_execution``).
     """
     results = []
     for action in actions:

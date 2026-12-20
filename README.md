@@ -256,10 +256,8 @@ Sentinel-AI/
 │   ├── watcher.py           #   Anomaly detection agent (LangGraph)
 │   ├── diagnostician.py     #   Root cause analysis agent (ReAct + RAG)
 │   ├── strategist.py        #   Remediation planning agent
-│   ├── executor_crew.py     #   Action dispatch agent (MCP calls)
+│   ├── executor.py          #   Action dispatch (direct MCP calls, no LLM)
 │   └── watcher_loop.py      #   Always-on monitoring loop
-├── a2a/
-│   └── protocol.py          # A2A protocol (Agent Cards, Tasks, Client/Server)
 ├── backend/
 │   ├── main.py              # FastAPI app entrypoint
 │   ├── dashboard_api.py     # Dashboard REST endpoints

@@ -2,6 +2,11 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1 start
+- Done: committed the user's pending edits (bfdaacf), created `v2/phase-1-cleanup`, wrote
+  `docs/v2/phases/phase-1.md` (starting point, task order, risks, exit checks).
+- Next: P1-T1 (pyproject + uv).
+
 ## 2026-12-20 — P0-T3 final lean stack
 - Done: `docs/v2/STACK.md` (final tools, removals, per-component decisions), ADR-0002, PLAN.md rewritten to
   match (8 phases, 2027-01-04 → 09-05), ARCHITECTURE.md and CLAUDE.md updated.

@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T1 pyproject + uv
+- Done: `pyproject.toml` + `uv.lock` replace the 198-line `requirements.txt`; Dockerfile uses uv; `.dockerignore`;
+  README and CLAUDE.md commands use uv.
+- Verified: clean frozen sync, all 34 modules import, image builds and boots against Postgres (migrations, /health).
+- Decisions: caps on sqlalchemy/mcp/deepeval/redis/sentry-sdk where new majors break the code (spec P1-T1).
+- Next: P1-T2 (remove dead weight).
+
 ## 2026-12-20 — P1 start
 - Done: committed the user's pending edits (bfdaacf), created `v2/phase-1-cleanup`, wrote
   `docs/v2/phases/phase-1.md` (starting point, task order, risks, exit checks).

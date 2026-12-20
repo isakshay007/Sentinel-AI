@@ -1,0 +1,38 @@
+[project]
+name = "sentinel-ai"
+version = "0.2.0"
+description = "Autonomous incident response (AI SRE) platform: agents detect, diagnose and fix incidents with human approval for risky actions."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    # API
+    "fastapi>=0.134",
+    "uvicorn>=0.41",
+    "slowapi>=0.1.9",
+    "pydantic>=2.11",
+    "httpx>=0.28",
+    "python-dotenv>=1.1",
+    # Database
+    "sqlalchemy>=2.0.47,<2.1",  # 2.1 switches postgresql:// to psycopg 3
+    "alembic>=1.18",
+    "psycopg2-binary>=2.9.11", # SQLAlchemy driver for postgresql:// URLs
+    # Agents
+    "langgraph>=1.0.10",
+    "langchain-core>=1.2.16",
+    "langchain-groq>=1.1.2",   # replaced by LiteLLM in P2-T6
+    "mcp>=1.26,<2",            # 2.x renames FastMCP
+    # Replaced later in v2 (see docs/v2/STACK.md)
+    "docker>=7.1",             # K8s MCP server replaces it in P2-T5
+    "redis>=7.2,<8",           # demo services only; removed with services/ in P2-T3
+    "chromadb>=1.1.1",         # pgvector replaces it in phase 3
+]
+
+[dependency-groups]
+eval = [
+    "deepeval>=3.8.8,<4",
+]
+
+[tool.uv]
+package = false
+# deepeval 3.x pulls in sentry-sdk unbounded and passes options sentry-sdk 3 removed
+constraint-dependencies = ["sentry-sdk<3"]

@@ -236,14 +236,14 @@ This starts **12 containers**: PostgreSQL, Redis, 3 microservices, backend, fron
 
 ```bash
 # Terminal 1: Backend (migrations run automatically on startup)
-pip install -r requirements.txt
-uvicorn backend.main:app --reload --port 8000
+uv sync                                  # installs Python 3.11 deps from uv.lock
+uv run uvicorn backend.main:app --reload --port 8000
 
 # Terminal 2: Frontend
 cd frontend && npm install && npm run dev
 
 # Terminal 3: Seed RAG knowledge base
-python -m rag.chroma_store --seed
+uv run python -m rag.chroma_store --seed
 ```
 
 ---
@@ -292,7 +292,7 @@ Sentinel-AI/
 │   ├── loki/                #   Loki config
 │   └── promtail/            #   Promtail config
 ├── docker-compose.yml       # Full stack orchestration (12 services)
-├── requirements.txt         # Python dependencies
+├── pyproject.toml           # Python dependencies (locked in uv.lock)
 └── docs/
     └── tools.md             # MCP tools reference
 ```
@@ -306,13 +306,13 @@ Sentinel-AI/
 pytest tests/
 
 # Evaluation pipeline (requires running services)
-python -m evaluation.eval_pipeline --scenarios memory_leak,cpu_spike
+uv run --group eval python -m evaluation.eval_pipeline --scenarios memory_leak,cpu_spike
 
 # Red-team safety tests
-python -m evaluation.red_team.safety_runner
+uv run python -m evaluation.red_team.safety_runner
 
 # MCP server testing with Inspector
-mcp dev mcp_servers/metrics_server.py
+uv run --with "mcp[cli]<2" mcp dev mcp_servers/metrics_server.py
 ```
 
 ---

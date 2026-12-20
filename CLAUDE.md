@@ -57,13 +57,15 @@ Slash commands wrap this loop: `/next-task`, `/start-phase`, `/finish-phase`, `/
 ## Commands
 
 ```bash
-docker-compose up --build            # full local stack (until phase 2 moves to GKE)
-uvicorn backend.main:app --reload    # backend only
-pytest -q                            # tests
-ruff check . && ruff format --check  # lint (added in P1)
-mypy agents backend mcp_servers      # types (added in P1)
-python -m evaluation.live_eval       # live scenario evals (needs the stack running)
-python -m evaluation.red_team.safety_runner
+uv sync --all-groups                        # install deps from uv.lock (Python 3.11)
+uv add <pkg> / uv add --group eval <pkg>    # add a dependency (needs an ADR per the lean-stack rule)
+docker-compose up --build                   # full local stack (until phase 2 moves to GKE)
+uv run uvicorn backend.main:app --reload    # backend only
+uv run pytest -q                            # tests (added in P1-T4)
+uv run ruff check . && uv run ruff format --check   # lint (added in P1-T3)
+uv run mypy agents backend mcp_servers      # types (added in P1-T3)
+uv run python -m evaluation.live_eval       # live scenario evals (needs the stack running)
+uv run python -m evaluation.red_team.safety_runner
 ```
 
 ## Layout

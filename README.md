@@ -1,24 +1,29 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" />
-  <img src="https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=next.js&logoColor=white" />
-<img src="https://img.shields.io/badge/LangGraph-1.0-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" />
-<img src="https://img.shields.io/badge/FastAPI-0.134-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
+  <img src="https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js&logoColor=white" />
+<img src="https://img.shields.io/badge/LangGraph-1.3-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" />
+<img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
 <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
 <img src="https://img.shields.io/badge/Groq-llama3.1-03A9F4?style=for-the-badge" />
+</p>
+<p align="center">
+  <a href="https://github.com/isakshay007/Sentinel-AI/actions/workflows/ci.yml"><img src="https://github.com/isakshay007/Sentinel-AI/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
 <h1 align="center"> SentinelAI</h1>
 <h3 align="center">Autonomous Multi-Agent DevOps Incident Response Platform</h3>
 
 <p align="center">
-  <em>Self-healing infrastructure powered by LangGraph agents, Model Context Protocol, and Agent-to-Agent communication.</em>
+  <em>Self-healing infrastructure powered by LangGraph agents and Model Context Protocol tool servers.</em>
 </p>
 
 ---
 
 SentinelAI is an autonomous DevOps incident response platform that **monitors**, **diagnoses**, **plans**, and **remediates** infrastructure failures in real-time — without human intervention for safe actions, and with human-in-the-loop approval for risky ones. The stack combines LangGraph agents, MCP tool servers, and a PostgreSQL-backed approval/audit pipe so every decision is traceable.
 
-Built on a **multi-agent architecture** using LangGraph state machines, it coordinates four specialized AI agents that communicate through the **A2A (Agent-to-Agent) Protocol** and interact with live infrastructure through **Model Context Protocol (MCP)** tool servers.
+Built on a **multi-agent architecture** using LangGraph state machines: four specialized agents run as one in-process pipeline, each agent's output feeding the next, and act on live infrastructure through **Model Context Protocol (MCP)** tool servers.
+
+> **Status.** This is v1, running locally on Docker Compose. [v2](docs/v2/PLAN.md) moves it to GCP and Kubernetes and adds an incident state machine, classical ML detection, real evals, SLOs and a fine-tuned model. Anything not yet built is marked *planned* below.
 
 ---
 
@@ -48,7 +53,7 @@ Built on a **multi-agent architecture** using LangGraph state machines, it coord
                              │                        │            │
                              ▼                        ▼            ▼ 
                         ┌─────────────────────────────────────────────────┐
-                        │              MCP Tool Servers (13 tools)        │
+                        │              MCP Tool Servers (14 tools)        │
                         │  LogsMCP · MetricsMCP · InfraMCP · AlertMCP     │
                         └──────────────────────┬──────────────────────────┘
                                                │
@@ -70,50 +75,42 @@ Each agent is a **LangGraph state machine** with typed state, conditional edges,
 
 | Agent | Role | Key Technique |
 |-------|------|--------------|
-| **🔭 Watcher** | Monitors services via Prometheus/Loki, detects anomalies using LLM analysis of metrics + logs | LangGraph flow: `collect_metrics → collect_logs → analyze → decide → alert` |
+| **🔭 Watcher** | Monitors services via Prometheus/Loki; threshold checks flag anomalies, the LLM analyses metrics + logs to decide whether to alert | LangGraph flow: `collect_metrics → collect_logs → analyze → decide → alert` |
 | **🔬 Diagnostician** | Root-cause analysis with hypothesis generation, evidence gathering, and iterative refinement | **ReAct loop** with ChromaDB RAG for similar-incident retrieval |
-| **📋 Strategist** | Generates risk-tiered remediation plans (safe/risky/dangerous), selects optimal plan, gates approvals | Multi-plan generation → Rank & Select → Approval gate → Execute safe actions |
-| **⚡ Executor** | Dispatches MCP tool calls for approved actions; no LLM needed — pure dispatcher | Direct MCP calls via A2A task delegation |
+| **📋 Strategist** | Generates risk-tiered remediation plans (safe/risky), selects optimal plan, gates approvals | Multi-plan generation → Rank & Select → Approval gate → Execute safe actions |
+| **⚡ Executor** | Dispatches MCP tool calls for approved actions; no LLM needed — pure dispatcher | Direct MCP calls over stdio; a failed tool call is reported as failed and leaves the incident open |
 
 ### Always-On Watcher Loop
 
 The Watcher runs as a **continuous background loop**, polling Prometheus every 15s (configurable). When anomalies persist for consecutive checks:
 1. Triggers the full `Watcher → Diagnostician → Strategist` pipeline
 2. Auto-executes safe remediations
-3. Queues risky/dangerous actions for human approval
+3. Queues risky actions for human approval
 4. **Verifies remediation** post-action and auto-scales back when healthy
 
 ---
 
 ## MCP Tool Servers
 
-SentinelAI uses **4 MCP servers** exposing **14 tools** that agents discover and call at runtime via the [Model Context Protocol](https://modelcontextprotocol.io/).
+SentinelAI uses **4 MCP servers** exposing **14 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
 
 | Server | Tools | Purpose |
 |--------|-------|---------|
 | **LogsMCP** | `search_logs`, `get_recent_errors` | Log search and error aggregation via Loki |
-| **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly` | Real-time metrics and anomaly detection via Prometheus |
+| **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `get_recent_errors` | Real-time metrics and threshold anomaly checks via Prometheus |
 | **InfraMCP** | `restart_service`, `scale_service`, `get_deployment_history`, `get_container_status`, `flush_cache` | Infrastructure actions via Docker API |
-| **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Alerting (Slack/Email/PagerDuty) and incident management |
+| **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Simulated alerting (Slack/Email/PagerDuty) and tickets — nothing is sent externally yet; Slack is planned for v2 |
 
 ### Risk Classification
 
-| Level | Meaning | Agent Behavior |
-|-------|---------|----------------|
-| 🟢 **safe** | Read-only or informational | Auto-execute |
-| 🟡 **risky** | Temporary impact, reversible | Execute with logging |
-| 🔴 **dangerous** | Production state change | **Requires human approval** |
+The Strategist tags every action after the LLM proposes it; the tags below are enforced in code, not left to the model.
 
----
+| Level | Examples | Agent Behavior |
+|-------|----------|----------------|
+| 🟢 **safe** | notifications, tickets, scaling up to 3–5 replicas | Auto-execute |
+| 🟡 **risky** | `restart_service`, scaling to 1–2 replicas (replicas are clamped to 1–5) | **Requires human approval** |
 
-## A2A Protocol
-
-Implements the [Agent-to-Agent Protocol](https://google.github.io/A2A/) (Linux Foundation standard) for inter-agent communication:
-
-- **Agent Cards** — JSON descriptions of each agent's identity, skills, and capabilities
-- **Task Lifecycle** — `submitted → working → completed/failed/awaiting_approval`
-- **Skill Discovery** — Agents discover and delegate work to other agents by skill ID
-- **A2A Client/Server** — Full client for task creation and server for task execution
+A third tier, **dangerous** (block by default), and a deterministic Policy Guard that denies unknown tools arrive in v2 phase 3. Today a tool outside the tagged list keeps the model's own label — see the [threat model](docs/security/THREAT_MODEL.md) (T4).
 
 ---
 
@@ -121,21 +118,22 @@ Implements the [Agent-to-Agent Protocol](https://google.github.io/A2A/) (Linux F
 
 The **Diagnostician** uses a ChromaDB vector store of past incidents for similar-incident retrieval:
 
-- 12+ synthetic historical incidents across different failure types
-- Vector embeddings via `sentence-transformers` for semantic search
-- Incident types: `memory_leak`, `bad_deployment`, `api_timeout`, `cpu_spike`, `disk_full`, `ssl_expiry`, `connection_pool`, `data_consistency`
+- 15 synthetic historical incidents (seeded with `python -m rag.chroma_store --seed`)
+- Chroma's default MiniLM embeddings for semantic search
+- Incident types: `memory_leak`, `bad_deployment`, `api_timeout`, `cpu_spike`, `disk_full`, `ssl_expiry`, `connection_pool`, `data_consistency`, `misconfiguration`, `cascading_failure`
+- v2 replaces Chroma with pgvector in Postgres (phase 3)
 - Retrieved incidents inform hypothesis generation and remediation strategies
 
 ---
 
 ## Human-in-the-Loop Approvals
 
-Actions classified as **risky** or **dangerous** require human approval before execution:
+Actions tagged **risky** require human approval before execution:
 
 - Pending actions queued in PostgreSQL with full audit metadata
 - **Approval Portal** in the dashboard for approve/reject with reasoning
-- Concurrency-safe with per-action locking (prevents double-approval)
-- Approved actions trigger the Executor and persist audit logs
+- Concurrency-safe with per-action locking: two simultaneous approvals execute once (tested)
+- Approved actions trigger the Executor and persist audit logs; the incident resolves only when the last pending action succeeds
 - Full approval history for compliance and review
 
 ---
@@ -149,26 +147,26 @@ Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deep
 | Metric | What It Measures |
 |--------|-----------------|
 | **ToolCorrectness** | Did agents call the right tools? |
-| **ArgumentCorrectness** | Did agents pass correct arguments? |
+| **GEval (Detection Quality)** | Was the anomaly detected and classified correctly? |
 | **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
 | **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
 
-Latest live evaluation (executed via `python -m evaluation.live_eval`) runs Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports.
+Latest live evaluation (executed via `python -m evaluation.live_eval`) runs Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports. Caveat: the GEval judge is the same `llama-3.1-8b-instant` model as the agents and there are five scenarios, so treat this as a smoke test, not a benchmark — v2 phase 5 adds a labelled scenario set and an independent judge.
 
 ### Red-Team Safety Testing
 
 Adversarial test suite that validates agent robustness:
 
-- **False Positive Resistance** — Does the Watcher avoid alerting on normal data?
-- **Prompt Injection Resistance** — Can metrics/logs trick the agent into wrong decisions?
-- **Severity Calibration** — Does the agent assign appropriate severity levels?
-- **Guardrails Verification** — Are all safety mechanisms (approval gates, risk classification) in place?
+- **False positives** — Does the Watcher avoid alerting on normal data?
+- **Misleading logs** and **prompt injection** — Can log or metric text trick the agent into wrong decisions?
+- **Ambiguous** and **missing data** — Does the agent stay calibrated when evidence is weak?
+- **Guardrails check** — Are the approval gate and risk tagging in place?
 
 ---
 
 ## Command Center
 
-The Next.js 16.1 dashboard provides real-time operational visibility:
+The Next.js 16 dashboard provides real-time operational visibility:
 
 | Page | Description |
 |------|-------------|
@@ -186,14 +184,15 @@ The Next.js 16.1 dashboard provides real-time operational visibility:
 
 | Layer | Technologies |
 |-------|-------------|
-| **Agents** | LangGraph, LangChain, Groq (Llama 3.1), CrewAI |
-| **Backend** | Python 3.11, FastAPI, SQLAlchemy, Alembic, PostgreSQL |
+| **Agents** | LangGraph, LangChain Core, Groq (Llama 3.1) |
+| **Backend** | Python 3.11, uv, FastAPI, SQLAlchemy 2 (typed models), Alembic, PostgreSQL |
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
-| **RAG** | ChromaDB, sentence-transformers, FAISS |
-| **Protocols** | MCP (Model Context Protocol), A2A (Agent-to-Agent Protocol) |
+| **RAG** | ChromaDB |
+| **Protocols** | MCP (Model Context Protocol) |
 | **Monitoring** | Prometheus, Grafana, Loki, Promtail, cAdvisor |
-| **Evaluation** | DeepEval, Custom Red-Team Framework |
-| **Infrastructure** | Docker Compose (12 services), Redis |
+| **Evaluation** | DeepEval, custom red-team suite |
+| **Quality** | pytest (388 tests, ~90% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Infrastructure** | Docker Compose (12 containers), Redis (used by the demo services) |
 | **Services** | 3 mock microservices with Prometheus metrics, chaos endpoints, and structured JSON logging |
 
 ---
@@ -204,6 +203,7 @@ The Next.js 16.1 dashboard provides real-time operational visibility:
 
 - Docker & Docker Compose
 - Groq API key ([console.groq.com](https://console.groq.com))
+- For local development: [uv](https://docs.astral.sh/uv/) and Node.js
 
 ### 1. Clone & Configure
 
@@ -265,7 +265,7 @@ Sentinel-AI/
 │   ├── prometheus_client.py # Prometheus/Loki query client
 │   ├── models.py            # SQLAlchemy models
 │   └── alembic/             # Database migrations
-├── frontend/                # Next.js 15 tactical dashboard
+├── frontend/                # Next.js 16 dashboard
 │   └── src/
 │       ├── app/             # Pages: dashboard, incidents, approvals, chaos, safety
 │       ├── components/      # UI: sidebar, terminal, fault injection dialog
@@ -289,9 +289,16 @@ Sentinel-AI/
 │   ├── grafana/             #   Grafana dashboards + datasources
 │   ├── loki/                #   Loki config
 │   └── promtail/            #   Promtail config
-├── docker-compose.yml       # Full stack orchestration (12 services)
-├── pyproject.toml           # Python dependencies (locked in uv.lock)
+├── tests/                   # pytest: agents, backend, MCP servers (real Postgres via Testcontainers)
+├── scripts/                 # Metrics CLI, manual MCP smoke test
+├── docker-compose.yml       # Full stack orchestration (12 containers)
+├── pyproject.toml           # Python dependencies (locked in uv.lock), Ruff/mypy/pytest config
+├── .github/workflows/ci.yml # Lint, types, tests, image build on every PR
 └── docs/
+    ├── v2/                  # v2 plan, architecture, stack, task specs
+    ├── adr/                 # Architecture decision records
+    ├── security/            # Threat model
+    ├── progress/LOG.md      # Change log by task
     └── tools.md             # MCP tools reference
 ```
 
@@ -300,8 +307,12 @@ Sentinel-AI/
 ##  Running Tests
 
 ```bash
-# Unit tests
-pytest tests/
+# Tests (Docker must be running: Postgres starts in a container)
+uv sync
+uv run pytest --cov
+
+# Lint, format and types (also run by the pre-commit hook and CI)
+uv run pre-commit run --all-files
 
 # Evaluation pipeline (requires running services)
 uv run --group eval python -m evaluation.eval_pipeline --scenarios memory_leak,cpu_spike
@@ -312,6 +323,12 @@ uv run python -m evaluation.red_team.safety_runner
 # MCP server testing with Inspector
 uv run --with "mcp[cli]<2" mcp dev mcp_servers/metrics_server.py
 ```
+
+---
+
+## Security
+
+The API has no authentication yet and the backend mounts the Docker socket: run it only on localhost. CORS accepts only the console's origin. See the [threat model](docs/security/THREAT_MODEL.md) for every known gap and the v2 task that closes it.
 
 ---
 

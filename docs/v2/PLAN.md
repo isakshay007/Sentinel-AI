@@ -28,7 +28,7 @@ Exit: a new Claude session can read CLAUDE.md and start P1-T1 without asking wha
       Testcontainers Postgres
 - [x] P1-T5 GitHub Actions: lint, types, tests, Docker build on every pull request
 - [x] P1-T6 Lock CORS to the console origin; `docs/security/THREAT_MODEL.md`
-- [ ] P1-T7 README pass: every claim matches the code; "planned" for the rest
+- [x] P1-T7 README pass: every claim matches the code; "planned" for the rest
 
 Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, `backend/`; no unused dependencies.
 

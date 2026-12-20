@@ -2,7 +2,7 @@
 
 ## Overview
 
-SentinelAI uses 4 MCP servers exposing 13 tools that agents can discover
+SentinelAI uses 4 MCP servers exposing 14 tools (13 distinct names; `get_recent_errors` exists on both Logs and Metrics) that agents can discover
 and call at runtime via the Model Context Protocol.
 
 ```
@@ -179,26 +179,26 @@ Returns: { current_rotation: { primary, secondary },
 
 ## Risk Classification
 
-| Level | Meaning | Agent Behavior |
-|-------|---------|----------------|
-| **safe** | Read-only or informational | Auto-execute |
-| **risky** | Temporary impact, reversible | Execute with logging |
-| **dangerous** | Production code/state change | Require human approval |
+Tags are applied by the Strategist after the LLM proposes actions (`agents/strategist.py`, `rank_and_select`).
+
+| Level | Examples | Agent Behavior |
+|-------|----------|----------------|
+| **safe** | notifications, tickets, scaling to 3–5 replicas | Auto-execute |
+| **risky** | `restart_service`, scaling to 1–2 replicas | Require human approval |
+
+A **dangerous** tier (blocked by default) arrives with the v2 Policy Guard (phase 3).
 
 ---
 
 ## Testing
 
 ```bash
-# Generate mock data first
-python -m backend.mock_data_generator --seed-all
+# Unit tests for every tool (fake Prometheus, Loki and Docker)
+uv run pytest tests/mcp_servers
 
-# Test all servers
-python -m tests.test_mcp_servers
+# Manual smoke test against the running stack
+uv run python -m scripts.mcp_smoke
 
-# Test individual server with MCP Inspector
-mcp dev mcp_servers/logs_server.py
-mcp dev mcp_servers/metrics_server.py
-mcp dev mcp_servers/infra_server.py
-mcp dev mcp_servers/alert_server.py
+# Inspect a server with MCP Inspector
+uv run --with "mcp[cli]<2" mcp dev mcp_servers/metrics_server.py
 ```

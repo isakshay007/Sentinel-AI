@@ -2,7 +2,7 @@
 SentinelAI — Strategist Agent
 LangGraph-based remediation planning agent.
 Receives diagnosis, generates risk-tiered action plans,
-and delegates execution via A2A protocol.
+runs safe actions directly over MCP and records task entries for the rest.
 
 Graph flow:
   generate_plans → rank_and_tag → approval_gate → delegate_tasks
@@ -56,7 +56,7 @@ class StrategistState(TypedDict):
     rejected_actions: list  # Actions rejected
 
     # Delegation
-    delegated_tasks: list  # Tasks sent via A2A
+    delegated_tasks: list  # Task records for executed and pending actions
     execution_results: list  # Results from executors
 
     # Audit
@@ -517,7 +517,7 @@ async def execute_safe_actions(state: StrategistState) -> dict:
             }
         )
 
-        # Create A2A task record for each execution
+        # Record a task entry for each execution
         delegated_tasks.append(
             {
                 "task_id": str(uuid.uuid4()),
@@ -537,7 +537,7 @@ async def execute_safe_actions(state: StrategistState) -> dict:
 
 
 async def create_pending_tasks(state: StrategistState) -> dict:
-    """Node 5: Create A2A task records for pending (risky/dangerous) actions."""
+    """Node 5: Create task records for pending (risky) actions awaiting approval."""
     pending = state.get("pending_actions", [])
     delegated_tasks = state.get("delegated_tasks", [])
 

@@ -2,6 +2,11 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T7 README pass
+- Done: README and `docs/tools.md` claims checked against code; A2A/CrewAI/FAISS removed; risk tiers, tool counts,
+  versions, RAG and eval caveats corrected; status, CI badge, test commands and security section added.
+- Next: phase 1 exit check.
+
 ## 2026-12-20 — P1-T6 CORS and threat model
 - Done: CORS limited to the console origin (no `*`, no credentials, GET/POST only); `docs/security/THREAT_MODEL.md`.
 - Verified: CORS preflight tests; 397 tests pass.

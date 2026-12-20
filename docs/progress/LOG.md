@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — Phase 1 finished
+- Done: P1-T1…T7; result written in `docs/v2/phases/phase-1.md`.
+- Verified: 397 tests, coverage 90.8%, Ruff/mypy clean, no unused dependencies, README matches code.
+- Pending: first CI run on GitHub after the user pushes `v2/phase-1-cleanup` and opens a PR.
+- Next: phase 2 (GCP and Kubernetes) on `v2/phase-2-gcp` — needs a GCP project with billing.
+
 ## 2026-12-20 — P1-T7 README pass
 - Done: README and `docs/tools.md` claims checked against code; A2A/CrewAI/FAISS removed; risk tiers, tool counts,
   versions, RAG and eval caveats corrected; status, CI badge, test commands and security section added.

@@ -60,11 +60,41 @@ Order matters: each task makes the next one cheaper.
 
 ## Exit checks
 
-- [ ] CI green on every PR (lint, types, tests, Docker build)
-- [ ] ≥ 70% line coverage on `agents/`, `mcp_servers/`, `backend/`
-- [ ] No unused dependencies (every package in `pyproject.toml` is imported or is a named runtime driver)
-- [ ] README claims all match the code
+- [ ] CI green on every PR — workflow committed (P1-T5) and every step passes in a fresh clone; the first GitHub run
+      happens when the branch is pushed
+- [x] ≥ 70% line coverage on `agents/`, `mcp_servers/`, `backend/` — 90.8% total (agents 85%, backend 96%,
+      mcp_servers 97%); every module ≥ 71%; enforced by `fail_under = 70`
+- [x] No unused dependencies — all 16 runtime packages imported, except `uvicorn` (server) and `psycopg2-binary`
+      (SQLAlchemy driver); dev and eval groups all used
+- [x] README claims all match the code (P1-T7)
 
 ## Result
 
-Written at /finish-phase.
+Shipped on `v2/phase-1-cleanup`, 2026-12-20 (planned 2027-01-04 → 01-24):
+
+| Task | Commit | Outcome |
+| --- | --- | --- |
+| P1-T1 | `afcc0f0` | 198-line pip freeze → 16 packages in `pyproject.toml` + `uv.lock`; image builds with uv |
+| P1-T2 | `a65068d` | A2A module, Render/Railway configs, manual scripts, committed vector index removed |
+| P1-T3 | `8891c58` | Ruff 478 → 0, mypy 82 → 0, pre-commit hook; typed `Mapped[]` models, schema unchanged |
+| P1-T4 | `537a1b0`, `fdf3a26` | 388 tests on real Postgres 16, 90.8% coverage; missing indexes migrated; 3 agent bugs fixed |
+| P1-T5 | `6ca4396` | GitHub Actions: lint, types, tests with coverage floor, image build |
+| P1-T6 | `91d7f74` | CORS locked to the console origin; threat model with 11 threats and owner tasks |
+| P1-T7 | `00e64a8` | README and tools reference match the code |
+
+Bugs found and fixed (not in the plan): background asyncio tasks that could be garbage-collected mid-run; a blocking
+subprocess in the event loop; failed tool calls reported as completed (an approval could resolve an incident whose
+restart never ran); a strategist crash on non-numeric replicas; clamped replicas dropped; `.env` loaded as an import
+side effect; four `incident_id` indexes declared but never migrated; CORS open to any site with credentials.
+
+Changes from the plan:
+- Typed the SQLAlchemy models in P1-T3 (schema-neutral, verified with `alembic check`) instead of baselining 20 errors.
+- Replaced the deprecated FastAPI startup hook with a lifespan handler that also stops the watcher on shutdown.
+- Agent tests were written in parallel under `tests/agents/` and reviewed before commit.
+
+Known gaps carried forward (all in the threat model with owner tasks): no API auth (P2-T8), Docker socket (P2-T5),
+fail-open risk tags for unknown tools and the executor CLI bypass (P3), unreachable service-down branch in the
+diagnostician (P3 rebuild).
+
+Lessons: running every module's import and booting the image caught breaking upgrades (SQLAlchemy 2.1, MCP 2,
+sentry-sdk 3) that a dependency diff would have hidden; a schema-drift test found a real production gap on day one.

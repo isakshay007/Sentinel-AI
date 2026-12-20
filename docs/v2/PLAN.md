@@ -111,7 +111,7 @@ Exit: `docs/v2/reports/eval-<date>.md` with numbers vs baselines; CI gate active
 - [ ] P6-T4 Argo Rollouts canary for Sentinel with SLO-based analysis and automatic rollback
 - [ ] P6-T5 Game day: model provider outage, backend crash mid-incident, and a bad Sentinel release; postmortems
 
-Exit: every line of the FedEx JD is covered (see coverage table in the v2 doc).
+Exit: every FedEx JD line except fine-tuning is covered; fine-tuning lands in phase 7 (see coverage table in the v2 doc).
 
 **Checkpoint: apply for AI Engineer roles.**
 

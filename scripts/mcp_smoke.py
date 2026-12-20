@@ -4,10 +4,7 @@ Tests all 4 MCP servers by connecting as a client, listing tools,
 and calling each tool with realistic parameters.
 
 Run:
-  python -m tests.test_mcp_servers
-
-Prerequisites:
-  - Mock data fixtures generated: python -m backend.mock_data_generator --seed-all
+  uv run python -m scripts.mcp_smoke   (manual: needs the stack running; not part of pytest)
 """
 
 import asyncio

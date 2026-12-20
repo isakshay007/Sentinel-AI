@@ -1,0 +1,71 @@
+"""Shared pytest fixtures.
+
+Database tests run against a real Postgres 16 started with Testcontainers and migrated with Alembic, so they
+exercise the same schema as production. Set ``TEST_DATABASE_URL`` to reuse an existing database instead
+(it is migrated and its tables are truncated between tests, so never point it at real data).
+
+Modules import ``SessionLocal`` by name, so the fixture re-binds that one sessionmaker in place rather than
+replacing it.
+"""
+
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, create_engine, text
+
+# Never call a real model or start the watcher from tests.
+os.environ.setdefault("GROQ_API_KEY", "test-key-not-used")
+os.environ["WATCHER_ENABLED"] = "0"
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(scope="session")
+def pg_url() -> Iterator[str]:
+    url = os.getenv("TEST_DATABASE_URL")
+    if url:
+        yield url
+        return
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:16-alpine", username="sentinel", password="sentinel", dbname="sentinel") as pg:
+        yield pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
+
+
+@pytest.fixture(scope="session")
+def pg_engine(pg_url: str) -> Iterator[Engine]:
+    os.environ["DATABASE_URL"] = pg_url
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "backend/alembic.ini", "upgrade", "head"],
+        cwd=ROOT,
+        env={**os.environ, "DATABASE_URL": pg_url},
+        check=True,
+        capture_output=True,
+    )
+    from backend import database
+
+    engine = create_engine(pg_url, pool_pre_ping=True)
+    database.engine = engine
+    database.SessionLocal.configure(bind=engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db(pg_engine: Engine) -> Iterator[None]:
+    """Empty every table before the test; the test uses the app's own SessionLocal."""
+    from backend.database import Base
+
+    tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
+    with pg_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables}"))
+    yield
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"

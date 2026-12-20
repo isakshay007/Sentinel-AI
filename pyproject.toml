@@ -31,7 +31,10 @@ dependencies = [
 dev = [
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
+    "testcontainers>=4.15.0",
 ]
 eval = [
     "deepeval>=3.8.8,<4",
@@ -58,7 +61,7 @@ ignore = [
 extend-immutable-calls = ["fastapi.Body", "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # assert is how pytest works
+"tests/**" = ["S101", "S105", "S106"] # assert is how pytest works; throwaway test credentials
 
 [tool.mypy]
 python_version = "3.11"
@@ -79,3 +82,20 @@ follow_untyped_imports = true
 # ChromaDB store is replaced by pgvector in phase 3; not worth typing against chromadb's stubs first
 module = ["rag.*"]
 ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# deepeval and langsmith register pytest plugins (telemetry, tracing) and pull in pytest-asyncio;
+# the suite needs none of them (async tests use the anyio plugin)
+addopts = "-ra --strict-markers --import-mode=importlib -p no:deepeval -p no:langsmith_plugin -p no:asyncio"
+filterwarnings = ["ignore::DeprecationWarning:testcontainers.*"]
+
+[tool.coverage.run]
+source = ["agents", "backend", "mcp_servers"]
+omit = ["backend/alembic/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 70 # phase 1 exit check

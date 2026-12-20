@@ -1,6 +1,9 @@
 import asyncio
+import contextlib
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +23,46 @@ logging.basicConfig(
     format="%(asctime)s %(name)s %(levelname)s %(message)s",
 )
 
-app = FastAPI(title="SentinelAI", version="0.1.0")
+log = logging.getLogger(__name__)
+
+
+async def _run_watcher_forever() -> None:
+    """Keep the watcher loop alive: restart it 10 s after any crash."""
+    from agents.watcher_loop import watcher_loop
+
+    while True:
+        try:
+            await watcher_loop()
+        except Exception as e:
+            log.exception("WatcherLoop crashed: %s — restarting in 10s", e)
+            await asyncio.sleep(10)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Run migrations, start the background watcher if enabled, and stop it on shutdown."""
+    from backend.startup import run_migrations
+
+    if run_migrations():
+        log.info("Database migrations applied")
+    else:
+        log.warning("Migrations skipped or failed — tables may be missing")
+
+    watcher_task = None
+    if os.getenv("WATCHER_ENABLED", "1") == "1":
+        watcher_task = spawn(_run_watcher_forever())
+    else:
+        log.info("WatcherLoop disabled via WATCHER_ENABLED=0")
+
+    yield
+
+    if watcher_task is not None:
+        watcher_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher_task
+
+
+app = FastAPI(title="SentinelAI", version="0.1.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]  # slowapi's handler is narrower than Starlette's signature
 app.add_middleware(SlowAPIMiddleware)
@@ -43,34 +85,6 @@ app.include_router(dashboard_router)
 # Dev router only when SENTINEL_DEV_MODE=1 (default: disabled for production)
 if os.getenv("SENTINEL_DEV_MODE", "0") == "1":
     app.include_router(dev_router)
-
-
-@app.on_event("startup")
-async def startup_event() -> None:
-    """Run migrations, then start background watcher loop if enabled."""
-    log = logging.getLogger(__name__)
-    from backend.startup import run_migrations
-
-    if run_migrations():
-        log.info("Database migrations applied")
-    else:
-        log.warning("Migrations skipped or failed — tables may be missing")
-
-    if os.getenv("WATCHER_ENABLED", "1") != "1":
-        log.info("WatcherLoop disabled via WATCHER_ENABLED=0")
-        return
-
-    from agents.watcher_loop import watcher_loop
-
-    async def _runner():
-        while True:
-            try:
-                await watcher_loop()
-            except Exception as e:
-                log.exception("WatcherLoop crashed: %s — restarting in 10s", e)
-                await asyncio.sleep(10)
-
-    spawn(_runner())
 
 
 @app.get("/health")

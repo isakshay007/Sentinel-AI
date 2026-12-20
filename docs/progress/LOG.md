@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P1-T4 test suite
+- Done: 385 tests (agents, backend, MCP servers) on real Postgres 16 via Testcontainers; coverage 90.7%.
+  Missing `incident_id` indexes migrated; models-vs-migrations drift test; lifespan replaces `on_event`.
+- Found: 5 agent bugs (see `docs/v2/tasks/P1-T4.md`), 3 pinned as strict xfail; dead `backend/metrics/` deleted.
+- Next: fix the pinned bugs, then P1-T5 (CI).
+
 ## 2026-12-20 — P1-T3 Ruff, mypy, pre-commit
 - Done: Ruff (478 → 0) and mypy (82 → 0) clean; pre-commit via `.githooks/pre-commit`; models typed with `Mapped[]`.
 - Fixed along the way: dropped asyncio task references (5), blocking subprocess in the event loop, silent excepts,

@@ -62,7 +62,7 @@ uv sync --all-groups                        # install deps from uv.lock (Python 
 uv add <pkg> / uv add --group eval <pkg>    # add a dependency (needs an ADR per the lean-stack rule)
 docker-compose up --build                   # full local stack (until phase 2 moves to GKE)
 uv run uvicorn backend.main:app --reload    # backend only
-uv run pytest -q                            # tests (added in P1-T4)
+uv run pytest --cov                         # tests (starts Postgres with Testcontainers; needs Docker)
 uv run ruff check . && uv run ruff format --check .  # lint and format
 uv run mypy                                 # types (config in pyproject.toml)
 uv run pre-commit run --all-files           # everything the commit hook runs

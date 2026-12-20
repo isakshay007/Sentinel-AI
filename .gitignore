@@ -24,3 +24,11 @@ frontend/out/
 # Claude Code local settings
 .claude/settings.local.json
 .deepeval/
+
+# Test and coverage output
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

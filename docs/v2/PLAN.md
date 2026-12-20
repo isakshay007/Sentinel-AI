@@ -24,7 +24,7 @@ Exit: a new Claude session can read CLAUDE.md and start P1-T1 without asking wha
 - [x] P1-T2 Remove dead weight: `a2a/`, CrewAI naming (`executor_crew.py` → `executor.py`), `render.yaml`,
       `railway.toml`, root `test_llm.py` / `test_chain.py`
 - [x] P1-T3 Ruff + mypy + pre-commit; fix or baseline existing violations
-- [ ] P1-T4 pytest for every MCP tool (mocked backends), approval locking, agent state transitions;
+- [x] P1-T4 pytest for every MCP tool (mocked backends), approval locking, agent state transitions;
       Testcontainers Postgres
 - [ ] P1-T5 GitHub Actions: lint, types, tests, Docker build on every pull request
 - [ ] P1-T6 Lock CORS to the console origin; `docs/security/THREAT_MODEL.md`

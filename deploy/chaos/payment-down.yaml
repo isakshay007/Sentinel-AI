@@ -1,0 +1,13 @@
+# v1 kill_service: the payment service is unavailable (pods kept in a failed state, not just restarted).
+# Expected: S4 and S3 breach (checkouts fail). Recovery: delete the experiment.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: payment-down
+  namespace: otel-demo
+spec:
+  action: pod-failure
+  mode: all
+  selector:
+    labelSelectors: { app.kubernetes.io/component: payment }
+  duration: 10m # safety cap: Chaos Mesh recovers on its own after this

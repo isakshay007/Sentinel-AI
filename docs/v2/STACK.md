@@ -33,13 +33,13 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | ML platform | Agent Platform Pipelines, Experiments, Model Registry, custom training | Retraining pipeline with gates and lineage; GPU training jobs | MLOps, lineage |
 | Post-training | Hugging Face TRL + PEFT | SFT then GRPO on a small open model | Fine-tuning, RL |
 | | vLLM | Serves the fine-tuned model on one spot GPU in GKE | LLM inference |
-| Platform | GKE Autopilot (Spot pods, short windows) + kind locally | Runs everything: Sentinel, console, target system, vLLM; gVisor for the sandbox. kind runs the same manifests on the laptop (ADR-0003) | Kubernetes |
+| Platform | GKE Standard, one zonal Spot node, short windows (ADR-0004) + kind locally | Runs everything: Sentinel, console, target system, vLLM; gVisor for the sandbox. kind runs the same manifests on the laptop (ADR-0003) | Kubernetes |
 | | Terraform | All cloud resources as code | IaC |
 | | Helm | Packages Sentinel; installs the OTel Demo, Chaos Mesh, Argo | |
 | | Argo CD + Argo Rollouts | GitOps deploys for Sentinel **and** GitOps remediation PRs for the target system; canary with automated rollback | CI/CD, canary, rollback |
 | | GitHub Actions + Workload Identity Federation | CI and deploys with no service-account keys | CI/CD, security |
 | | Artifact Registry, Secret Manager, IAP | Images, secrets, console login | Security |
-| Target system | OpenTelemetry Demo + Chaos Mesh | A realistic microservice app and real faults to fix | |
+| Target system | OpenTelemetry Demo + Chaos Mesh | A realistic microservice app and real faults to fix; `faults/` catalogs Chaos Mesh experiments, the demo's flagd flags and bad deploys (P2-T3) | Chaos engineering |
 | Observability | OpenTelemetry SDK + Collector → Google Cloud Observability | Metrics (Managed Prometheus), logs (Cloud Logging), traces (Cloud Trace, incl. GenAI agent spans), SLOs and burn-rate alerts (Cloud Monitoring) | Observability, SLOs |
 | Evals | pytest + DeepEval | One harness for unit tests, scenario evals, judge metrics and red-team cases | Testing, evals |
 | Safety | Model Armor | Prompt-injection and sensitive-data screening on every LLM input and output | AI security |

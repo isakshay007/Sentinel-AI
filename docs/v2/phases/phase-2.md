@@ -4,7 +4,7 @@ Branch: `v2/phase-2-gcp` · Dates: 2027-01-25 → 2027-02-28 (started early, 202
 
 ## Goal
 
-Sentinel and its target system run on Kubernetes: locally on kind, and on GKE Autopilot in short work
+Sentinel and its target system run on Kubernetes: locally on kind, and on GKE (Standard, one Spot node, ADR-0004) in short work
 windows that one command brings up and one command takes down. Telemetry flows to Google Cloud
 Observability, faults come from Chaos Mesh, Sentinel acts through the Kubernetes API (no Docker socket),
 models go through LiteLLM, and deploys are GitOps via Argo CD with keyless CI. All 5 v1 scenarios still pass.
@@ -23,7 +23,7 @@ Two Terraform layers (ADR-0003):
 | Layer | Contents | When it exists |
 | --- | --- | --- |
 | `infra/bootstrap/` | APIs, state bucket, budget and guard | Always (~$0) |
-| `infra/env/` | VPC, Artifact Registry, Secret Manager, IAM: always (~$0). GKE Autopilot: only when `cluster = true` | Cluster only during a work window |
+| `infra/env/` | VPC, Artifact Registry, Secret Manager, IAM: always (~$0). GKE cluster + Spot node pool: only when `cluster = true` | Cluster only during a work window |
 
 `infra/env/up.sh` and `down.sh` wrap the window. `down.sh` deletes workloads first so no persistent disks
 or load balancers are left behind, then removes the cluster and checks that nothing billable remains.
@@ -32,8 +32,8 @@ Kubernetes manifests live in `deploy/k8s/` as a base plus `kind` and `gke` overl
 The `gke` overlay adds Spot scheduling and GCP storage classes. Sentinel's own manifests become a Helm chart
 in P2-T7; third-party systems (OTel Demo, Chaos Mesh, Argo) are installed from their Helm charts.
 
-Task order: T1 (cluster + Postgres) → T2 (OTel Demo) → T3 (Chaos Mesh, delete `services/`) → T4 (telemetry,
-delete `monitoring/`) → T5 (Kubernetes MCP server, drop `docker.sock`) → T6 (LiteLLM) → T7 (Helm, Argo CD,
+Task order: T1 (cluster + Postgres) → T2 (OTel Demo) → T3 (fault catalog, Chaos Mesh) → T4 (telemetry,
+delete `monitoring/`) → T5 (Kubernetes MCP server, drop `docker.sock`, delete `services/`) → T6 (LiteLLM) → T7 (Helm, Argo CD,
 WIF) → T8 (IAP, slim compose) → T9 (rebuild runbook). Every task is built on kind first; GKE windows
 verify.
 

@@ -45,16 +45,17 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 
 - [x] P2-T0 Cost guard: project on the education billing account, $50 budget with alerts, automatic billing
       cut-off at $45 (`infra/bootstrap/`, `infra/budget_guard/`), tested end to end
-- [x] P2-T1 Terraform environment layer (up/down per work window): GKE Autopilot with Spot pods, Postgres +
+- [x] P2-T1 Terraform environment layer (up/down per work window): GKE (Autopilot at first; Standard since ADR-0004) on Spot, Postgres +
       pgvector in the cluster, Artifact Registry, Secret Manager, IAM;
       the same manifests run on kind locally
 - [x] P2-T2 OpenTelemetry Demo on kind and GKE via Helm (trimmed, Spot); SLO definitions in `docs/v2/slo.md`
-- [ ] P2-T3 Chaos Mesh experiments for the existing 5 fault types plus a bad deploy; delete `services/` and the
-      custom chaos endpoints
+- [ ] P2-T3 Fault catalog (`faults/`): Chaos Mesh experiments for the existing 5 fault types, a bad deploy and the
+      demo's flags; GKE Standard so Chaos Mesh can run (ADR-0004)
 - [ ] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; SLOs S1–S5 and burn-rate
       alerts in Cloud Monitoring; delete `monitoring/`
       (Prometheus, Loki, Promtail, cAdvisor, Grafana)
-- [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`
+- [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`;
+      delete `services/` and the `/chaos/*` endpoints (console fault dialog uses `faults/`)
 - [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback via Agent Platform; Gemini API free
       tier in development; remove Groq
 - [ ] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation;

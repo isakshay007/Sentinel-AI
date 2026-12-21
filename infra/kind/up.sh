@@ -17,4 +17,5 @@ fi
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/kind"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=5m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" kind
+"$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
 echo "kind cluster ready. Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"

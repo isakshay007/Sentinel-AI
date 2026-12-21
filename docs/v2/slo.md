@@ -36,8 +36,8 @@ confirms. Sentinel's Watcher reads the same burn rates.
 
 ## Which faults hit which SLO
 
-The demo's flagd flags (`deploy/otel-demo`, ConfigMap `flagd-config`) are the first fault source;
-Chaos Mesh adds infrastructure faults in P2-T3.
+The demo's flagd flags (`deploy/otel-demo`, ConfigMap `flagd-config`) are one fault source; Chaos Mesh and a
+bad deploy add the rest. The full catalog is `faults/catalog.py`, measured in `docs/v2/reports/faults-*.md`.
 
 | Flag | Expected SLO impact |
 | --- | --- |

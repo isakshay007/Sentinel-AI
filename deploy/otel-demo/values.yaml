@@ -4,7 +4,8 @@
 # Off: the bundled Jaeger, Prometheus, Grafana and OpenSearch (Google Cloud Observability replaces them in
 # P2-T4); Kafka with accounting and fraud-detection (~1.3 GB; checkout runs without Kafka); the LLM
 # components (agent, chatbot, mcp) and docs/OpAMP extras.
-# Requests are set explicitly: Autopilot bills requests, and unset ones default to 0.5 vCPU / 2 GiB.
+# Requests are set explicitly so everything fits on one Spot node (ADR-0004); on Autopilot, unset ones were
+# billed at 0.5 vCPU / 2 GiB.
 # Go services get more GOMEMLIMIT headroom than the chart gives: at its values the garbage collector
 # spins under steady load (seen on flagd and checkout: up to 7 cores, then timeouts).
 
@@ -23,7 +24,8 @@ components:
   frontend-proxy:
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 90Mi } }
   frontend:
-    resources: { requests: { cpu: 50m, memory: 160Mi }, limits: { memory: 250Mi } }
+    # CPU limit: without one, a CPU fault (faults: frontend-cpu) just borrows idle cores and nothing degrades.
+    resources: { requests: { cpu: 50m, memory: 160Mi }, limits: { cpu: 500m, memory: 250Mi } }
   ad:
     resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 300Mi } }
   cart:
@@ -73,17 +75,16 @@ components:
         resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 16Mi } }
     resources: { requests: { cpu: 50m, memory: 20Mi }, limits: { memory: 20Mi } }
   flagd:
-    # The flagd UI sidecar is off: it needs a secret key the chart hard-codes, and Chaos Mesh / the fault
-    # scripts change flags in P2-T3. Flags are still read from the flagd-config ConfigMap.
+    # The flagd UI sidecar is off: it needs a secret key the chart hard-codes. Instead of the chart's copy of
+    # the flagd-config ConfigMap into an emptyDir (written by the UI), flagd reads the ConfigMap directly and
+    # reloads it when it changes, so `faults` can flip a flag without restarting flagd. A restart breaks the
+    # cart's flag connection for minutes, which would hide what the flag itself does.
     sidecarContainers: []
-    initContainers:
-      - name: init-config
-        image: busybox:1.37
-        command: [sh, -c, "cp /config-ro/demo.flagd.json /config-rw/demo.flagd.json && cat /config-rw/demo.flagd.json"]
-        volumeMounts:
-          - { mountPath: /config-ro, name: config-ro }
-          - { mountPath: /config-rw, name: config-rw }
-        resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 16Mi } }
+    initContainers: []
+    mountedEmptyDirs: []
+    additionalVolumes: []
+    mountedConfigMaps:
+      - { name: config, mountPath: /etc/flagd, existingConfigMap: flagd-config }
     # The chart's GOMEMLIMIT of 60 MiB made flagd garbage-collect nonstop (7 cores on kind) once the load
     # generator ran 5 users; more headroom fixes it.
     envOverrides:

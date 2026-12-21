@@ -25,7 +25,8 @@ Option 3, with these rules:
 - **Postgres in the cluster** (the `pgvector/pgvector` image) instead of Cloud SQL, so nothing bills while
   the cluster is down. Cloud SQL is the documented production path
   (same Postgres 16 + pgvector, so moving is a connection-string change); no unused module is kept.
-- **Spot pods** on GKE Autopilot; one Autopilot cluster so its management fee falls in GKE's free tier.
+- **Spot capacity** on GKE; one cluster so its management fee falls in GKE's free tier. (Autopilot at first;
+  a zonal Standard cluster with one Spot node since ADR-0004.)
 - **Models:** Gemini through the free Gemini API tier during development; Gemini on Agent Platform only
   for final eval runs. Claude on Model Garden is the fallback in code but is called only in those runs.
 - **GPUs off GCP:** SFT/GRPO training and the post-training report run on free Kaggle or Colab GPUs. vLLM on a

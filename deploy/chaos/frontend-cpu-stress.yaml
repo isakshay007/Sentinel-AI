@@ -1,0 +1,17 @@
+# v1 cpu_spike: four busy workers inside the frontend container, which is capped at 500m CPU (values.yaml),
+# so they take most of its CPU time.
+# Expected: S2 degrades (frontend renders slower); the node has 4 vCPU, so the rest of the shop keeps running.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: frontend-cpu-stress
+  namespace: otel-demo
+spec:
+  mode: all
+  selector:
+    labelSelectors: { app.kubernetes.io/component: frontend }
+  stressors:
+    cpu:
+      workers: 4
+      load: 100
+  duration: 10m

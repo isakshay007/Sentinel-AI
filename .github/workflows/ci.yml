@@ -77,12 +77,15 @@ jobs:
 
       - uses: azure/setup-helm@v4
 
-      - name: Helm render (OTel Demo)
+      - name: Helm render (OTel Demo, Chaos Mesh)
         run: |
           helm template otel-demo opentelemetry-demo \
             --repo https://open-telemetry.github.io/opentelemetry-helm-charts \
             --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/otel-demo/install.sh)" \
             -f deploy/otel-demo/values.yaml -f deploy/otel-demo/values-gke.yaml > /dev/null
+          helm template chaos-mesh chaos-mesh --repo https://charts.chaos-mesh.org \
+            --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/chaos-mesh/install.sh)" \
+            -f deploy/chaos-mesh/values.yaml > /dev/null
 
       - name: Shell syntax
         run: for f in infra/*/*.sh scripts/*.sh deploy/*/*.sh; do bash -n "$f"; done

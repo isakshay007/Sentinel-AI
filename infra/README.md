@@ -6,7 +6,7 @@ The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may 
 | --- | --- | --- | --- |
 | `bootstrap/` | Project services, Terraform state bucket, $50 budget with alert emails, billing cut-off | Always on | ~$0/month (free tiers) |
 | `budget_guard/` | Source of the cut-off function (Cloud Run function, Python) | Deployed by `bootstrap/` | ~$0 |
-| `env/` | VPC, Artifact Registry, Secret Manager, node service account (always on, ~$0); GKE Autopilot (only during a work window) | Cluster: `up.sh` → work → `down.sh` | Cluster time counts against the phase budget |
+| `env/` | VPC, Artifact Registry, Secret Manager, node service account (always on, ~$0); GKE Standard cluster with one Spot e2-standard-4 node (only during a work window, ADR-0004) | Cluster: `up.sh` → work → `down.sh` | Cluster time counts against the phase budget |
 | `kind/` | Local Kubernetes with the same manifests (`deploy/k8s/overlays/kind`) | On the laptop | Free |
 
 ## Cost guard
@@ -92,9 +92,9 @@ kind delete cluster --name sentinel
 Every minute the cluster exists costs credit. Open a window only to verify or demo, and always close it.
 
 ```bash
-GCP_OWNER=<project owner> infra/env/up.sh      # ~15 min: cluster, Postgres and the OTel Demo on Spot
-scripts/k8s_smoke.sh gke_sentinel-ai-v2_us-central1_sentinel
-scripts/otel_demo_smoke.sh gke_sentinel-ai-v2_us-central1_sentinel
+GCP_OWNER=<project owner> infra/env/up.sh      # ~10 min: cluster, Postgres, the OTel Demo and Chaos Mesh on Spot
+scripts/k8s_smoke.sh gke_sentinel-ai-v2_us-central1-a_sentinel
+scripts/otel_demo_smoke.sh gke_sentinel-ai-v2_us-central1-a_sentinel
 GCP_OWNER=<project owner> infra/env/down.sh    # deletes workloads and their disks, removes the cluster,
                                                # fails if any disk, IP, forwarding rule or VM is left
 ```
@@ -116,10 +116,26 @@ Artifact Registry keeps the 3 newest versions and deletes older ones after a day
 to the shop, its load generator and its fault flags: ~1.0 vCPU and ~1.6 GiB of requests, about $0.02/hour
 on Spot. The bundled Jaeger/Prometheus/Grafana/OpenSearch, Kafka and the LLM components are off; see the
 comments in `values.yaml`. Every container has explicit requests, init containers included, because
-Autopilot bills a container without requests at 0.5 vCPU / 2 GiB. SLOs: `docs/v2/slo.md`.
+on Autopilot (used until ADR-0004) a container without requests was billed at 0.5 vCPU / 2 GiB, and on Standard
+requests are what lets everything fit on one node. SLOs: `docs/v2/slo.md`.
 
 On the laptop the whole stack needs most of a 4 GB Docker VM: run `kind delete cluster --name sentinel`
 when you're done.
 
 Open the shop locally: `kubectl -n otel-demo port-forward svc/frontend-proxy 8080:8080`, then
 http://localhost:8080.
+
+## Faults
+
+`up.sh` (GKE and kind) also installs Chaos Mesh (`deploy/chaos-mesh/`), scoped to namespace `otel-demo`:
+its controller has no rights in any other namespace and the dashboard is off. The fault catalog is
+`faults/catalog.py`; each fault is a Chaos Mesh experiment (`deploy/chaos/`, capped at 10 minutes), a demo
+flag, or a bad deploy.
+
+```bash
+uv run python -m faults list
+uv run python -m faults inject payment-down --context <ctx>
+uv run python -m faults active --context <ctx>
+uv run python -m faults recover payment-down --context <ctx>    # or: recover-all
+uv run python -m scripts.fault_check --context <ctx> [--only id,id]   # measures each fault, writes docs/v2/reports/
+```

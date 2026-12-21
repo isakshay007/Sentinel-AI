@@ -105,7 +105,7 @@ resource "google_secret_manager_secret" "gemini_api_key" {
 
 resource "google_service_account" "nodes" {
   account_id   = "gke-nodes"
-  display_name = "GKE Autopilot nodes"
+  display_name = "GKE nodes"
 }
 
 resource "google_project_iam_member" "nodes" {
@@ -122,15 +122,14 @@ resource "google_project_iam_member" "nodes" {
   member  = "serviceAccount:${google_service_account.nodes.email}"
 }
 
-# --- Cluster: only during a work window ----------------------------------------------------------
+# --- Cluster: only during a work window (ADR-0004: Standard, zonal, one Spot node) -------------------
 
 resource "google_container_cluster" "sentinel" {
   count = var.cluster ? 1 : 0
 
   name                = var.cluster_name
-  location            = var.region
-  enable_autopilot    = true
-  deletion_protection = false # down.sh must be able to remove it
+  location            = var.zone # zonal: the one cluster whose fee GKE's free tier covers
+  deletion_protection = false    # down.sh must be able to remove it
 
   network    = google_compute_network.sentinel.id
   subnetwork = google_compute_subnetwork.sentinel.id
@@ -144,12 +143,64 @@ resource "google_container_cluster" "sentinel" {
     channel = "REGULAR"
   }
 
-  cluster_autoscaling {
-    auto_provisioning_defaults {
-      service_account = google_service_account.nodes.email
-      oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+  workload_identity_config {
+    workload_pool = "${var.project_id}.svc.id.goog"
+  }
+
+  logging_config {
+    enable_components = ["SYSTEM_COMPONENTS", "WORKLOADS"]
+  }
+
+  monitoring_config {
+    enable_components = ["SYSTEM_COMPONENTS"]
+    managed_prometheus {
+      enabled = false # P2-T4 turns this on with the collector's Google Cloud exporters
     }
   }
 
+  # GKE always creates a default pool; it is deleted right away in favour of the Spot pool below.
+  remove_default_node_pool = true
+  initial_node_count       = 1
+  node_config {
+    machine_type    = "e2-small"
+    spot            = true
+    disk_size_gb    = 20
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+
   depends_on = [google_project_iam_member.nodes]
+}
+
+resource "google_container_node_pool" "spot" {
+  count = var.cluster ? 1 : 0
+
+  name       = "spot"
+  cluster    = google_container_cluster.sentinel[0].id
+  location   = var.zone
+  node_count = var.node_count
+
+  management {
+    auto_repair  = true
+    auto_upgrade = true
+  }
+
+  node_config {
+    machine_type    = var.machine_type
+    spot            = true
+    image_type      = "COS_CONTAINERD"
+    disk_type       = "pd-balanced"
+    disk_size_gb    = 30
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+
+    shielded_instance_config {
+      enable_secure_boot          = true
+      enable_integrity_monitoring = true
+    }
+  }
 }

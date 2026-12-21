@@ -19,3 +19,20 @@ variable "cluster_name" {
   type    = string
   default = "sentinel"
 }
+
+variable "zone" {
+  description = "Zone for the cluster (zonal clusters fall in GKE's free tier)."
+  type        = string
+  default     = "us-central1-a"
+}
+
+variable "machine_type" {
+  description = "Spot node size (ADR-0004)."
+  type        = string
+  default     = "e2-standard-4"
+}
+
+variable "node_count" {
+  type    = number
+  default = 1
+}

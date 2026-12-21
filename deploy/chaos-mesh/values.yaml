@@ -1,0 +1,15 @@
+# Chaos Mesh, scoped to the demo shop only (P2-T3, ADR-0004).
+# clusterScoped=false: the controller only has rights in otel-demo, so an experiment can never touch Sentinel,
+# Postgres or kube-system. No dashboard (experiments are YAML in deploy/chaos/, run by `python -m faults`).
+clusterScoped: false
+controllerManager:
+  replicaCount: 1
+  targetNamespace: otel-demo
+  leaderElection: { enabled: false }
+  resources: { requests: { cpu: 25m, memory: 128Mi }, limits: { memory: 256Mi } }
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock # GKE COS and kind both use containerd here
+  resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 256Mi } }
+dashboard: { create: false }
+dnsServer: { create: false }

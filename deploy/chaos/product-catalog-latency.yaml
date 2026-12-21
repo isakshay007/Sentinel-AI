@@ -1,0 +1,17 @@
+# v1 network_latency: 300 ms (±50 ms) added to everything product-catalog sends.
+# Expected: S2 breach (shop pages call product-catalog several times).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: product-catalog-latency
+  namespace: otel-demo
+spec:
+  action: delay
+  mode: all
+  selector:
+    labelSelectors: { app.kubernetes.io/component: product-catalog }
+  delay:
+    latency: 300ms
+    jitter: 50ms
+    correlation: "0"
+  duration: 10m

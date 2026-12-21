@@ -1,0 +1,16 @@
+# v1 memory_leak: 420 MB allocated inside the recommendation container (limit 500 Mi), pushing it to OOM.
+# Expected: OOMKilled restarts; recommendation errors; S2 for product pages.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: recommendation-memory
+  namespace: otel-demo
+spec:
+  mode: all
+  selector:
+    labelSelectors: { app.kubernetes.io/component: recommendation }
+  stressors:
+    memory:
+      workers: 1
+      size: 420MB
+  duration: 10m

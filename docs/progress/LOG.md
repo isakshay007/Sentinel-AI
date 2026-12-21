@@ -2,6 +2,18 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T3 fault catalog (in progress)
+- Done: GKE Standard zonal cluster with one Spot node (ADR-0004); Chaos Mesh scoped to `otel-demo`;
+  5 experiments in `deploy/chaos/`; `faults/` catalog, kubectl runner and CLI (11 faults: 5 chaos, 1 bad deploy,
+  5 flags); `scripts/fault_check.py`; threat model T14.
+- Verified: unit tests (425 pass); GKE window up with Postgres, demo and Chaos Mesh; chaos faults and the bad
+  deploy degrade the shop and recover; `down.sh` left nothing billable.
+- Fixed on the way: flag faults restarted flagd, which broke the cart for minutes and hid the flags' own effect
+  (flagd now hot-reloads the ConfigMap); frontend had no CPU limit, so the CPU fault did nothing; Helm 4 field
+  conflict on the flag ConfigMap.
+- Spend: window ~2 h 10 min on one Spot e2-standard-4, estimated ~$0.15. Budget still reports $0.00.
+- Next: clean full `fault_check` run in a short window (laptop awake), then close P2-T3.
+
 ## 2026-12-21 — P2-T2 OpenTelemetry Demo and SLO definitions
 - Done: `deploy/otel-demo/` (trimmed values, GKE Spot overlay, pinned installer) installed by `infra/kind/up.sh`
   and `infra/env/up.sh`; `down.sh` deletes it first; `scripts/otel_demo_smoke.sh`; `docs/v2/slo.md` (S1–S5 and

@@ -1,4 +1,4 @@
-# GKE Autopilot: everything on Spot capacity (ADR-0003).
+# GKE: everything on the Spot node pool (ADR-0003, ADR-0004).
 default:
   schedulingRules:
     nodeSelector:

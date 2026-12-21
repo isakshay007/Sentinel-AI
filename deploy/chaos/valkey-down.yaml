@@ -1,0 +1,13 @@
+# v1 cache_failure (stopped Redis): the cart's Valkey cache is unavailable.
+# Expected: S5 breach (cart calls fail), S1 for cart pages.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: valkey-down
+  namespace: otel-demo
+spec:
+  action: pod-failure
+  mode: all
+  selector:
+    labelSelectors: { app.kubernetes.io/component: valkey-cart }
+  duration: 10m

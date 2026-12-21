@@ -6,6 +6,13 @@ Each phase has its own branch. A phase is done only when every exit check passes
 Target: about 35 weeks at ~15 hours/week, 2027-01-04 → 2027-09-05.
 Architecture and flows: `docs/v2/ARCHITECTURE.md`. Allowed tools: `docs/v2/STACK.md` (ADR-0002).
 
+**Cloud budget: $50 credit in total, never more (ADR-0003).** Build and test locally; run on GCP in short
+windows and destroy the environment after. Billing is cut off automatically at $45.
+
+| Phase | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Headroom |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Credit spend | $8 | $8 | $6 | $8 | $6 | $4 | $5 | $5 |
+
 ---
 
 ## Phase 0 — Foundation (branch `v2/foundation`)
@@ -36,20 +43,25 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 
 ## Phase 2 — Move to GCP and Kubernetes (branch `v2/phase-2-gcp`, 01-25 → 02-28)
 
-- [ ] P2-T1 Terraform: project, IAM, budget alerts, GKE Autopilot, Cloud SQL Postgres (pgvector), Artifact Registry,
-      Secret Manager
+- [ ] P2-T0 Cost guard: project on the education billing account, $50 budget with alerts, automatic billing
+      cut-off at $45 (`infra/bootstrap/`, `infra/budget_guard/`), tested end to end
+- [ ] P2-T1 Terraform environment layer (up/down per work window): GKE Autopilot with Spot pods, Postgres +
+      pgvector in the cluster (Cloud SQL module off by default), Artifact Registry, Secret Manager, IAM;
+      the same manifests run on kind locally
 - [ ] P2-T2 OpenTelemetry Demo on GKE via Helm; SLOs for its key services in Cloud Monitoring
 - [ ] P2-T3 Chaos Mesh experiments for the existing 5 fault types plus a bad deploy; delete `services/` and the
       custom chaos endpoints
 - [ ] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; delete `monitoring/`
       (Prometheus, Loki, Promtail, cAdvisor, Grafana)
 - [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`
-- [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback, both via Agent Platform; remove Groq
+- [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback via Agent Platform; Gemini API free
+      tier in development; remove Groq
 - [ ] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation
 - [ ] P2-T8 Console on GKE behind IAP; slim `docker-compose.yml` to local dev only
 - [ ] P2-T9 Runbook: rebuild the whole environment from scratch
 
-Exit: `terraform apply` + an Argo CD sync rebuilds everything; no keys in CI; all 5 v1 scenarios still pass on GKE.
+Exit: `terraform apply` + an Argo CD sync rebuilds everything; no keys in CI; all 5 v1 scenarios still pass on GKE;
+phase spend ≤ $8 and `terraform destroy` leaves only the bootstrap layer.
 
 ---
 
@@ -120,9 +132,11 @@ Exit: every FedEx JD line except fine-tuning is covered; fine-tuning lands in ph
 ## Phase 7 — Post-training (branch `v2/phase-7-posttrain`, 07-19 → 08-15)
 
 - [ ] P7-T1 Trajectory collection and SFT dataset from successful incidents
-- [ ] P7-T2 SFT with LoRA (TRL + PEFT) as an Agent Platform custom training job on a spot GPU
+- [ ] P7-T2 SFT with LoRA (TRL + PEFT) on a free Kaggle or Colab GPU; the same script packaged as an Agent
+      Platform custom training job (CPU smoke run only, to stay in budget)
 - [ ] P7-T3 GRPO with verifiable rewards: service restored, correct root cause, no unsafe action
-- [ ] P7-T4 vLLM on one spot GPU in GKE, added to LiteLLM as the first-choice model for the Diagnostician
+- [ ] P7-T4 vLLM serving the fine-tuned model, added to LiteLLM for the Diagnostician; evaluated on a free
+      GPU, shown on a GKE spot GPU in one short demo window (≤ $2)
 - [ ] P7-T5 Report: base vs SFT vs GRPO vs frontier on quality, latency, cost
 
 ---

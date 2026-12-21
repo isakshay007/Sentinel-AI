@@ -15,7 +15,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | Language and API | Python 3.11 + uv | One language for agents, ML and API; uv for fast, locked installs | Python, software design |
 | | FastAPI | REST API for the console, Slack callbacks and health checks | API development |
 | | Next.js + TypeScript | The ops console: incidents, approvals, evals, SLOs | Frontend |
-| Data store | Cloud SQL Postgres + pgvector | One database for incidents, approvals, audit log, agent checkpoints **and** incident memory | SQL, vector search |
+| Data store | Postgres + pgvector (in the cluster; Cloud SQL module optional, ADR-0003) | One database for incidents, approvals, audit log, agent checkpoints **and** incident memory | SQL, vector search |
 | | SQLAlchemy + Alembic | Models and migrations | |
 | Agents | LangGraph | Incident Commander state machine; Postgres checkpointer for crash recovery; `interrupt` for human approval | Agent orchestration |
 | | MCP Python SDK | Every tool behind an MCP server (telemetry, Kubernetes, GitOps, sandbox); Sentinel also exposes its own MCP server | Tool protocols |
@@ -33,7 +33,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | ML platform | Agent Platform Pipelines, Experiments, Model Registry, custom training | Retraining pipeline with gates and lineage; GPU training jobs | MLOps, lineage |
 | Post-training | Hugging Face TRL + PEFT | SFT then GRPO on a small open model | Fine-tuning, RL |
 | | vLLM | Serves the fine-tuned model on one spot GPU in GKE | LLM inference |
-| Platform | GKE Autopilot | Runs everything: Sentinel, console, target system, vLLM; gVisor for the sandbox | Kubernetes |
+| Platform | GKE Autopilot (Spot pods, short windows) + kind locally | Runs everything: Sentinel, console, target system, vLLM; gVisor for the sandbox. kind runs the same manifests on the laptop (ADR-0003) | Kubernetes |
 | | Terraform | All cloud resources as code | IaC |
 | | Helm | Packages Sentinel; installs the OTel Demo, Chaos Mesh, Argo | |
 | | Argo CD + Argo Rollouts | GitOps deploys for Sentinel **and** GitOps remediation PRs for the target system; canary with automated rollback | CI/CD, canary, rollback |
@@ -46,6 +46,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | | GKE Agent Sandbox (gVisor) | Runs agent-written diagnostic scripts in isolation | AI security |
 | Code quality | Ruff, mypy, pre-commit, Testcontainers | Lint, types, real Postgres in tests | Engineering practice |
 | Integration | Slack API | Incident updates and approve/reject buttons | Enterprise integration |
+| Cost control | Cloud Billing budget + Pub/Sub + one Cloud Run function | Alerts and an automatic billing cut-off at $45 of the $50 credit (`infra/budget_guard/`, ADR-0003). Not used by the app | FinOps |
 
 Groups count as one tool where they're one product family (Agent Platform services, Google Cloud
 Observability, Argo).
@@ -66,7 +67,7 @@ Observability, Argo).
 | Render, Railway configs | Free hosting | GKE is the deployment target |
 | PagerDuty and email mocks | Notifications | Slack covers notifications and approvals; escalation is a Slack page |
 | pip-freeze `requirements.txt` (~200 packages) | Dependencies | ~15 are imported; `pyproject.toml` with uv lists only what's used |
-| Considered for v2 and dropped: Pub/Sub, dbt, Great Expectations, Firestore, Memorystore, Cloud Run, Langfuse, Google ADK, Agent Runtime, GKE Inference Gateway, Unsloth, Sensitive Data Protection, Temporal | — | Each duplicated something already in the stack: Cloud Logging sinks feed BigQuery; feature SQL and data checks live in the pipeline; Postgres covers state; GKE runs the console; Cloud Trace takes GenAI spans; LangGraph covers orchestration and durability; one vLLM replica needs no gateway; Model Armor includes sensitive-data screening |
+| Considered for v2 and dropped (for the app; the budget guard uses Pub/Sub and Cloud Run, ADR-0003): Pub/Sub, dbt, Great Expectations, Firestore, Memorystore, Cloud Run, Langfuse, Google ADK, Agent Runtime, GKE Inference Gateway, Unsloth, Sensitive Data Protection, Temporal | — | Each duplicated something already in the stack: Cloud Logging sinks feed BigQuery; feature SQL and data checks live in the pipeline; Postgres covers state; GKE runs the console; Cloud Trace takes GenAI spans; LangGraph covers orchestration and durability; one vLLM replica needs no gateway; Model Armor includes sensitive-data screening |
 
 **Known tradeoff:** no dedicated NoSQL store. Postgres JSONB holds document-shaped data. If an
 interviewer asks about NoSQL, the answer is a design choice, not a gap: Sentinel's access patterns are

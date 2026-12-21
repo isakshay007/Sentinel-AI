@@ -4,7 +4,7 @@ Executes remediation actions via MCP tool servers.
 No LLM needed — the executor is a simple dispatcher.
 
 Receives delegated tasks from the Strategist via A2A protocol and executes
-them by calling the appropriate MCP server (InfraMCP for restart/scale,
+them by calling the appropriate MCP server (KubernetesMCP for pod, restart, scale and rollback,
 AlertMCP for notifications/tickets).
 """
 
@@ -19,20 +19,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
+from agents import tools
+
 logger = logging.getLogger(__name__)
-
-# ─── Tool → MCP server mapping ───────────────────────────────────────────────
-
-_TOOL_SERVER_MAP = {
-    "restart_service": "mcp_servers.infra_server",
-    "scale_service": "mcp_servers.infra_server",
-    "flush_cache": "mcp_servers.infra_server",
-    "get_container_status": "mcp_servers.infra_server",
-    "get_deployment_history": "mcp_servers.infra_server",
-    "send_notification": "mcp_servers.alert_server",
-    "create_incident_ticket": "mcp_servers.alert_server",
-}
-
 
 # ─── MCP call helper ─────────────────────────────────────────────────────────
 
@@ -75,7 +64,7 @@ def execute_single_tool(tool: str, tool_args: dict) -> dict:
     Returns dict with ``status`` ('completed' | 'failed') and ``result`` / ``error``.
     """
     logger.info("[EXECUTOR] Executing tool=%s args=%s", tool, tool_args)
-    server = _TOOL_SERVER_MAP.get(tool)
+    server = tools.server(tool)
     if not server:
         logger.warning("[EXECUTOR] Unknown tool: %s", tool)
         return {"error": f"Unknown tool: {tool}", "status": "failed"}
@@ -89,18 +78,6 @@ def execute_single_tool(tool: str, tool_args: dict) -> dict:
             logger.error("[EXECUTOR] Tool=%s failed: %s", tool, error)
             logger.info("[DEMO] Executor | tool=%s | status=failed | error=%s", tool, error[:80])
             return {"status": "failed", "error": error, "result": result}
-
-        # Post-step: if we just restarted Redis, also flush cache
-        if tool == "restart_service" and tool_args.get("service") == "redis":
-            logger.info("[EXECUTOR] Redis restart detected — running flush_cache post-step")
-            try:
-                cache_result = _call_mcp_sync("mcp_servers.infra_server", "flush_cache", {})
-                result = {"primary": result, "post_flush_cache": cache_result}
-            except Exception as flush_err:
-                result = {
-                    "primary": result,
-                    "post_flush_cache": {"status": "failed", "error": str(flush_err)},
-                }
 
         logger.info("[EXECUTOR] Tool=%s completed success=%s", tool, "completed")
         logger.info("[DEMO] Executor | tool=%s | status=completed", tool)
@@ -200,7 +177,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="SentinelAI Executor")
-    parser.add_argument("--service", default="user-service")
+    parser.add_argument("--service", default="checkout")
     parser.add_argument("--scenario", default="memory_leak")
     parser.add_argument(
         "--full-pipeline",
@@ -233,7 +210,7 @@ if __name__ == "__main__":
                     },
                 },
                 {
-                    "tool": "restart_service",
+                    "tool": "restart_workload",
                     "tool_args": {
                         "service": args.service,
                         "reason": f"Test: remediate {args.scenario}",

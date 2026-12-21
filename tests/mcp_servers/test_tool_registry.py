@@ -2,18 +2,12 @@
 
 import pytest
 
-from mcp_servers import alert_server, infra_server, k8s_server, logs_server, metrics_server
+from agents import tools
+from mcp_servers import alert_server, k8s_server, logs_server, metrics_server
 
 EXPECTED = {
     metrics_server: {"get_current_metrics", "get_metric_history", "detect_anomaly", "get_recent_errors"},
     logs_server: {"search_logs", "get_recent_errors"},
-    infra_server: {
-        "restart_service",
-        "scale_service",
-        "get_deployment_history",
-        "get_container_status",
-        "flush_cache",
-    },
     k8s_server: {
         "get_workload_status",
         "get_rollout_history",
@@ -39,6 +33,16 @@ async def test_server_registers_expected_tools(server) -> None:
 
 @pytest.mark.anyio
 async def test_required_parameters_are_declared() -> None:
-    tools = {t.name: t for t in await infra_server.mcp.list_tools()}
-    assert tools["scale_service"].inputSchema["required"] == ["service", "replicas"]
-    assert tools["restart_service"].inputSchema["required"] == ["service"]
+    tools_by_name = {t.name: t for t in await k8s_server.mcp.list_tools()}
+    assert tools_by_name["scale_workload"].inputSchema["required"] == ["service", "replicas"]
+    assert tools_by_name["restart_workload"].inputSchema["required"] == ["service"]
+
+
+@pytest.mark.anyio
+async def test_registry_matches_what_the_servers_expose() -> None:
+    """Every tool in agents/tools.py exists on the server it is routed to, so nothing is routed to nowhere."""
+    servers = {m.__name__: m for m in EXPECTED}
+    for name, tool in tools.TOOLS.items():
+        exposed = {t.name for t in await servers[tool.server].mcp.list_tools()}
+        assert name in exposed, f"{name} is not served by {tool.server}"
+    assert set(tools.TOOLS) >= tools.REMEDIATIONS

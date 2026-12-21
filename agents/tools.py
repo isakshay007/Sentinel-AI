@@ -1,0 +1,64 @@
+"""Which MCP server serves each tool, and each tool's risk tier (docs/v2/ARCHITECTURE.md, "Risk tiers").
+
+One table for the Strategist, the Executor and the approval API. Safe tools run without approval; risky and
+dangerous ones wait for a human. A tool that is not listed has no tier and is never run (fail closed).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+SAFE, RISKY, DANGEROUS = "safe", "risky", "dangerous"
+
+
+@dataclass(frozen=True)
+class Tool:
+    server: str  # module run as the MCP server
+    tier: str
+
+
+_K8S = "mcp_servers.k8s_server"
+_ALERT = "mcp_servers.alert_server"
+_METRICS = "mcp_servers.metrics_server"
+_LOGS = "mcp_servers.logs_server"
+
+TOOLS: dict[str, Tool] = {
+    # Kubernetes (deploy/k8s/rbac limits what these can touch)
+    "get_workload_status": Tool(_K8S, SAFE),
+    "get_rollout_history": Tool(_K8S, SAFE),
+    "get_pod_logs": Tool(_K8S, SAFE),
+    "get_events": Tool(_K8S, SAFE),
+    "delete_pod": Tool(_K8S, SAFE),  # one pod of a replicated Deployment; the server refuses otherwise
+    "restart_workload": Tool(_K8S, RISKY),
+    "scale_workload": Tool(_K8S, RISKY),
+    "rollback_workload": Tool(_K8S, DANGEROUS),
+    # Notifications and tickets
+    "send_notification": Tool(_ALERT, SAFE),
+    "create_incident_ticket": Tool(_ALERT, SAFE),
+    "get_on_call_engineer": Tool(_ALERT, SAFE),
+    # Telemetry
+    "get_current_metrics": Tool(_METRICS, SAFE),
+    "get_metric_history": Tool(_METRICS, SAFE),
+    "detect_anomaly": Tool(_METRICS, SAFE),
+    "search_logs": Tool(_LOGS, SAFE),
+}
+
+# Actions that change the target system (as opposed to reading it or telling people).
+REMEDIATIONS = frozenset({"delete_pod", "restart_workload", "scale_workload", "rollback_workload"})
+
+MAX_REPLICAS = 5
+
+
+def server(tool: str) -> str | None:
+    t = TOOLS.get(tool)
+    return t.server if t else None
+
+
+def tier(tool: str) -> str | None:
+    t = TOOLS.get(tool)
+    return t.tier if t else None
+
+
+def requires_approval(tool: str) -> bool:
+    """True for risky, dangerous and unknown tools."""
+    return tier(tool) != SAFE

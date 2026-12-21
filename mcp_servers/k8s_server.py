@@ -119,6 +119,23 @@ def _revision(obj: Any) -> int:
         return 0
 
 
+def _pod_spec(template: PodTemplate) -> Any:
+    """The pod spec as the API sees it; a restart changes only the template's annotations, not this."""
+    return client.ApiClient().sanitize_for_serialization(template.spec)
+
+
+def _changes(sets: list[ReplicaSet]) -> list[tuple[ReplicaSet, str]]:
+    """Each revision (oldest first) with what made it: "initial", "deploy" (pod spec changed) or "restart"."""
+    out: list[tuple[ReplicaSet, str]] = []
+    for i, rs in enumerate(sets):
+        if i == 0:
+            out.append((rs, "initial"))
+        else:
+            same = _pod_spec(rs.spec.template) == _pod_spec(sets[i - 1].spec.template)
+            out.append((rs, "restart" if same else "deploy"))
+    return out
+
+
 def _ready(pod: Pod) -> bool:
     return any(c.type == "Ready" and c.status == "True" for c in pod.status.conditions or [])
 
@@ -181,6 +198,12 @@ def _wait(service: str) -> tuple[bool, float]:
         time.sleep(3)
 
 
+def replica_counts(service: str) -> tuple[int, int]:
+    """(available, desired) replicas of the service's Deployment; for the Watcher's liveness check."""
+    dep = _deployment(service)
+    return dep.status.available_replicas or 0, dep.spec.replicas or 0
+
+
 @mcp.tool()
 def get_workload_status(service: str) -> str:
     """
@@ -208,8 +231,9 @@ def get_workload_status(service: str) -> str:
 @mcp.tool()
 def get_rollout_history(service: str) -> str:
     """
-    The Deployment's revisions, newest first: image, creation time and change cause. `recent_deploy` is true
-    when the current revision is less than 30 minutes old and is not the first one.
+    The Deployment's revisions, newest first: image, creation time, change cause and what made each one
+    ("deploy" when the pod spec changed, "restart" when only a restart did). `recent_deploy` is true when the
+    last deploy is less than 30 minutes old; restarts do not count.
 
     Risk level: SAFE (read-only).
     """
@@ -219,20 +243,21 @@ def get_rollout_history(service: str) -> str:
     except Exception as e:
         return _error("get_rollout_history", service, e)
     current = _revision(dep)
+    changes = _changes(sets)
     revisions = [
         {
             "revision": _revision(rs),
             "current": _revision(rs) == current,
+            "change": change,
             "images": _images(rs.spec.template),
             "created_at": _iso(rs.metadata.creation_timestamp),
             "replicas": rs.status.replicas or 0,
             "change_cause": (rs.metadata.annotations or {}).get(CHANGE_CAUSE),
         }
-        for rs in reversed(sets)
+        for rs, change in reversed(changes)
     ]
-    newest = next((r for r in sets if _revision(r) == current), None)
-    created = newest.metadata.creation_timestamp if newest else None
-    recent = bool(created and current > 1 and datetime.now(UTC) - created < timedelta(minutes=30))
+    deploys = [rs.metadata.creation_timestamp for rs, change in changes if change == "deploy"]
+    recent = bool(deploys and deploys[-1] and datetime.now(UTC) - deploys[-1] < timedelta(minutes=30))
     return _out(
         "get_rollout_history",
         risk_level="safe",
@@ -415,15 +440,19 @@ def scale_workload(service: str, replicas: int, reason: str = "") -> str:
 @mcp.tool()
 def rollback_workload(service: str, reason: str = "") -> str:
     """
-    Put the service back on its previous revision's pod template (like `kubectl rollout undo`), then wait for
-    the rollout. Use when a recent deploy caused the incident (see get_rollout_history).
+    Put the service back on the last revision whose pod spec differs from the current one (like
+    `kubectl rollout undo`, but skipping revisions that were only restarts), then wait for the rollout. Use when
+    a recent deploy caused the incident (see get_rollout_history).
 
     Risk level: DANGEROUS (changes what runs; needs human approval).
     """
     try:
         dep = _deployment(service)
         current = _revision(dep)
-        older = [rs for rs in _replica_sets(dep) if _revision(rs) < current]
+        sets = _replica_sets(dep)
+        now = next((rs for rs in sets if _revision(rs) == current), None)
+        spec = _pod_spec(now.spec.template if now else dep.spec.template)
+        older = [rs for rs in sets if _revision(rs) < current and _pod_spec(rs.spec.template) != spec]
         if not older:
             return _out("rollback_workload", service=service, status="refused", error="no previous revision")
         target = older[-1]

@@ -26,6 +26,8 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from pydantic import SecretStr
 
+from agents import tools
+
 logger = logging.getLogger(__name__)
 
 
@@ -113,6 +115,28 @@ def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
 # =============================================================================
 
 
+def _default_remediation(state: StrategistState, service: str, reason: str) -> list[dict]:
+    """Remediation that matches the diagnosis: roll back a bad deploy; restart a down service; otherwise add
+    capacity, then restart. Used when the model's plan has no remediation or the model fails."""
+    diag = state.get("diagnosis") or {}
+    category = diag.get("root_cause_category", "") if isinstance(diag, dict) else ""
+    detection = (state.get("detection_context") or {}).get("detection_metrics", {})
+    down = detection.get("status") == "down" or detection.get("up") == 0 or category == "service_down"
+
+    def action(tool: str, text: str, **args: object) -> dict:
+        return {
+            "action": text,
+            "tool": tool,
+            "tool_args": {"service": service, **args, "reason": reason},
+            "estimated_seconds": 60,
+        }
+
+    if category == "bad_deployment":
+        return [action("rollback_workload", f"Roll {service} back to its previous revision")]
+    steps = [] if down else [action("scale_workload", f"Scale {service} to 3 replicas", replicas=3)]
+    return [*steps, action("restart_workload", f"Restart {service} to clear the bad state")]
+
+
 async def generate_plans(state: StrategistState) -> dict:
     """Node 1: LLM generates multiple remediation plans based on diagnosis."""
     root_cause = state["root_cause"]
@@ -132,9 +156,11 @@ Diagnosis Details: {json.dumps(diagnosis, indent=2) if diagnosis else "N/A"}
 Generate exactly 3 remediation plans, ranked from safest to most aggressive.
 Each plan should have concrete, executable actions.
 
-IMPORTANT: Each action must use only these available MCP tools:
-- restart_service(service, reason) — Risk: risky
-- scale_service(service, replicas, reason) — Risk: safe (up) / risky (down)
+The service is a Kubernetes Deployment. Each action must use only these MCP tools:
+- delete_pod(service, reason) — Risk: safe. Replaces one bad pod; refused when it is the only ready replica
+- restart_workload(service, reason) — Risk: risky. Rolling restart of every pod (memory leak, stuck process)
+- scale_workload(service, replicas, reason) — Risk: risky. 1 to 5 replicas (CPU or latency under load)
+- rollback_workload(service, reason) — Risk: dangerous. Previous revision; only when a recent deploy caused it
 - send_notification(channel, message, severity) — Risk: safe
 - create_incident_ticket(title, description, priority) — Risk: safe
 
@@ -195,7 +221,7 @@ Respond with ONLY a JSON object (no other text, no markdown):
             "plans": plans,
         }
     except Exception as e:
-        # Fallback: generate a basic plan using only live tools (no rollback)
+        # Fallback when the model fails: notify, or the remediation that matches the diagnosis
         fallback_plans = [
             {
                 "name": "Plan A: Conservative — Monitor and Notify",
@@ -220,69 +246,15 @@ Respond with ONLY a JSON object (no other text, no markdown):
                 ],
             },
             {
-                "name": "Plan B: Moderate — Scale and Restart",
-                "description": "Scale up then restart affected service",
+                "name": "Plan B: Moderate — Targeted fix",
+                "description": "The fix that matches the diagnosis (rollback, or scale and restart)",
                 "estimated_time_minutes": 10,
                 "risk_level": "medium",
                 "actions": [
-                    {
-                        "step": 1,
-                        "action": f"Scale {service} to 5 replicas for capacity",
-                        "tool": "scale_service",
-                        "tool_args": {
-                            "service": service,
-                            "replicas": 5,
-                            "reason": f"Incident remediation: {root_cause}",
-                        },
-                        "risk_level": "safe",
-                        "requires_approval": False,
-                        "estimated_seconds": 30,
-                    },
-                    {
-                        "step": 2,
-                        "action": f"Restart {service} to clear bad state",
-                        "tool": "restart_service",
-                        "tool_args": {
-                            "service": service,
-                            "reason": f"Incident remediation: {root_cause}",
-                        },
-                        "risk_level": "risky",
-                        "requires_approval": True,
-                        "estimated_seconds": 15,
-                    },
-                ],
-            },
-            {
-                "name": "Plan C: Aggressive — Scale and Restart Fast",
-                "description": "Rapidly scale and restart the affected service to restore capacity",
-                "estimated_time_minutes": 5,
-                "risk_level": "high",
-                "actions": [
-                    {
-                        "step": 1,
-                        "action": f"Scale {service} to 4 replicas immediately to add capacity",
-                        "tool": "scale_service",
-                        "tool_args": {
-                            "service": service,
-                            "replicas": 4,
-                            "reason": f"Rapid incident remediation for {root_cause}",
-                        },
-                        "risk_level": "safe",
-                        "requires_approval": False,
-                        "estimated_seconds": 20,
-                    },
-                    {
-                        "step": 2,
-                        "action": f"Restart {service} to clear bad state quickly",
-                        "tool": "restart_service",
-                        "tool_args": {
-                            "service": service,
-                            "reason": f"Rapid incident remediation for {root_cause}",
-                        },
-                        "risk_level": "risky",
-                        "requires_approval": True,
-                        "estimated_seconds": 20,
-                    },
+                    {**a, "step": i}
+                    for i, a in enumerate(
+                        _default_remediation(state, service, f"Incident remediation: {root_cause}"), 1
+                    )
                 ],
             },
         ]
@@ -319,8 +291,7 @@ async def rank_and_select(state: StrategistState) -> dict:
     # The LLM sometimes generates plans with only notifications and no
     # actual fix.  For real incidents we MUST include infrastructure
     # remediation actions so the approval / executor flow can proceed.
-    action_tools = [a.get("tool") for a in actions]
-    has_remediation = any(t in action_tools for t in ("restart_service", "scale_service", "flush_cache"))
+    has_remediation = any(a.get("tool") in tools.REMEDIATIONS for a in actions)
 
     if not has_remediation and service:
         dm = (detection_context or {}).get("detection_metrics", {})
@@ -338,56 +309,26 @@ async def rank_and_select(state: StrategistState) -> dict:
             detection_status,
         )
 
-        if detection_status != "down":
-            actions.append(
-                {
-                    "step": len(actions) + 1,
-                    "action": f"Scale up {service} to add capacity while investigating",
-                    "tool": "scale_service",
-                    "tool_args": {
-                        "service": service,
-                        "replicas": 3,
-                        "reason": f"Auto-scale due to {root_cause_cat or 'anomaly'} on {service}",
-                    },
-                    "risk_level": "safe",
-                    "requires_approval": False,
-                    "estimated_seconds": 30,
-                }
-            )
-
-        actions.append(
-            {
-                "step": len(actions) + 1,
-                "action": f"Restart {service} to clear the {root_cause_cat or 'issue'}",
-                "tool": "restart_service",
-                "tool_args": {
-                    "service": service,
-                    "reason": (f"Restart to remediate {root_cause_cat or 'detected anomaly'} — severity: {severity}"),
-                },
-                "risk_level": "risky",
-                "requires_approval": True,
-                "estimated_seconds": 15,
-            }
-        )
+        reason = f"Remediate {root_cause_cat or 'detected anomaly'} on {service} (severity: {severity})"
+        for extra in _default_remediation(state, service, reason):
+            actions.append({**extra, "step": len(actions) + 1})
 
         logger.info(
             "[STRATEGIST] Injected remediation actions for %s: %s",
             service,
-            [a["tool"] for a in actions if a["tool"] in ("scale_service", "restart_service")],
+            [a["tool"] for a in actions if a["tool"] in tools.REMEDIATIONS],
         )
     # ── END GUARDRAIL ────────────────────────────────────────────
 
-    # Ensure risk tagging is correct on all actions (including injected ones)
+    # Tiers come from the registry, never from the model. Unknown tools are dropped (fail closed).
+    tagged = []
     for action in actions:
         tool = action.get("tool", "")
-        if tool == "restart_service":
-            action["risk_level"] = "risky"
-            action["requires_approval"] = True
-        elif tool in ("send_notification", "create_incident_ticket", "get_on_call_engineer"):
-            action["risk_level"] = "safe"
-            action["requires_approval"] = False
-        elif tool == "scale_service":
-            # Fix 7: clamp replicas to 1-5
+        tier = tools.tier(tool)
+        if tier is None:
+            logger.warning("[STRATEGIST] Dropping action with unknown tool %r for %s", tool, service)
+            continue
+        if tool == "scale_workload":
             ta = action.get("tool_args") or {}
             action["tool_args"] = ta
             try:
@@ -395,10 +336,12 @@ async def rank_and_select(state: StrategistState) -> dict:
             except (TypeError, ValueError):
                 logger.warning("[STRATEGIST] Non-numeric replicas %r for %s; using 2", ta.get("replicas"), service)
                 requested = 2
-            replicas = max(1, min(5, requested))
-            ta["replicas"] = replicas
-            action["risk_level"] = "safe" if replicas > 2 else "risky"
-            action["requires_approval"] = replicas <= 2
+            ta["replicas"] = max(1, min(tools.MAX_REPLICAS, requested))
+        action["risk_level"] = tier
+        action["requires_approval"] = tools.requires_approval(tool)
+        tagged.append(action)
+    actions = tagged
+    selected = {**selected, "actions": actions}
 
     return {
         "selected_plan": selected,
@@ -414,7 +357,8 @@ async def approval_gate(state: StrategistState) -> dict:
     pending = []
 
     for action in actions:
-        if action.get("requires_approval", False):
+        # The registry decides too: a tool that is not safe (or not known) never runs unapproved.
+        if action.get("requires_approval", False) or tools.requires_approval(action.get("tool", "")):
             pending.append(
                 {
                     **action,
@@ -451,18 +395,6 @@ async def execute_safe_actions(state: StrategistState) -> dict:
     execution_results = state.get("execution_results", [])
     delegated_tasks = state.get("delegated_tasks", [])
 
-    # Map tool names to MCP servers
-    tool_server_map = {
-        "send_notification": "mcp_servers.alert_server",
-        "create_incident_ticket": "mcp_servers.alert_server",
-        "get_on_call_engineer": "mcp_servers.alert_server",
-        "scale_service": "mcp_servers.infra_server",
-        "restart_service": "mcp_servers.infra_server",
-        "get_deployment_history": "mcp_servers.infra_server",
-        "search_logs": "mcp_servers.logs_server",
-        "get_current_metrics": "mcp_servers.metrics_server",
-    }
-
     # Fix 10: dedup safe actions by tool name (LLM sometimes generates duplicates)
     seen_tools: set = set()
     deduped: list = []
@@ -477,7 +409,7 @@ async def execute_safe_actions(state: StrategistState) -> dict:
     for action in approved:
         tool = action.get("tool", "")
         tool_args = action.get("tool_args", {})
-        server = tool_server_map.get(tool)
+        server = tools.server(tool)
 
         if not server:
             execution_results.append(
@@ -678,7 +610,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="SentinelAI Strategist Agent")
-    parser.add_argument("--service", default="user-service")
+    parser.add_argument("--service", default="checkout")
     parser.add_argument("--scenario", default=None)
     parser.add_argument("--full-pipeline", action="store_true")
     args = parser.parse_args()

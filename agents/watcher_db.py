@@ -103,7 +103,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--service", default="user-service")
+    parser.add_argument("--service", default="checkout")
     parser.add_argument("--scenario", default=None)
     args = parser.parse_args()
 

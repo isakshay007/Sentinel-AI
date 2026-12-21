@@ -11,7 +11,7 @@ from tests.agents.fakes import FakeStdio, anomaly
 
 pytestmark = pytest.mark.anyio
 
-SERVICE = "payment-service"
+SERVICE = "payment"
 
 
 def similar(title: str, sim: float = 0.8, resolution: str | None = None) -> dict:
@@ -26,7 +26,7 @@ def base_state(**overrides) -> dict:
         "incident_id": "inc-1",
         "service": SERVICE,
         "scenario": None,
-        "watcher_summary": "Memory at 97% on payment-service",
+        "watcher_summary": "Memory at 97% on payment",
         "watcher_metrics": {"health_status": "critical", "metrics": {"memory_percent": 97}},
         "watcher_severity": "critical",
         "similar_incidents": [],
@@ -67,7 +67,9 @@ class FakeKB:
         return self.filtered if service_filter else self.broad
 
 
-def evidence_mcp_replies(anomalous: dict[str, str] | None = None, deploy_status: str = "running") -> dict:
+def evidence_mcp_replies(
+    anomalous: dict[str, str] | None = None, available: int = 2, recent_deploy: bool = False
+) -> dict:
     anomalous = anomalous or {}
 
     def detect(args: dict) -> dict:
@@ -80,8 +82,20 @@ def evidence_mcp_replies(anomalous: dict[str, str] | None = None, deploy_status:
             "results": [{"message": "x" * 300}, {"message": "OutOfMemoryError"}],
         },
         "detect_anomaly": detect,
-        "get_deployment_history": {
-            "deployment_info": {"status": deploy_status, "restart_count": 2, "current_image": "pay:1.2"}
+        "get_workload_status": {
+            "replicas": {"desired": 2, "ready": available, "available": available},
+            "pods": [
+                {"name": "payment-a", "restarts": 2, "last_termination_reason": "OOMKilled"},
+                {"name": "payment-b", "restarts": 0, "last_termination_reason": None},
+            ],
+        },
+        "get_rollout_history": {
+            "current_revision": 4,
+            "recent_deploy": recent_deploy,
+            "revisions": [
+                {"revision": 4, "current": True, "images": ["pay:1.2"], "change_cause": "bump"},
+                {"revision": 3, "current": False, "images": ["pay:1.1"]},
+            ],
         },
     }
 
@@ -144,7 +158,7 @@ async def test_retrieve_similar_uses_service_filter_when_enough_results(monkeypa
     out = await diagnostician.retrieve_similar(base_state())
 
     assert [s["metadata"]["title"] for s in out["similar_incidents"]] == ["A", "B"]
-    assert kb.queries == [{"symptoms": "Memory at 97% on payment-service", "n_results": 3, "service_filter": SERVICE}]
+    assert kb.queries == [{"symptoms": "Memory at 97% on payment", "n_results": 3, "service_filter": SERVICE}]
     step = out["reasoning_chain"][-1]
     assert step["step"] == "retrieve_similar"
     assert [r["title"] for r in step["results"]] == ["A", "B"]
@@ -247,14 +261,15 @@ async def test_gather_evidence_picks_log_search_term_from_hypothesis(fake_mcp, h
 
 
 async def test_gather_evidence_collects_logs_metrics_and_deploy_history(fake_mcp):
-    mcp = fake_mcp(diagnostician, evidence_mcp_replies({"memory_percent": "critical"}, deploy_status="exited"))
+    mcp = fake_mcp(diagnostician, evidence_mcp_replies({"memory_percent": "critical"}, available=0, recent_deploy=True))
     prior = [{"type": "log_search", "query": "x", "matches": 0}]
 
     out = await diagnostician.gather_evidence(base_state(hypothesis="memory leak", evidence=prior, iteration=1))
 
-    assert mcp.tools() == ["search_logs", *["detect_anomaly"] * 4, "get_deployment_history"]
+    assert mcp.tools() == ["search_logs", *["detect_anomaly"] * 4, "get_workload_status", "get_rollout_history"]
+    assert {server for server, tool, _ in mcp.calls if tool.startswith("get_")} == {"mcp_servers.k8s_server"}
     evidence = out["evidence"]
-    assert len(evidence) == 1 + 6  # accumulates on top of earlier iterations
+    assert len(evidence) == 1 + 7  # accumulates on top of earlier iterations
     log_ev = evidence[1]
     assert log_ev["matches"] == 2
     assert len(log_ev["sample_logs"][0]) == 100  # truncated
@@ -262,20 +277,29 @@ async def test_gather_evidence_collects_logs_metrics_and_deploy_history(fake_mcp
     assert checks["memory_percent"]["is_anomalous"] is True
     assert checks["memory_percent"]["value"] == 99
     assert checks["cpu_percent"]["is_anomalous"] is False
-    deploy = evidence[-1]
+    workload, deploy = evidence[-2], evidence[-1]
+    assert workload == {
+        "type": "workload_status",
+        "status": "down",
+        "ready": 0,
+        "desired": 2,
+        "restart_count": 2,
+        "termination_reasons": ["OOMKilled"],
+    }
     assert deploy == {
         "type": "deployment_history",
-        "recent_deploys": 0,
+        "recent_deploys": 1,
+        "current_revision": 4,
         "current_image": "pay:1.2",
-        "status": "exited",
-        "restart_count": 2,
+        "change_cause": "bump",
     }
-    assert len(out["tool_calls"]) == 6
-    assert out["tool_calls"][-1]["result_summary"] == "status=exited, restarts=2"
+    assert len(out["tool_calls"]) == 7
+    assert out["tool_calls"][-2]["result_summary"] == "status=down, ready=0/2, restarts=2, terminations=['OOMKilled']"
+    assert out["tool_calls"][-1]["result_summary"] == "revision=4, recent_deploy=True"
     assert out["reasoning_chain"][-1] == {
         "step": "gather_evidence (iteration 1)",
-        "evidence_count": 7,
-        "tools_called": 6,
+        "evidence_count": 8,
+        "tools_called": 7,
     }
 
 
@@ -283,8 +307,15 @@ async def test_gather_evidence_tolerates_tool_errors(fake_mcp):
     fake_mcp(diagnostician, {})  # every tool replies {}
     out = await diagnostician.gather_evidence(base_state(hypothesis="x"))
     assert out["evidence"][0]["matches"] == 0
-    assert out["evidence"][-1]["status"] == "?"
+    assert out["evidence"][-2]["status"] == "down"  # no replicas reported
+    assert out["evidence"][-1]["recent_deploys"] == 0
     assert all(e["is_anomalous"] is False for e in out["evidence"] if e["type"] == "anomaly_check")
+
+
+async def test_gather_evidence_unknown_workload_is_not_down(fake_mcp):
+    fake_mcp(diagnostician, {"get_workload_status": {"status": "failed", "error": "Kubernetes API 403"}})
+    out = await diagnostician.gather_evidence(base_state(hypothesis="x"))
+    assert out["evidence"][-2]["status"] == "unknown"
 
 
 # ── evaluate_evidence ──────────────────────────────────────────────────────────
@@ -358,13 +389,18 @@ def check(metric: str, anomalous: bool = True, value: float = 99) -> dict:
         ([check("response_time_ms"), check("cpu_percent")], None, "latency_spike"),
         ([check("cpu_percent"), check("error_rate")], None, "cpu_overload"),
         ([check("error_rate")], None, "error_rate_spike"),
-        ([check("memory_percent"), {"type": "deployment_history", "status": "exited"}], None, "service_down"),
+        ([check("memory_percent"), {"type": "workload_status", "status": "down"}], None, "service_down"),
+        ([check("error_rate"), {"type": "deployment_history", "recent_deploys": 1}], None, "bad_deployment"),
+        ([check("response_time_ms"), {"type": "deployment_history", "recent_deploys": 1}], None, "bad_deployment"),
+        ([check("cpu_percent"), {"type": "deployment_history", "recent_deploys": 1}], None, "cpu_overload"),
+        ([check("error_rate"), {"type": "deployment_history", "recent_deploys": 0}], None, "error_rate_spike"),
+        ([{"type": "workload_status", "status": "running", "termination_reasons": ["OOMKilled"]}], None, "memory_leak"),
         ([{"type": "container_status", "status": "dead"}], None, "service_down"),
         ([check("up", value=0)], None, "service_down"),
         ([check("memory_percent")], {"detection_metrics": {"up": 0}}, "service_down"),
         ([], {"detection_metrics": {"status": "down"}}, "service_down"),
         ([check("memory_percent", anomalous=False)], None, "configuration"),  # LLM label kept
-        ([{"type": "deployment_history", "status": "running"}], None, "configuration"),
+        ([{"type": "workload_status", "status": "running"}], None, "configuration"),
     ],
 )
 async def test_produce_diagnosis_overrides_category_from_evidence(fake_llm, evidence, watcher_metrics, category):
@@ -433,7 +469,7 @@ async def test_run_diagnostician_supported_first_time(fake_llm, fake_mcp, monkey
     assert result["root_cause"] == "Leaked DB connections"
     assert result["diagnosis"]["root_cause_category"] == "memory_leak"
     assert result["incident_id"] == "inc-9"
-    assert len(mcp.calls) == 6
+    assert len(mcp.calls) == 7
     assert [s["step"].split(" ")[0] for s in result["reasoning_chain"]] == [
         "retrieve_similar",
         "form_hypothesis",
@@ -462,8 +498,8 @@ async def test_run_diagnostician_revises_until_max_iterations(fake_llm, fake_mcp
     assert result["iteration"] == 3
     assert result["hypothesis"] == "Third guess"
     assert llm.calls == 7
-    assert len(mcp.calls) == 18  # 6 tool calls per iteration
-    assert len(result["evidence"]) == 18
+    assert len(mcp.calls) == 21  # 7 tool calls per iteration
+    assert len(result["evidence"]) == 21
     assert "Previous Hypothesis (Iteration 2)\nSecond guess" in llm.prompts[4]
 
 

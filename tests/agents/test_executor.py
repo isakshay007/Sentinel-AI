@@ -1,4 +1,4 @@
-"""Executor: tool dispatch to MCP servers, the Redis post-restart cache flush, failure reporting and the CLI pipeline."""
+"""Executor: tool dispatch to MCP servers, failure reporting and the CLI pipeline."""
 
 import asyncio
 
@@ -46,60 +46,44 @@ def test_unknown_tool_fails_without_calling_mcp(sync_mcp):
 @pytest.mark.parametrize(
     ("tool", "server"),
     [
-        ("restart_service", "mcp_servers.infra_server"),
-        ("scale_service", "mcp_servers.infra_server"),
-        ("flush_cache", "mcp_servers.infra_server"),
-        ("get_container_status", "mcp_servers.infra_server"),
-        ("get_deployment_history", "mcp_servers.infra_server"),
+        ("restart_workload", "mcp_servers.k8s_server"),
+        ("scale_workload", "mcp_servers.k8s_server"),
+        ("rollback_workload", "mcp_servers.k8s_server"),
+        ("delete_pod", "mcp_servers.k8s_server"),
+        ("get_workload_status", "mcp_servers.k8s_server"),
         ("send_notification", "mcp_servers.alert_server"),
         ("create_incident_ticket", "mcp_servers.alert_server"),
     ],
 )
 def test_known_tool_dispatches_to_its_server(sync_mcp, tool, server):
     mcp = sync_mcp({tool: {"status": "done", "tool": tool}})
-    out = executor.execute_single_tool(tool, {"service": "user-service"})
+    out = executor.execute_single_tool(tool, {"service": "checkout"})
     assert out == {"status": "completed", "result": {"status": "done", "tool": tool}}
-    assert mcp.calls == [(server, tool, {"service": "user-service"})]
+    assert mcp.calls == [(server, tool, {"service": "checkout"})]
 
 
-def test_redis_restart_also_flushes_cache(sync_mcp):
-    mcp = sync_mcp({"restart_service": {"status": "restarted"}, "flush_cache": {"status": "flushed"}})
-    out = executor.execute_single_tool("restart_service", {"service": "redis"})
-    assert out == {
-        "status": "completed",
-        "result": {"primary": {"status": "restarted"}, "post_flush_cache": {"status": "flushed"}},
-    }
-    assert [c[1] for c in mcp.calls] == ["restart_service", "flush_cache"]
-
-
-def test_non_redis_restart_does_not_flush(sync_mcp):
+@pytest.mark.parametrize("tool", ["restart_service", "scale_service", "flush_cache"])
+def test_v1_docker_tools_are_gone(sync_mcp, tool):
     mcp = sync_mcp()
-    executor.execute_single_tool("restart_service", {"service": "user-service"})
-    assert [c[1] for c in mcp.calls] == ["restart_service"]
-
-
-def test_failed_cache_flush_is_reported_but_restart_still_completes(sync_mcp):
-    sync_mcp({"restart_service": {"status": "restarted"}, "flush_cache": TimeoutError("flush hung")})
-    out = executor.execute_single_tool("restart_service", {"service": "redis"})
-    assert out["status"] == "completed"
-    assert out["result"]["post_flush_cache"] == {"status": "failed", "error": "flush hung"}
+    assert executor.execute_single_tool(tool, {"service": "checkout"})["status"] == "failed"
+    assert mcp.calls == []
 
 
 def test_exception_from_transport_marks_tool_failed(sync_mcp):
-    sync_mcp({"scale_service": TimeoutError("30s timeout")})
-    assert executor.execute_single_tool("scale_service", {}) == {"error": "30s timeout", "status": "failed"}
+    sync_mcp({"scale_workload": TimeoutError("30s timeout")})
+    assert executor.execute_single_tool("scale_workload", {}) == {"error": "30s timeout", "status": "failed"}
 
 
 def test_mcp_error_payload_marks_tool_failed(sync_mcp):
     """An approved restart that never ran must not be reported as done (it would resolve the incident)."""
-    sync_mcp({"restart_service": {"error": "Connection closed", "tool": "restart_service"}})
-    out = executor.execute_single_tool("restart_service", {"service": "user-service"})
+    sync_mcp({"restart_workload": {"error": "Connection closed", "tool": "restart_workload"}})
+    out = executor.execute_single_tool("restart_workload", {"service": "checkout"})
     assert (out["status"], out["error"]) == ("failed", "Connection closed")
 
 
 def test_tool_reported_failure_marks_tool_failed(sync_mcp):
-    sync_mcp({"scale_service": {"tool": "scale_service", "status": "failed", "error": "compose exited 1"}})
-    assert executor.execute_single_tool("scale_service", {})["status"] == "failed"
+    sync_mcp({"scale_workload": {"tool": "scale_workload", "status": "failed", "error": "compose exited 1"}})
+    assert executor.execute_single_tool("scale_workload", {})["status"] == "failed"
 
 
 # ── _call_mcp_sync (real helper, fake transport) ──────────────────────────────
@@ -110,11 +94,11 @@ def test_call_mcp_sync_without_running_loop(monkeypatch):
     monkeypatch.setattr(executor, "stdio_client", stdio.stdio_client)
     monkeypatch.setattr(executor, "ClientSession", stdio.client_session)
 
-    out = executor._call_mcp_sync("mcp_servers.infra_server", "restart_service", {"service": "x"})
+    out = executor._call_mcp_sync("mcp_servers.k8s_server", "restart_workload", {"service": "x"})
 
     assert out == {"status": "restarted"}
-    assert stdio.server_args == [["-m", "mcp_servers.infra_server"]]
-    assert stdio.tool_calls == [("restart_service", {"service": "x"})]
+    assert stdio.server_args == [["-m", "mcp_servers.k8s_server"]]
+    assert stdio.tool_calls == [("restart_workload", {"service": "x"})]
 
 
 def test_call_mcp_sync_inside_running_loop_uses_worker_thread(monkeypatch):
@@ -123,7 +107,7 @@ def test_call_mcp_sync_inside_running_loop_uses_worker_thread(monkeypatch):
     monkeypatch.setattr(executor, "ClientSession", stdio.client_session)
 
     async def from_async_code() -> dict:
-        return executor._call_mcp_sync("mcp_servers.infra_server", "scale_service", {"replicas": 3})
+        return executor._call_mcp_sync("mcp_servers.k8s_server", "scale_workload", {"replicas": 3})
 
     assert asyncio.run(from_async_code()) == {"status": "scaled"}
 
@@ -131,30 +115,30 @@ def test_call_mcp_sync_inside_running_loop_uses_worker_thread(monkeypatch):
 def test_call_mcp_sync_transport_error_becomes_error_dict(monkeypatch):
     stdio = FakeStdio(fail=FileNotFoundError("python not found"))
     monkeypatch.setattr(executor, "stdio_client", stdio.stdio_client)
-    out = executor._call_mcp_sync("mcp_servers.infra_server", "flush_cache", {})
-    assert out == {"error": "python not found", "tool": "flush_cache"}
+    out = executor._call_mcp_sync("mcp_servers.k8s_server", "get_events", {})
+    assert out == {"error": "python not found", "tool": "get_events"}
 
 
 # ── execute_actions ────────────────────────────────────────────────────────────
 
 
 def test_execute_actions_runs_each_action_in_order(sync_mcp):
-    mcp = sync_mcp({"scale_service": TimeoutError("slow")})
+    mcp = sync_mcp({"scale_workload": TimeoutError("slow")})
     actions = [
         {"tool": "send_notification", "tool_args": {"channel": "all"}},
-        {"tool": "scale_service", "tool_args": {"replicas": 3}},
+        {"tool": "scale_workload", "tool_args": {"replicas": 3}},
         {"tool": "drop_table"},
     ]
-    out = executor.execute_actions("user-service", actions, incident_type="memory_leak", severity="critical")
+    out = executor.execute_actions("checkout", actions, incident_type="memory_leak", severity="critical")
 
-    assert [c[1] for c in mcp.calls] == ["send_notification", "scale_service"]
+    assert [c[1] for c in mcp.calls] == ["send_notification", "scale_workload"]
     assert out["status"] == "completed"
     assert out["incident_type"] == "memory_leak"
-    assert out["service"] == "user-service"
+    assert out["service"] == "checkout"
     assert out["tasks_executed"] == 3
     assert [(r["tool"], r["status"]) for r in out["results"]] == [
         ("send_notification", "completed"),
-        ("scale_service", "failed"),
+        ("scale_workload", "failed"),
         ("drop_table", "failed"),
     ]
     assert "timestamp" in out
@@ -175,7 +159,7 @@ async def test_full_pipeline_with_execution_stops_without_strategy(monkeypatch, 
     monkeypatch.setattr(strategist, "full_pipeline", fake_full_pipeline)
     mcp = sync_mcp()
 
-    assert await executor.full_pipeline_with_execution("user-service") is pipeline_out
+    assert await executor.full_pipeline_with_execution("checkout") is pipeline_out
     assert mcp.calls == []
 
 
@@ -186,7 +170,7 @@ async def test_full_pipeline_with_execution_runs_approved_then_pending(monkeypat
 
     strat = {
         "approved_actions": [{"tool": "send_notification", "tool_args": {"channel": "all"}}],
-        "pending_actions": [{"tool": "restart_service", "tool_args": {"service": "user-service"}}],
+        "pending_actions": [{"tool": "restart_workload", "tool_args": {"service": "checkout"}}],
     }
 
     async def fake_full_pipeline(service, scenario):
@@ -199,9 +183,9 @@ async def test_full_pipeline_with_execution_runs_approved_then_pending(monkeypat
     monkeypatch.setattr(strategist, "full_pipeline", fake_full_pipeline)
     mcp = sync_mcp()
 
-    out = await executor.full_pipeline_with_execution("user-service", "memory_leak")
+    out = await executor.full_pipeline_with_execution("checkout", "memory_leak")
 
-    assert [c[1] for c in mcp.calls] == ["send_notification", "restart_service"]
+    assert [c[1] for c in mcp.calls] == ["send_notification", "restart_workload"]
     assert out["executor"]["incident_type"] == "memory_leak"
     assert out["executor"]["tasks_executed"] == 2
     assert out["strategist"] is strat
@@ -217,6 +201,6 @@ async def test_full_pipeline_with_execution_without_diagnosis_uses_scenario(monk
     monkeypatch.setattr(strategist, "full_pipeline", fake_full_pipeline)
     sync_mcp()
 
-    out = await executor.full_pipeline_with_execution("user-service", "cpu_spike")
+    out = await executor.full_pipeline_with_execution("checkout", "cpu_spike")
     assert out["executor"]["incident_type"] == "cpu_spike"
     assert out["executor"]["tasks_executed"] == 0

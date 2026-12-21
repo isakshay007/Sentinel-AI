@@ -18,16 +18,16 @@ def incident(status: str = "investigating") -> str:
         return inc.id
 
 
-def approval(iid: str | None, tool: str = "restart_service", action_id: str | None = None):
+def approval(iid: str | None, tool: str = "restart_workload", action_id: str | None = None):
     return add_approval_request(
-        iid, "strategist", f"run {tool}", tool, {"service": "user-service"}, "risky", "user-service", id=action_id
+        iid, "strategist", f"run {tool}", tool, {"service": "checkout"}, "risky", "checkout", id=action_id
     )
 
 
 def test_add_is_idempotent_on_id(db) -> None:
     first = approval(None, action_id="fixed-id")
-    again = approval(None, tool="scale_service", action_id="fixed-id")
-    assert again.tool == first.tool == "restart_service"
+    again = approval(None, tool="scale_workload", action_id="fixed-id")
+    assert again.tool == first.tool == "restart_workload"
     assert len(get_all()) == 1
 
 
@@ -45,19 +45,19 @@ def test_approve_runs_executor_audits_and_resolves_incident(client, executor) ->
 
     assert body["status"] == "approved"
     assert body["incident_resolved"] is True
-    assert executor["calls"] == [("restart_service", {"service": "user-service"})]
+    assert executor["calls"] == [("restart_workload", {"service": "checkout"})]
     with SessionLocal() as s:
         row = s.get(Approval, a.id)
         assert (row.status, row.decided_by, row.reason) == ("approved", "akshay", "looks right")
         assert s.get(Incident, iid).status == "resolved"
         audit = s.query(AuditLog).one()
-        assert (audit.tool_name, audit.mcp_server) == ("restart_service", "infra_server")
+        assert (audit.tool_name, audit.mcp_server) == ("restart_workload", "k8s_server")
         assert s.query(AgentDecision).one().confidence == 1.0
 
 
 def test_incident_stays_open_while_other_approvals_pend(client, executor) -> None:
     iid = incident()
-    first, _second = approval(iid), approval(iid, tool="scale_service")
+    first, _second = approval(iid), approval(iid, tool="scale_workload")
     body = client.post(f"/api/approve/{first.id}").json()
     assert body["incident_resolved"] is False
     with SessionLocal() as s:

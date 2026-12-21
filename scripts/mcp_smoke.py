@@ -4,7 +4,8 @@ Tests all 4 MCP servers by connecting as a client, listing tools,
 and calling each tool with realistic parameters.
 
 Run:
-  uv run python -m scripts.mcp_smoke   (manual: needs the stack running; not part of pytest)
+  uv run python -m scripts.mcp_smoke   (manual, during a GKE window: needs SENTINEL_GCP_PROJECT and
+                                        SENTINEL_KUBECONFIG; not part of pytest)
 """
 
 import asyncio
@@ -23,12 +24,12 @@ SERVERS = {
         "test_calls": [
             {
                 "tool": "search_logs",
-                "args": {"query": "error", "severity": "ERROR", "minutes_ago": 120},
+                "args": {"query": "error", "severity": "ERROR", "service": "checkout", "minutes_ago": 120},
                 "description": "Search for ERROR logs",
             },
             {
                 "tool": "get_recent_errors",
-                "args": {"minutes": 60, "include_warnings": True},
+                "args": {"minutes": 60, "service": "checkout", "include_warnings": True},
                 "description": "Get recent errors and warnings",
             },
         ],
@@ -39,39 +40,39 @@ SERVERS = {
         "test_calls": [
             {
                 "tool": "get_current_metrics",
-                "args": {"service": "user-service"},
-                "description": "Get current user-service metrics",
+                "args": {"service": "checkout"},
+                "description": "Get current checkout metrics",
             },
             {
                 "tool": "get_metric_history",
-                "args": {"service": "user-service", "metric": "memory_percent", "minutes": 120},
-                "description": "Get memory history for user-service",
+                "args": {"service": "checkout", "metric": "memory_percent", "minutes": 120},
+                "description": "Get memory history for checkout",
             },
             {
                 "tool": "detect_anomaly",
-                "args": {"service": "user-service", "metric": "memory_percent"},
-                "description": "Check memory anomaly on user-service",
+                "args": {"service": "checkout", "metric": "memory_percent"},
+                "description": "Check memory anomaly on checkout",
             },
         ],
     },
-    "InfraMCP": {
+    "KubernetesMCP": {
         "command": sys.executable,
-        "args": ["-m", "mcp_servers.infra_server"],
-        "test_calls": [
+        "args": ["-m", "mcp_servers.k8s_server"],
+        "test_calls": [  # read-only: a smoke test changes nothing on the cluster
             {
-                "tool": "get_deployment_history",
-                "args": {"service": "payment-service", "limit": 5},
-                "description": "Get payment-service deploy history",
+                "tool": "get_workload_status",
+                "args": {"service": "checkout"},
+                "description": "Get checkout's Deployment and pods",
             },
             {
-                "tool": "scale_service",
-                "args": {"service": "api-gateway", "replicas": 4, "reason": "integration test"},
-                "description": "Scale api-gateway to 4 replicas",
+                "tool": "get_rollout_history",
+                "args": {"service": "checkout"},
+                "description": "Get checkout's revisions",
             },
             {
-                "tool": "restart_service",
-                "args": {"service": "user-service", "reason": "integration test"},
-                "description": "Restart user-service",
+                "tool": "get_events",
+                "args": {"service": "payment", "minutes": 30},
+                "description": "Get payment's recent events",
             },
         ],
     },
@@ -84,19 +85,19 @@ SERVERS = {
                 "tool": "send_notification",
                 "args": {
                     "channel": "slack",
-                    "message": "Integration test: memory leak detected in user-service",
+                    "message": "Integration test: memory leak detected in checkout",
                     "severity": "high",
-                    "service": "user-service",
+                    "service": "checkout",
                 },
                 "description": "Send Slack notification",
             },
             {
                 "tool": "create_incident_ticket",
                 "args": {
-                    "title": "Memory leak in user-service",
+                    "title": "Memory leak in checkout",
                     "description": "Memory usage climbing steadily. Currently at 95%.",
                     "priority": "P1",
-                    "service": "user-service",
+                    "service": "checkout",
                 },
                 "description": "Create P1 incident ticket",
             },

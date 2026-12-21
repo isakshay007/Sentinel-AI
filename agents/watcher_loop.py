@@ -1,18 +1,11 @@
 """
 SentinelAI — Watcher Loop
 
-Always-on monitoring loop that replaces manual "Run Scenario" triggering.
-Periodically polls Prometheus for anomalies and, when one is confirmed,
-runs the full Watcher → Diagnostician → Strategist pipeline and registers
-any required approvals.
-
-Changes from original:
-  - Added direct HTTP liveness checks per service (catches dead containers
-    that emit no Prometheus metrics, fixing kill_service detection)
-  - Added direct Redis PING check every cycle (replaces fragile multi-service
-    anomaly heuristic, fixing cache_failure detection)
-  - Liveness failures bypass the consecutive-streak threshold for immediate
-    pipeline triggering
+Always-on monitoring loop. Every poll it checks each demo service: first liveness from the Kubernetes API
+(a Deployment with no available replica), then error rate, p95 latency, CPU and memory from Google Cloud
+(backend.telemetry). A confirmed anomaly runs the Watcher → Diagnostician → Strategist pipeline and registers
+any approvals. Liveness failures skip the consecutive-anomaly threshold; a service whose dependency already
+has an incident or a running pipeline is treated as a cascade.
 """
 
 import asyncio
@@ -21,10 +14,6 @@ import os
 import time
 from datetime import UTC, datetime
 
-import httpx
-import redis as redis_lib
-
-import docker
 from backend.background import spawn
 from backend.database import SessionLocal
 from backend.models import Incident
@@ -33,7 +22,7 @@ from backend.telemetry import SERVICES, check_anomalies
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL = int(os.getenv("WATCHER_POLL_INTERVAL", "15"))  # seconds
-INITIAL_DELAY = 15  # brief wait for Prometheus to have data after startup
+INITIAL_DELAY = 15  # brief wait after startup before the first poll
 STARTUP_GRACE_SECONDS = int(
     os.getenv("WATCHER_STARTUP_GRACE", "90")
 )  # ignore liveness failures for N sec after loop start
@@ -47,18 +36,15 @@ _cooldown: dict[str, int] = {}  # service → remaining cooldown cycles
 _pipeline_running: set[str] = set()
 _last_check: str | None = None
 
+# What each demo service calls (OpenTelemetry Demo architecture). When a service it depends on already has an
+# incident or a running pipeline, its own symptoms are treated as a cascade and not investigated twice.
 DEPENDENCIES: dict[str, list[str]] = {
-    "api-gateway": ["user-service", "payment-service", "redis"],
-    "payment-service": ["redis"],
-    "user-service": ["redis"],
-}
-
-# Ports for direct HTTP health checks (must match each service's EXPOSE/listen port)
-# api-gateway listens on 8003 per docker-compose / services/api-gateway
-SERVICE_PORTS: dict[str, int] = {
-    "user-service": 8001,
-    "payment-service": 8002,
-    "api-gateway": 8003,
+    "frontend-proxy": ["frontend"],
+    "frontend": ["ad", "cart", "checkout", "currency", "product-catalog", "recommendation", "shipping"],
+    "checkout": ["cart", "currency", "email", "payment", "product-catalog", "shipping"],
+    "cart": ["valkey-cart"],
+    "recommendation": ["product-catalog"],
+    "shipping": ["quote"],
 }
 
 
@@ -67,27 +53,7 @@ SERVICE_PORTS: dict[str, int] = {
 # =============================================================================
 
 
-async def _check_service_liveness(service: str) -> dict | None:
-    """Direct HTTP health check for a service.
-
-    When a container is dead/unresponsive, Prometheus has no fresh data and
-    check_anomalies() returns None (= healthy).  This function catches that
-    gap by hitting the /health endpoint directly.
-
-    Returns an anomaly dict if the service is DOWN, or None if healthy.
-    """
-    port = SERVICE_PORTS.get(service)
-    if port is None:
-        return None  # Not a service we can health-check (e.g. redis)
-
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get(f"http://{service}:{port}/health")
-            if resp.status_code == 200:
-                return None  # Healthy
-    except Exception as exc:  # connection refused / timeout / DNS failure = service is down
-        logger.debug("[WATCHER_LOOP] %s health check failed: %s", service, exc)
-
+def _down(service: str) -> dict:
     return {
         "service": service,
         "anomalies": [
@@ -98,20 +64,21 @@ async def _check_service_liveness(service: str) -> dict | None:
     }
 
 
-async def _check_redis_liveness() -> bool:
-    """Direct Redis PING.  Returns True if reachable, False otherwise."""
+async def _check_service_liveness(service: str) -> dict | None:
+    """Liveness from the Kubernetes API: the Deployment has no available replica.
+
+    Metrics reach Managed Prometheus a minute or two late, and a service with no pods emits no spans, so the
+    API is the fast and direct signal. Returns an anomaly dict if the service is down, None if it is up or
+    the API cannot be read (the metric checks still run).
+    """
+    from mcp_servers.k8s_server import replica_counts
+
     try:
-        r = redis_lib.Redis(
-            host="redis",
-            port=6379,
-            socket_timeout=2,
-            socket_connect_timeout=2,
-        )
-        r.ping()
-        r.close()
-        return True
-    except Exception:
-        return False
+        available, _desired = await asyncio.to_thread(replica_counts, service)
+    except Exception as exc:
+        logger.debug("[WATCHER_LOOP] %s liveness unavailable: %s", service, exc)
+        return None
+    return _down(service) if available == 0 else None
 
 
 # =============================================================================
@@ -241,8 +208,8 @@ def get_open_incident_for_service(service: str) -> Incident | None:
 
 async def verify_remediation(service: str, incident_id: str) -> bool:
     """
-    Monitor a service after remediation. If it is healthy for VERIFICATION_CHECKS
-    consecutive polls, log success and, if the service was scaled up, scale back to 1.
+    Monitor a service after remediation: verified when it is healthy for VERIFICATION_CHECKS consecutive
+    polls. Replica counts are left as the approved action set them (P3's Verifier decides on scaling back).
     """
     healthy_count = 0
     for _ in range(VERIFICATION_CHECKS * 2):
@@ -251,21 +218,6 @@ async def verify_remediation(service: str, incident_id: str) -> bool:
         if anomaly is None:
             healthy_count += 1
             if healthy_count >= VERIFICATION_CHECKS:
-                try:
-                    client = docker.from_env()
-                    containers = client.containers.list(filters={"name": f"sentinel-{service}"})
-                    if len(containers) > 1:
-                        logger.info("Scaling %s back to 1 replica after verified remediation", service)
-                        import subprocess
-
-                        await asyncio.to_thread(
-                            subprocess.run,
-                            ["docker-compose", "up", "-d", "--scale", f"{service}=1"],
-                            check=False,
-                        )
-                except Exception:
-                    logger.exception("Failed to scale %s back to 1 replica", service)
-
                 logger.info("Remediation verified for %s incident=%s", service, incident_id)
                 return True
         else:
@@ -307,8 +259,8 @@ async def watcher_loop() -> None:
                 continue
 
             # ------------------------------------------------------------------
-            # NEW: Direct liveness check (catches dead containers that emit no
-            # Prometheus metrics, so check_anomalies would return None = healthy)
+            # Liveness first: a Deployment with no available replica emits no
+            # spans, so the metric checks alone would see it late or not at all
             # ------------------------------------------------------------------
             liveness_fail = await _check_service_liveness(service)
             if liveness_fail is not None:
@@ -403,7 +355,9 @@ async def watcher_loop() -> None:
             try:
                 if service in DEPENDENCIES:
                     upstream_with_incidents = [
-                        dep for dep in DEPENDENCIES[service] if get_open_incident_for_service(dep)
+                        dep
+                        for dep in DEPENDENCIES[service]
+                        if dep in _pipeline_running or get_open_incident_for_service(dep)
                     ]
                     if upstream_with_incidents:
                         logger.info(
@@ -441,57 +395,6 @@ async def watcher_loop() -> None:
                 spawn(_runner())
             elif service in _pipeline_running:
                 pass
-
-        # ------------------------------------------------------------------
-        # NEW: Direct Redis health check every cycle
-        # Replaces the old multi-service anomaly heuristic that required 2+
-        # services to be anomalous simultaneously AND the Docker container
-        # to show as not running — a race condition that caused cache_failure
-        # detection timeouts.
-        # ------------------------------------------------------------------
-        redis_alive = await _check_redis_liveness()
-        if not redis_alive and "redis" not in _pipeline_running:
-            try:
-                if not get_open_incident_for_service("redis"):
-                    affected = [s for s in SERVICES]
-                    logger.info(
-                        "[WATCHER_LOOP] Redis PING failed — triggering cache_failure pipeline. Affected services: %s",
-                        affected,
-                    )
-                    _pipeline_running.add("redis")
-
-                    async def _runner_cache(affected_svcs=affected):
-                        try:
-                            await _run_full_pipeline_for_service(
-                                "redis",
-                                {
-                                    "service": "redis",
-                                    "anomalies": [
-                                        {
-                                            "metric": "up",
-                                            "value": 0,
-                                            "threshold": 1,
-                                            "severity": "critical",
-                                        }
-                                    ],
-                                    "worst_severity": "critical",
-                                    "detection_metrics": {
-                                        "status": "down",
-                                        "affected_services": affected_svcs,
-                                    },
-                                },
-                            )
-                        finally:
-                            _pipeline_running.discard("redis")
-                            for s in affected_svcs:
-                                _anomaly_streak[s] = 0
-
-                    spawn(_runner_cache())
-            except Exception as e:
-                logger.warning("[WATCHER_LOOP] Redis liveness/dedup check failed: %s", e)
-        # ------------------------------------------------------------------
-        # END Redis check
-        # ------------------------------------------------------------------
 
         await asyncio.sleep(POLL_INTERVAL)
 

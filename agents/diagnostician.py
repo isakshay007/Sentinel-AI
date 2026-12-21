@@ -282,7 +282,7 @@ async def gather_evidence(state: DiagnosticianState) -> dict:
         search_term = "memory"
     elif "deploy" in hyp_lower or "version" in hyp_lower or "rollback" in hyp_lower:
         search_term = "deploy"
-    elif "timeout" in hyp_lower or "connection" in hyp_lower or "redis" in hyp_lower:
+    elif "timeout" in hyp_lower or "connection" in hyp_lower or "cache" in hyp_lower:
         search_term = "timeout"
     elif "pool" in hyp_lower or "exhaust" in hyp_lower:
         search_term = "connection"
@@ -331,27 +331,52 @@ async def gather_evidence(state: DiagnosticianState) -> dict:
             }
         )
 
-    # Evidence 3: Check deployment history / container state
-    deploy_result = await MCPToolCaller.call_tool(
-        "mcp_servers.infra_server", "get_deployment_history", {"service": service}
-    )
-    deployment_info = deploy_result.get("deployment_info", {}) if isinstance(deploy_result, dict) else {}
+    # Evidence 3: the Deployment's pods (down? crashing? OOM-killed?) and whether it was deployed recently
+    status = await MCPToolCaller.call_tool("mcp_servers.k8s_server", "get_workload_status", {"service": service})
+    replicas = status.get("replicas") or {}
+    pods = status.get("pods") or []
+    reasons = sorted({p["last_termination_reason"] for p in pods if p.get("last_termination_reason")})
+    workload = {
+        "type": "workload_status",
+        "status": "unknown" if status.get("error") else "down" if replicas.get("available", 0) == 0 else "running",
+        "ready": replicas.get("ready", 0),
+        "desired": replicas.get("desired", 0),
+        "restart_count": sum(p.get("restarts", 0) for p in pods),
+        "termination_reasons": reasons,
+    }
     tool_calls.append(
         {
-            "tool": "get_deployment_history",
-            "server": "InfraMCP",
+            "tool": "get_workload_status",
+            "server": "KubernetesMCP",
             "args": {"service": service},
-            "result_summary": f"status={deployment_info.get('status', '?')}, restarts={deployment_info.get('restart_count', 0)}",
+            "result_summary": (
+                f"status={workload['status']}, ready={workload['ready']}/{workload['desired']}, "
+                f"restarts={workload['restart_count']}, terminations={reasons or 'none'}"
+            ),
+        }
+    )
+    evidence.append(workload)
+
+    history = await MCPToolCaller.call_tool("mcp_servers.k8s_server", "get_rollout_history", {"service": service})
+    revisions = history.get("revisions") or []
+    current: dict = next((r for r in revisions if r.get("current")), {})
+    tool_calls.append(
+        {
+            "tool": "get_rollout_history",
+            "server": "KubernetesMCP",
+            "args": {"service": service},
+            "result_summary": (
+                f"revision={history.get('current_revision', '?')}, recent_deploy={history.get('recent_deploy', '?')}"
+            ),
         }
     )
     evidence.append(
         {
             "type": "deployment_history",
-            # In live mode we run single-version containers; restarts are not code deploys.
-            "recent_deploys": 0,
-            "current_image": deployment_info.get("current_image", "?"),
-            "status": deployment_info.get("status", "?"),
-            "restart_count": deployment_info.get("restart_count", 0),
+            "recent_deploys": 1 if history.get("recent_deploy") else 0,
+            "current_revision": history.get("current_revision"),
+            "current_image": (current.get("images") or ["?"])[0],
+            "change_cause": current.get("change_cause"),
         }
     )
 
@@ -514,13 +539,15 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
         anomalous_metrics = [e for e in evidence if e.get("type") == "anomaly_check" and e.get("is_anomalous")]
         metric_names = {e.get("metric") for e in anomalous_metrics}
 
-        # Check for service down (container exited/dead or up==0)
+        # Check for service down (no available replica, or up==0)
         container_down = [
             e
             for e in evidence
-            if (e.get("type") in ("container_status", "deployment_history"))
-            and e.get("status") in ("exited", "dead", "stopped")
+            if e.get("type") in ("workload_status", "container_status")
+            and e.get("status") in ("down", "exited", "dead")
         ]
+        recent_deploy = any(e.get("type") == "deployment_history" and e.get("recent_deploys") for e in evidence)
+        oom_killed = any("OOMKilled" in (e.get("termination_reasons") or []) for e in evidence)
         up_zero = any(a.get("metric") == "up" and float(a.get("value", 1)) == 0 for a in anomalous_metrics)
         # Also check the watcher's detection context for service-down
         watcher_metrics = state.get("watcher_metrics") or {}
@@ -531,7 +558,10 @@ Produce a comprehensive diagnosis. Respond with ONLY a JSON object:
 
         if container_down or up_zero:
             diagnosis["root_cause_category"] = "service_down"
-        elif "memory_percent" in metric_names:
+        elif recent_deploy and metric_names & {"error_rate", "response_time_ms"}:
+            # A deploy in the last 30 minutes followed by errors or latency: roll it back before tuning anything.
+            diagnosis["root_cause_category"] = "bad_deployment"
+        elif "memory_percent" in metric_names or oom_killed:
             diagnosis["root_cause_category"] = "memory_leak"
         elif "response_time_ms" in metric_names:
             # Latency checked BEFORE cpu: latency chaos causes secondary CPU
@@ -737,7 +767,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="SentinelAI Diagnostician Agent")
-    parser.add_argument("--service", default="user-service")
+    parser.add_argument("--service", default="checkout")
     parser.add_argument("--scenario", default=None)
     parser.add_argument("--full-pipeline", action="store_true", help="Run Watcher → Diagnostician pipeline")
     args = parser.parse_args()

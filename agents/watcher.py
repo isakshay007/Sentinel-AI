@@ -238,7 +238,7 @@ async def analyze(state: WatcherState) -> dict:
         anomalies_list = detection_context.get("anomalies", [])
         worst = detection_context.get("worst_severity", "unknown")
         detection_section = f"""
-## Anomaly Detection Results (from Prometheus via watcher_loop)
+## Anomaly Detection Results (from Google Cloud telemetry via watcher_loop)
 Status: {dm.get("status", "unknown")}
 CPU: {dm.get("cpu_percent", "?")}%
 Memory: {dm.get("memory_percent", "?")}%
@@ -299,7 +299,7 @@ Evidence: {json.dumps(evidence)}
 ## Recent Error Logs ({len(recent_errors)} entries)
 {errors_text}
 
-IMPORTANT: If ANY metric is flagged as anomalous (in "All Metric Anomaly Checks" or "Anomaly Detection Results"), this IS a real incident that requires alerting. If the "Anomaly Detection Results" section shows Status=down or Up=0, or if memory/CPU values exceed thresholds, this IS a real incident. Values of '?' from MetricsMCP may simply mean the service is too degraded to respond — trust the watcher_loop Prometheus data over MetricsMCP when they conflict.
+IMPORTANT: If ANY metric is flagged as anomalous (in "All Metric Anomaly Checks" or "Anomaly Detection Results"), this IS a real incident that requires alerting. If the "Anomaly Detection Results" section shows Status=down or Up=0, or if memory/CPU values exceed thresholds, this IS a real incident. Values of '?' from MetricsMCP may simply mean the service is too degraded to respond — trust the watcher_loop telemetry over MetricsMCP when they conflict.
 
 Based on this data, respond with ONLY a JSON object (no other text, no markdown, no code fences):
 {{
@@ -568,7 +568,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="SentinelAI Watcher Agent")
-    parser.add_argument("--service", default="user-service")
+    parser.add_argument("--service", default="checkout")
     parser.add_argument("--scenario", default=None)
     args = parser.parse_args()
 

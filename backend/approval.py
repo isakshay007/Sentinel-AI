@@ -259,9 +259,9 @@ def approve_action(request: Request, action_id: str, decision: ApprovalDecision 
         # Persist audit log
         db = SessionLocal()
         try:
-            mcp_server = (
-                "alert_server" if req.tool in ("send_notification", "create_incident_ticket") else "infra_server"
-            )
+            from agents import tools
+
+            mcp_server = (tools.server(req.tool) or "unknown").rsplit(".", 1)[-1]
 
             audit = AuditLog(
                 incident_id=incident_id or None,

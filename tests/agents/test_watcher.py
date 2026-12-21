@@ -277,7 +277,7 @@ async def test_analyze_prompt_includes_detection_context(fake_llm):
     }
     await watcher.analyze(analyzed_state(detection_context=ctx))
     prompt = llm.prompts[0]
-    assert "Anomaly Detection Results (from Prometheus via watcher_loop)" in prompt
+    assert "Anomaly Detection Results (from Google Cloud telemetry via watcher_loop)" in prompt
     assert "CPU: 97.5%" in prompt
     assert "Worst Severity: critical" in prompt
     assert "memory_percent: anomalous=False" in prompt

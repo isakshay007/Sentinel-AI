@@ -1,4 +1,4 @@
-"""Always-on watcher loop: liveness probes, anomaly streaks, dedup/cascade rules, cooldown, auto-resolve, and the
+"""Always-on watcher loop: liveness from the Kubernetes API, anomaly streaks, dedup/cascade rules, cooldown, auto-resolve, and the
 pipeline runner that persists results and registers approvals.
 
 The infinite loop is driven for a fixed number of cycles by swapping the module's ``asyncio`` for a namespace
@@ -6,14 +6,11 @@ whose ``sleep`` raises ``StopLoop`` once the requested cycles are done. Nothing 
 """
 
 import asyncio
-import subprocess
 import types
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import ClassVar
 
-import httpx
 import pytest
 
 import backend.database
@@ -24,7 +21,7 @@ from backend.models import AgentDecision, Approval, AuditLog, Incident, Incident
 
 pytestmark = pytest.mark.anyio
 
-SVC = "user-service"
+SVC = "checkout"
 ANOMALY = {
     "service": SVC,
     "anomalies": [{"metric": "memory_percent", "value": 95, "threshold": 80, "severity": "warning"}],
@@ -61,7 +58,6 @@ class LoopHarness:
         self.open_incidents: set[str] = set()
         self.db_error: BaseException | None = None
         self.liveness: dict[str, dict | None] = {}
-        self.redis_alive = True
         self.anomalies: Callable[[str, int], dict | None] = lambda svc, n: None
         self.pipeline_error: BaseException | None = None
 
@@ -71,9 +67,6 @@ class LoopHarness:
 
         async def liveness(service: str) -> dict | None:
             return self.liveness.get(service)
-
-        async def redis_liveness() -> bool:
-            return self.redis_alive
 
         def open_incident(service: str):
             if self.db_error:
@@ -87,7 +80,6 @@ class LoopHarness:
 
         monkeypatch.setattr(watcher_loop, "check_anomalies", check_anomalies)
         monkeypatch.setattr(watcher_loop, "_check_service_liveness", liveness)
-        monkeypatch.setattr(watcher_loop, "_check_redis_liveness", redis_liveness)
         monkeypatch.setattr(watcher_loop, "get_open_incident_for_service", open_incident)
         monkeypatch.setattr(watcher_loop, "_run_full_pipeline_for_service", pipeline)
 
@@ -167,20 +159,36 @@ async def test_already_running_pipeline_is_not_started_twice(loop):
 
 
 async def test_cascading_failure_skips_downstream_service(loop, monkeypatch):
-    monkeypatch.setattr(watcher_loop, "SERVICES", ["api-gateway"])
+    monkeypatch.setattr(watcher_loop, "SERVICES", ["checkout"])
     loop.anomalies = lambda svc, n: {**ANOMALY, "service": svc}
-    loop.open_incidents = {"payment-service"}  # upstream of api-gateway
+    loop.open_incidents = {"payment"}  # checkout calls payment
     await loop.run(cycles=3)
     assert loop.pipeline_runs == []
-    assert watcher_loop._anomaly_streak["api-gateway"] == 0
+    assert watcher_loop._anomaly_streak["checkout"] == 0
+
+
+async def test_dependency_with_running_pipeline_is_a_cascade_too(loop, monkeypatch):
+    """valkey-cart's pipeline has started but not yet written its incident: cart waits for it."""
+    monkeypatch.setattr(watcher_loop, "SERVICES", ["cart"])
+    watcher_loop._pipeline_running.add("valkey-cart")
+    loop.anomalies = lambda svc, n: {**ANOMALY, "service": svc}
+    await loop.run(cycles=3)
+    assert loop.pipeline_runs == []
+
+
+def test_dependency_graph_names_only_watched_services():
+    from backend.telemetry import SERVICES
+
+    named = set(watcher_loop.DEPENDENCIES) | {d for deps in watcher_loop.DEPENDENCIES.values() for d in deps}
+    assert named <= set(SERVICES)
 
 
 async def test_service_without_dependencies_is_not_cascade_checked(loop, monkeypatch):
-    monkeypatch.setattr(watcher_loop, "SERVICES", ["search-service"])
+    monkeypatch.setattr(watcher_loop, "SERVICES", ["payment"])
     loop.anomalies = lambda svc, n: {**ANOMALY, "service": svc}
-    loop.open_incidents = {"redis"}
+    loop.open_incidents = {"valkey-cart"}
     await loop.run(cycles=2)
-    assert [s for s, _ in loop.pipeline_runs] == ["search-service"]
+    assert [s for s, _ in loop.pipeline_runs] == ["payment"]
 
 
 async def test_dedup_db_failure_skips_service(loop):
@@ -269,45 +277,6 @@ async def test_dead_service_already_running_is_not_restarted(loop):
     assert loop.pipeline_runs == []
 
 
-# ── watcher_loop(): redis ──────────────────────────────────────────────────────
-
-
-async def test_redis_down_triggers_cache_failure_pipeline(loop, monkeypatch):
-    monkeypatch.setattr(watcher_loop, "SERVICES", [SVC, "payment-service"])
-    loop.redis_alive = False
-    # Both services are anomalous but already have incidents, so only the Redis pipeline starts.
-    loop.anomalies = lambda svc, n: {**ANOMALY, "service": svc}
-    loop.open_incidents = {SVC, "payment-service"}
-    watcher_loop._anomaly_streak.update({SVC: 1, "payment-service": 1})
-
-    await loop.run(cycles=1)
-
-    ((service, ctx),) = loop.pipeline_runs
-    assert service == "redis"
-    assert ctx["worst_severity"] == "critical"
-    assert ctx["detection_metrics"] == {"status": "down", "affected_services": [SVC, "payment-service"]}
-    assert watcher_loop._anomaly_streak == {SVC: 0, "payment-service": 0}
-    assert "redis" not in watcher_loop._pipeline_running
-
-
-@pytest.mark.parametrize("blocker", ["open_incident", "running"])
-async def test_redis_down_is_deduped(loop, blocker):
-    loop.redis_alive = False
-    if blocker == "open_incident":
-        loop.open_incidents = {"redis"}
-    else:
-        watcher_loop._pipeline_running.add("redis")
-    await loop.run(cycles=2)
-    assert loop.pipeline_runs == []
-
-
-async def test_redis_dedup_failure_is_swallowed(loop):
-    loop.redis_alive = False
-    loop.db_error = RuntimeError("db unavailable")
-    await loop.run(cycles=2)
-    assert loop.pipeline_runs == []
-
-
 # ── watcher_loop(): auto-resolve (real DB) ─────────────────────────────────────
 
 
@@ -378,85 +347,41 @@ def test_get_open_incident_ignores_incidents_without_metadata():
     assert watcher_loop.get_open_incident_for_service(SVC) is None
 
 
-# ── liveness probes ────────────────────────────────────────────────────────────
+# ── liveness from the Kubernetes API ───────────────────────────────────────────
 
 
 @pytest.fixture
-def http(monkeypatch):
-    """Route the loop's httpx.AsyncClient through a MockTransport handler."""
-    real_client = httpx.AsyncClient
-    seen: list[str] = []
+def replicas(monkeypatch):
+    """Answer replica_counts(service) from a dict; a value that is an exception is raised."""
+    from mcp_servers import k8s_server
 
-    def install(handler: Callable[[httpx.Request], httpx.Response]) -> list[str]:
-        def recording(request: httpx.Request) -> httpx.Response:
-            seen.append(str(request.url))
-            return handler(request)
+    answers: dict = {}
 
-        def factory(**kwargs) -> httpx.AsyncClient:
-            return real_client(transport=httpx.MockTransport(recording), **kwargs)
+    def counts(service: str):
+        value = answers[service]
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
-        monkeypatch.setattr(watcher_loop.httpx, "AsyncClient", factory)
-        return seen
-
-    return install
+    monkeypatch.setattr(k8s_server, "replica_counts", counts)
+    return answers
 
 
-async def test_liveness_healthy_service(http):
-    seen = http(lambda req: httpx.Response(200, json={"status": "ok"}))
-    assert await watcher_loop._check_service_liveness("api-gateway") is None
-    assert seen == ["http://api-gateway:8003/health"]
+async def test_liveness_service_with_available_replicas_is_up(replicas):
+    replicas[SVC] = (1, 2)
+    assert await watcher_loop._check_service_liveness(SVC) is None
 
 
-@pytest.mark.parametrize("status", [500, 503, 404])
-async def test_liveness_non_200_is_down(http, status):
-    http(lambda req: httpx.Response(status))
-    result = await watcher_loop._check_service_liveness(SVC)
-    assert result == {**DOWN, "service": SVC}
+@pytest.mark.parametrize("counts", [(0, 1), (0, 0)], ids=["no-replica-available", "scaled-to-zero"])
+async def test_liveness_no_available_replica_is_down(replicas, counts):
+    replicas["payment"] = counts
+    result = await watcher_loop._check_service_liveness("payment")
+    assert result == {**DOWN, "service": "payment"}
 
 
-async def test_liveness_connection_error_is_down(http):
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused", request=request)
-
-    http(refuse)
-    result = await watcher_loop._check_service_liveness("payment-service")
-    assert result["detection_metrics"] == {"status": "down", "up": 0}
-    assert result["service"] == "payment-service"
-
-
-async def test_liveness_unknown_service_is_not_probed(http):
-    seen = http(lambda req: httpx.Response(500))
-    assert await watcher_loop._check_service_liveness("redis") is None
-    assert seen == []
-
-
-class FakeRedis:
-    instances: ClassVar[list["FakeRedis"]] = []
-
-    def __init__(self, fail: bool, **kwargs) -> None:
-        self.kwargs = kwargs
-        self.fail = fail
-        self.closed = False
-        FakeRedis.instances.append(self)
-
-    def ping(self) -> bool:
-        if self.fail:
-            raise ConnectionError("redis down")
-        return True
-
-    def close(self) -> None:
-        self.closed = True
-
-
-@pytest.mark.parametrize("fail", [False, True])
-async def test_redis_liveness(monkeypatch, fail):
-    FakeRedis.instances = []
-    monkeypatch.setattr(watcher_loop.redis_lib, "Redis", lambda **kw: FakeRedis(fail, **kw))
-    assert await watcher_loop._check_redis_liveness() is (not fail)
-    (client,) = FakeRedis.instances
-    assert client.kwargs["host"] == "redis"
-    assert client.kwargs["socket_timeout"] == 2
-    assert client.closed is (not fail)
+async def test_liveness_api_error_falls_back_to_metrics(replicas):
+    replicas[SVC] = RuntimeError("no kubeconfig")
+    assert await watcher_loop._check_service_liveness(SVC) is None
 
 
 # ── verify_remediation ─────────────────────────────────────────────────────────
@@ -464,8 +389,8 @@ async def test_redis_liveness(monkeypatch, fail):
 
 @pytest.fixture
 def verify_env(monkeypatch):
-    """Instant sleeps, scripted anomaly checks and a fake docker client for verify_remediation."""
-    env = types.SimpleNamespace(results=[], containers=[], docker_error=None, compose_calls=[])
+    """Instant sleeps and scripted anomaly checks for verify_remediation."""
+    env = types.SimpleNamespace(results=[])
 
     async def no_sleep(_s: float) -> None:
         return None
@@ -473,46 +398,15 @@ def verify_env(monkeypatch):
     async def check(service: str):
         return env.results.pop(0)
 
-    class Containers:
-        def list(self, filters: dict) -> list:
-            env.filters = filters
-            return env.containers
-
-    def from_env():
-        if env.docker_error:
-            raise env.docker_error
-        return types.SimpleNamespace(containers=Containers())
-
-    def fake_run(cmd, check=False):
-        env.compose_calls.append(cmd)
-
-    monkeypatch.setattr(watcher_loop, "asyncio", types.SimpleNamespace(sleep=no_sleep, to_thread=asyncio.to_thread))
+    monkeypatch.setattr(watcher_loop, "asyncio", types.SimpleNamespace(sleep=no_sleep))
     monkeypatch.setattr(watcher_loop, "check_anomalies", check)
-    monkeypatch.setattr(watcher_loop, "docker", types.SimpleNamespace(from_env=from_env))
-    monkeypatch.setattr(subprocess, "run", fake_run)
     return env
 
 
 async def test_verify_remediation_succeeds_after_three_healthy_polls(verify_env):
     verify_env.results = [ANOMALY, None, None, None]
-    verify_env.containers = ["one"]
     assert await watcher_loop.verify_remediation(SVC, "inc-1") is True
     assert verify_env.results == []
-    assert verify_env.filters == {"name": f"sentinel-{SVC}"}
-    assert verify_env.compose_calls == []
-
-
-async def test_verify_remediation_scales_back_to_one_replica(verify_env):
-    verify_env.results = [None, None, None]
-    verify_env.containers = ["a", "b", "c"]
-    assert await watcher_loop.verify_remediation(SVC, "inc-1") is True
-    assert verify_env.compose_calls == [["docker-compose", "up", "-d", "--scale", f"{SVC}=1"]]
-
-
-async def test_verify_remediation_docker_failure_still_verifies(verify_env):
-    verify_env.results = [None, None, None]
-    verify_env.docker_error = RuntimeError("docker socket missing")
-    assert await watcher_loop.verify_remediation(SVC, "inc-1") is True
 
 
 async def test_verify_remediation_requires_consecutive_healthy_polls(verify_env):

@@ -38,7 +38,10 @@ def deployment(replicas: int = 2, ready: int = 2, revision: int = 2) -> k.V1Depl
     )
 
 
-def replica_set(revision: int, image: str, age_min: int, owner: str = "dep-uid") -> k.V1ReplicaSet:
+def replica_set(revision: int, image: str, age_min: int, owner: str = "dep-uid", restarted: str = "") -> k.V1ReplicaSet:
+    tmpl = template(image, f"h{revision}")
+    if restarted:
+        tmpl.metadata.annotations = {"kubectl.kubernetes.io/restartedAt": restarted}
     return k.V1ReplicaSet(
         metadata=k.V1ObjectMeta(
             name=f"checkout-rs{revision}",
@@ -46,9 +49,7 @@ def replica_set(revision: int, image: str, age_min: int, owner: str = "dep-uid")
             creation_timestamp=NOW - timedelta(minutes=age_min),
             owner_references=[k.V1OwnerReference(api_version="apps/v1", kind="Deployment", name="checkout", uid=owner)],
         ),
-        spec=k.V1ReplicaSetSpec(
-            selector=k.V1LabelSelector(match_labels=LABELS), template=template(image, f"h{revision}")
-        ),
+        spec=k.V1ReplicaSetSpec(selector=k.V1LabelSelector(match_labels=LABELS), template=tmpl),
         status=k.V1ReplicaSetStatus(replicas=2 if revision == 2 else 0),
     )
 
@@ -181,10 +182,33 @@ def test_rollout_history_flags_recent_deploy(cluster) -> None:
     out = call(ks.get_rollout_history, "checkout")
     assert out["current_revision"] == 2
     assert out["recent_deploy"] is True
-    assert [(r["revision"], r["current"], r["images"]) for r in out["revisions"]] == [
-        (2, True, ["checkout:v2"]),
-        (1, False, ["checkout:v1"]),
+    assert [(r["revision"], r["current"], r["change"], r["images"]) for r in out["revisions"]] == [
+        (2, True, "deploy", ["checkout:v2"]),
+        (1, False, "initial", ["checkout:v1"]),
     ]
+
+
+def test_restarts_are_not_deploys(cluster) -> None:
+    cluster.deployments["checkout"] = deployment(revision=2)
+    cluster.replica_sets = [
+        replica_set(1, "checkout:v1", 600),
+        replica_set(2, "checkout:v1", 5, restarted="t1"),  # a restart, 5 minutes ago
+    ]
+    out = call(ks.get_rollout_history, "checkout")
+    assert [r["change"] for r in out["revisions"]] == ["restart", "initial"]
+    assert out["recent_deploy"] is False
+
+
+def test_a_restart_after_a_bad_deploy_keeps_it_recent(cluster) -> None:
+    cluster.deployments["checkout"] = deployment(revision=3)
+    cluster.replica_sets = [
+        replica_set(1, "checkout:v1", 600),
+        replica_set(2, "checkout:v2", 10),
+        replica_set(3, "checkout:v2", 2, restarted="t1"),
+    ]
+    out = call(ks.get_rollout_history, "checkout")
+    assert [r["change"] for r in out["revisions"]] == ["restart", "deploy", "initial"]
+    assert out["recent_deploy"] is True
 
 
 def test_rollout_history_ignores_other_owners_and_old_deploys(cluster) -> None:
@@ -283,6 +307,22 @@ def test_rollback_restores_previous_template_without_hash_label(cluster) -> None
     value = body[0]["value"]
     assert value["spec"]["containers"][0]["image"] == "checkout:v1"
     assert value["metadata"]["labels"] == LABELS
+
+
+def test_rollback_skips_restarts_of_the_bad_revision(cluster) -> None:
+    cluster.deployments["checkout"] = deployment(revision=3)
+    cluster.replica_sets = [
+        replica_set(1, "checkout:v1", 600),
+        replica_set(2, "checkout:v2", 10),
+        replica_set(3, "checkout:v2", 2, restarted="t1"),
+    ]
+    out = call(ks.rollback_workload, "checkout")
+    assert (out["from_revision"], out["to_revision"], out["images"]) == (3, 1, ["checkout:v1"])
+
+
+def test_rollback_refuses_after_only_restarts(cluster) -> None:
+    cluster.replica_sets = [replica_set(1, "checkout:v2", 600), replica_set(2, "checkout:v2", 5, restarted="t1")]
+    assert call(ks.rollback_workload, "checkout")["status"] == "refused"
 
 
 def test_rollback_refuses_without_previous_revision(cluster) -> None:

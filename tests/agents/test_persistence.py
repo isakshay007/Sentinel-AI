@@ -12,7 +12,7 @@ from backend.models import AgentDecision, AuditLog, Incident
 
 pytestmark = pytest.mark.usefixtures("db")
 
-SERVICE = "user-service"
+SERVICE = "checkout"
 
 TOOL_CALLS = [
     {"tool": "get_current_metrics", "server": "MetricsMCP", "args": {"service": SERVICE}, "result_summary": "critical"},
@@ -243,8 +243,8 @@ STRAT = {
     "incident_id": "inc-strat",
     "selected_plan": {"name": "Plan B: Moderate"},
     "plans": [{}, {}, {}],
-    "approved_actions": [{"tool": "scale_service"}],
-    "pending_actions": [{"tool": "restart_service"}, {"tool": "restart_service"}],
+    "approved_actions": [{"tool": "scale_workload"}],
+    "pending_actions": [{"tool": "restart_workload"}, {"tool": "restart_workload"}],
     "execution_results": [{"action": "scale", "status": "executed"}],
     "delegated_tasks": [
         {"action": "scale", "status": "completed", "risk_level": "safe", "task_id": "t1"},
@@ -252,7 +252,7 @@ STRAT = {
     ],
     "diagnostician_confidence": 0.85,
     "tool_calls": [
-        {"tool": "scale_service", "server": "infra_server", "args": {"replicas": 3}, "result_summary": "ok"},
+        {"tool": "scale_workload", "server": "k8s_server", "args": {"replicas": 3}, "result_summary": "ok"},
         {"tool": "send_notification", "server": "alert_server", "args": {}, "result_summary": "sent"},
     ],
 }
@@ -272,7 +272,7 @@ def test_persist_strategist_result():
         {"action": "restart", "status": "awaiting_approval", "risk": "risky"},
     ]
     audits = rows(AuditLog)
-    assert sorted(a.tool_name for a in audits) == ["scale_service", "send_notification"]
+    assert sorted(a.tool_name for a in audits) == ["scale_workload", "send_notification"]
     assert all(a.incident_id == "inc-strat" and a.agent_name == "strategist" for a in audits)
 
 

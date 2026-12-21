@@ -6,6 +6,7 @@ The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may 
 | --- | --- | --- | --- |
 | `bootstrap/` | Project services, Terraform state bucket, $50 budget with alert emails, billing cut-off | Always on | ~$0/month (free tiers) |
 | `budget_guard/` | Source of the cut-off function (Cloud Run function, Python) | Deployed by `bootstrap/` | ~$0 |
+| `window_reaper/` | Source of the function that closes a forgotten GKE window after 10 hours | Deployed by `bootstrap/` | ~$0 |
 | `env/` | VPC, Artifact Registry, Secret Manager, node service account (always on, ~$0); GKE Standard cluster with one Spot e2-standard-4 node (only during a work window, ADR-0004) | Cluster: `up.sh` → work → `down.sh` | Cluster time counts against the phase budget |
 | `kind/` | Local Kubernetes with the same manifests (`deploy/k8s/overlays/kind`) | On the laptop | Free |
 
@@ -19,6 +20,17 @@ The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may 
   stops every paid service. $5 is headroom because billing data can lag by several hours.
 - The function's service account holds only `roles/billing.projectManager` and `roles/browser` on this
   project. Notifications for other budgets or currencies are ignored (`budget_guard/guard.py`).
+- **Window reaper.** A cluster costs ~$0.15/hour (measured), so a window left open overnight would waste
+  more than a day of work. Every 30 minutes Cloud Scheduler triggers the `window-reaper` function, which
+  deletes any cluster older than `window_max_hours` (10), then, once no cluster exists, the volume disks
+  (`pvc-*`, unattached) and window alert policies (label `window=true`) left behind. Its service account
+  holds a custom role with only those list and delete permissions. Terraform state catches up on the next
+  `up.sh` or `down.sh`. Check it:
+
+  ```bash
+  gcloud logging read 'jsonPayload.component="window_reaper"' --project=<project> --freshness=1h \
+    --format='value(timestamp,severity,jsonPayload.message)'
+  ```
 
 ## Two Google logins
 
@@ -89,7 +101,8 @@ kind delete cluster --name sentinel
 
 ## GKE work window
 
-Every minute the cluster exists costs credit. Open a window only to verify or demo, and always close it.
+Every minute the cluster exists costs credit (~$0.15/hour). Open one window per work day, close it with
+`down.sh` before stopping; the window reaper deletes a cluster that is still up after 10 hours.
 
 ```bash
 GCP_OWNER=<project owner> infra/env/up.sh      # ~20 min: cluster, Postgres, the OTel Demo, Chaos Mesh, SLOs

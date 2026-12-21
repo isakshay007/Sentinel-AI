@@ -46,4 +46,6 @@ for attempt in $(seq 1 10); do
 done
 
 echo "Window open since $(date -u +%FT%TZ). Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"
+created=$(gcloud container clusters describe sentinel --zone "$ZONE" --format='value(createTime)')
 echo "Close it with: GCP_OWNER=$GCP_OWNER infra/env/down.sh"
+echo "Safety net: the window reaper deletes the cluster 10 hours after ${created} (infra/window_reaper)."

@@ -44,7 +44,8 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 ## Phase 2 — Move to GCP and Kubernetes (branch `v2/phase-2-gcp`, 01-25 → 02-28)
 
 - [x] P2-T0 Cost guard: project on the education billing account, $50 budget with alerts, automatic billing
-      cut-off at $45 (`infra/bootstrap/`, `infra/budget_guard/`), tested end to end
+      cut-off at $45 (`infra/bootstrap/`, `infra/budget_guard/`), tested end to end; window reaper deletes a
+      GKE cluster left up more than 10 hours (`infra/window_reaper/`)
 - [x] P2-T1 Terraform environment layer (up/down per work window): GKE (Autopilot at first; Standard since ADR-0004) on Spot, Postgres +
       pgvector in the cluster, Artifact Registry, Secret Manager, IAM;
       the same manifests run on kind locally

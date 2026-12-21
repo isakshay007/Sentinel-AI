@@ -47,3 +47,9 @@ variable "alert_thresholds" {
   type        = list(number)
   default     = [0.25, 0.5, 0.75, 0.9, 1.0]
 }
+
+variable "window_max_hours" {
+  description = "A GKE cluster older than this is deleted by the window reaper (a forgotten window)."
+  type        = number
+  default     = 10
+}

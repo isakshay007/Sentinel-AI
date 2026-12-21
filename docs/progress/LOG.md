@@ -2,6 +2,16 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — Window reaper (cost guard addition)
+- Done: `infra/window_reaper/` and `infra/bootstrap/window_reaper.tf`: Cloud Scheduler ticks every 30 minutes;
+  the function deletes a GKE cluster older than 10 hours, then leftover volume disks and window alert
+  policies; custom role with only those permissions. Work moves to one GKE window per work day.
+- Verified: unit tests; deployed with a targeted apply (only the reaper's 9 resources; the budget's login had
+  expired); a test `pvc-` disk was found and deleted by the function.
+- Why: measured spend is ~$0.15 per cluster hour ($0.80 so far), so a window left open overnight costs more
+  than the day's work; per-task windows cost ~30 minutes of overhead each.
+- Next: P2-T5.
+
 ## 2026-12-21 — P2-T4 telemetry to Google Cloud, SLOs and burn-rate alerts
 - Done: the demo's collector on GKE exports traces to Cloud Trace, logs to Cloud Logging and span and cluster
   metrics to Managed Prometheus, writing as its Kubernetes service account (Workload Identity, no key);

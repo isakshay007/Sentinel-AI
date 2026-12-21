@@ -128,6 +128,7 @@ resource "google_monitoring_alert_policy" "burn" {
   display_name = "${local.slos[each.value.slo].name}: ${each.value.alert} (burn rate > ${local.burn_alerts[each.value.alert].rate})"
   combiner     = "AND"
   severity     = local.burn_alerts[each.value.alert].severity
+  user_labels  = { window = "true" } # the window reaper deletes these if a cluster is deleted without down.sh
 
   dynamic "conditions" {
     for_each = ["long", "short"]

@@ -15,7 +15,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | Language and API | Python 3.11 + uv | One language for agents, ML and API; uv for fast, locked installs | Python, software design |
 | | FastAPI | REST API for the console, Slack callbacks and health checks | API development |
 | | Next.js + TypeScript | The ops console: incidents, approvals, evals, SLOs | Frontend |
-| Data store | Postgres + pgvector (in the cluster; Cloud SQL module optional, ADR-0003) | One database for incidents, approvals, audit log, agent checkpoints **and** incident memory | SQL, vector search |
+| Data store | Postgres + pgvector (in the cluster; Cloud SQL is the production path, ADR-0003) | One database for incidents, approvals, audit log, agent checkpoints **and** incident memory | SQL, vector search |
 | | SQLAlchemy + Alembic | Models and migrations | |
 | Agents | LangGraph | Incident Commander state machine; Postgres checkpointer for crash recovery; `interrupt` for human approval | Agent orchestration |
 | | MCP Python SDK | Every tool behind an MCP server (telemetry, Kubernetes, GitOps, sandbox); Sentinel also exposes its own MCP server | Tool protocols |

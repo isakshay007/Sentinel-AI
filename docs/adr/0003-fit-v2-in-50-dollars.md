@@ -23,7 +23,8 @@ Option 3, with these rules:
   destroyed after it.
 - **Local first.** Kubernetes work is developed on **kind** on the laptop, then checked on GKE.
 - **Postgres in the cluster** (the `pgvector/pgvector` image) instead of Cloud SQL, so nothing bills while
-  the cluster is down. Cloud SQL stays as an optional Terraform module, off by default.
+  the cluster is down. Cloud SQL is the documented production path
+  (same Postgres 16 + pgvector, so moving is a connection-string change); no unused module is kept.
 - **Spot pods** on GKE Autopilot; one Autopilot cluster so its management fee falls in GKE's free tier.
 - **Models:** Gemini through the free Gemini API tier during development; Gemini on Agent Platform only
   for final eval runs. Claude on Model Garden is the fallback in code but is called only in those runs.
@@ -49,7 +50,10 @@ leaving it running. A db-f1-micro Cloud SQL instance alone would use ~$8–10/mo
 - **New tools, budget guard only:** Pub/Sub (budget notifications can only be delivered there) and one
   Cloud Run function (`infra/budget_guard/`). ADR-0002 dropped both for the app; that stays true.
 - **New local tool:** kind, for local Kubernetes.
-- Demos need a `make up` / `make down` style window; the runbook (P2-T9) covers it.
+- Work happens in windows: `infra/env/up.sh` / `down.sh`; the runbook (P2-T9) covers it.
+- **The GKE database starts empty in every window:** `down.sh` deletes its disk so it can't keep billing.
+  Anything worth keeping (eval results, incident history for training) is exported before closing
+  (BigQuery from phase 4) or re-seeded by the scenario scripts.
 - If the cut-off fires, everything on the project stops until billing is re-linked. Data in GCS stays
   for a grace period, but the cluster is destroyed anyway at the end of each window.
 - Revisit if more credit appears (e.g. a course or research grant).

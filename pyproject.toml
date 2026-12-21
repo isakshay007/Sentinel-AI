@@ -65,7 +65,7 @@ extend-immutable-calls = ["fastapi.Body", "fastapi.Depends", "fastapi.Query", "f
 
 [tool.mypy]
 python_version = "3.11"
-files = ["agents", "backend", "mcp_servers"]
+files = ["agents", "backend", "mcp_servers", "infra/budget_guard/guard.py"]
 exclude = ["backend/alembic/"]
 check_untyped_defs = true
 warn_unused_ignores = true
@@ -92,8 +92,8 @@ addopts = "-ra --strict-markers --import-mode=importlib -p no:deepeval -p no:lan
 filterwarnings = ["ignore::DeprecationWarning:testcontainers.*"]
 
 [tool.coverage.run]
-source = ["agents", "backend", "mcp_servers"]
-omit = ["backend/alembic/*"]
+source = ["agents", "backend", "mcp_servers", "infra/budget_guard"]
+omit = ["backend/alembic/*", "infra/budget_guard/main.py"] # main.py needs the Cloud Run runtime
 
 [tool.coverage.report]
 show_missing = true

@@ -43,7 +43,7 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 
 ## Phase 2 — Move to GCP and Kubernetes (branch `v2/phase-2-gcp`, 01-25 → 02-28)
 
-- [ ] P2-T0 Cost guard: project on the education billing account, $50 budget with alerts, automatic billing
+- [x] P2-T0 Cost guard: project on the education billing account, $50 budget with alerts, automatic billing
       cut-off at $45 (`infra/bootstrap/`, `infra/budget_guard/`), tested end to end
 - [ ] P2-T1 Terraform environment layer (up/down per work window): GKE Autopilot with Spot pods, Postgres +
       pgvector in the cluster (Cloud SQL module off by default), Artifact Registry, Secret Manager, IAM;

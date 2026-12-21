@@ -49,6 +49,25 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
 
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+
+      # No cloud credentials in CI yet (WIF arrives in P2-T7): format and validate only.
+      - name: Format
+        run: terraform fmt -check -recursive infra
+
+      - name: Validate
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
   docker:
     name: Backend image
     runs-on: ubuntu-latest

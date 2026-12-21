@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-20 — P2-T0 cost guard
+- Done: project `sentinel-ai-v2` (personal owner; the university workspace blocks student project creation) on
+  the education billing account; `infra/bootstrap/` Terraform (state bucket, $50 budget, alerts at 25–100%,
+  Pub/Sub topic, `budget-guard` function that unlinks billing at $45); `infra/README.md`; CI checks Terraform.
+  Plan reworked for the $50 credit (ADR-0003): short GKE windows, Postgres in the cluster, kind locally,
+  free-tier Gemini in dev, GPU work on free Kaggle/Colab.
+- Verified: synthetic $10 alert left billing on; synthetic $46 alert unlinked billing, repeat was a no-op;
+  billing re-linked; a real $0.00 notification from Cloud Billing reached the function; `terraform plan` clean.
+- Decisions: ADR-0003. Spend so far: ~$0.
+- Next: P2-T1 environment layer. Check in its first window that the budget's cost matches the credit used.
+
 ## 2026-12-20 — Phase 1 finished
 - Done: P1-T1…T7; result written in `docs/v2/phases/phase-1.md`.
 - Verified: 397 tests, coverage 90.8%, Ruff/mypy clean, no unused dependencies, README matches code.

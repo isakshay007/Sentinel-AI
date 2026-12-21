@@ -50,6 +50,7 @@ it protects, where the trust boundaries are, the threats at each, what exists to
 | T9 | Secret leakage | Model key in env | `.env` gitignored; CI needs no secrets | P2-T1 Secret Manager + Workload Identity |
 | T10 | Destructive dev endpoint in production | `/api/dev/reset` | Mounted only when `SENTINEL_DEV_MODE=1` (default off); covered by tests | Unchanged |
 | T11 | Denial of service / cost: unbounded LLM calls from a noisy service | Watcher loop | Consecutive-anomaly threshold, cooldown, one pipeline per service at a time | P6 SLO burn-rate alerts on cost and latency |
+| T12 | Cloud spend beyond the $50 credit, from a runaway workload or leaked credentials (Denial of wallet) | GCP project billing | **Fixed in P2-T0**: budget alerts at 25–100% and a function that unlinks billing at $45 (`infra/budget_guard/`, tested end to end). Only project owners can publish to the budget topic; the function ignores other budgets and currencies | Environment layer destroyed after each work window (P2-T1); no service-account keys (P2-T7 WIF) |
 
 ## Rules that follow from this
 

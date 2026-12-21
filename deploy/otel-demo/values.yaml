@@ -110,8 +110,17 @@ opentelemetry-collector:
     annotationDiscovery: { metrics: { enabled: false } }
   resources: { requests: { cpu: 100m, memory: 200Mi }, limits: { memory: 400Mi } }
   config:
-    # Until P2-T4 wires Google Cloud exporters, telemetry stops at the collector (debug exporter).
-    # Span metrics stay on: they are the SLIs in docs/v2/slo.md.
+    # On kind telemetry stops at the collector (debug exporter); values-gke.yaml sends it to Google Cloud.
+    # Span metrics are the SLIs in docs/v2/slo.md. Buckets include 500 ms, the S2 threshold, and are fewer
+    # than the default 16, which means fewer billed series in Managed Prometheus.
+    connectors:
+      span_metrics:
+        histogram:
+          explicit:
+            buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2500ms, 5s, 10s]
+    receivers:
+      k8s_cluster:
+        collection_interval: 60s # default 10 s: six times the billed samples
     service:
       pipelines:
         traces:

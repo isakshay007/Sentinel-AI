@@ -66,7 +66,7 @@ extend-immutable-calls = ["fastapi.Body", "fastapi.Depends", "fastapi.Query", "f
 
 [tool.mypy]
 python_version = "3.11"
-files = ["agents", "backend", "mcp_servers", "faults", "infra/budget_guard/guard.py"]
+files = ["agents", "backend", "mcp_servers", "faults", "infra/budget_guard/guard.py", "scripts/telemetry_check.py"]
 exclude = ["backend/alembic/"]
 check_untyped_defs = true
 warn_unused_ignores = true

@@ -51,11 +51,12 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 - [x] P2-T2 OpenTelemetry Demo on kind and GKE via Helm (trimmed, Spot); SLO definitions in `docs/v2/slo.md`
 - [x] P2-T3 Fault catalog (`faults/`): Chaos Mesh experiments for the existing 5 fault types, a bad deploy and the
       demo's flags; GKE Standard so Chaos Mesh can run (ADR-0004)
-- [ ] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; SLOs S1–S5 and burn-rate
-      alerts in Cloud Monitoring; delete `monitoring/`
-      (Prometheus, Loki, Promtail, cAdvisor, Grafana)
+- [x] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; SLOs S1–S5 and burn-rate
+      alerts in Cloud Monitoring (alerts exist only during a window)
 - [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`;
-      delete `services/` and the `/chaos/*` endpoints (console fault dialog uses `faults/`)
+      metrics/logs MCP servers and the Watcher read Managed Prometheus and Cloud Logging; delete `services/`,
+      `monitoring/` (Prometheus, Loki, Promtail, cAdvisor, Grafana) and the `/chaos/*` endpoints (console fault
+      dialog uses `faults/`)
 - [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback via Agent Platform; Gemini API free
       tier in development; remove Groq
 - [ ] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation;

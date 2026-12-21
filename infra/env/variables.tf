@@ -36,3 +36,15 @@ variable "node_count" {
   type    = number
   default = 1
 }
+
+variable "alert_email" {
+  description = "Where SLO burn-rate alerts go during a window (up.sh passes GCP_OWNER). Empty: no email."
+  type        = string
+  default     = ""
+}
+
+variable "slos" {
+  description = "Whether the SLOs and burn-rate alerts exist (needs cluster = true and the demo's metrics; up.sh sets it)."
+  type        = bool
+  default     = false
+}

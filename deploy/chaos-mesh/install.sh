@@ -23,10 +23,19 @@ for crd in "$tmp"/chaos-mesh/crds/*.yaml; do
   done
 done
 
+# A release record is ~0.5 MB; if the link drops it mid-upgrade, helm leaves the release "pending" and refuses
+# every later upgrade. Roll such a release back before retrying.
+unlock() {
+  local status
+  status=$(helm status chaos-mesh --kube-context "$CTX" -n chaos-mesh 2>/dev/null | awk '/^STATUS:/ {print $2}')
+  case "$status" in pending-*) helm rollback chaos-mesh --kube-context "$CTX" -n chaos-mesh --wait --timeout 5m || true ;; esac
+}
+
 for attempt in 1 2 3; do
+  unlock
   if helm upgrade --install chaos-mesh "$tmp/chaos-mesh" --skip-crds \
     --kube-context "$CTX" --namespace chaos-mesh --create-namespace \
-    -f "$DIR/values.yaml" --wait --timeout 10m; then
+    -f "$DIR/values.yaml" --history-max 3 --wait --timeout 10m; then
     break
   fi
   [ "$attempt" -eq 3 ] && exit 1

@@ -16,7 +16,11 @@ export GOOGLE_OAUTH_ACCESS_TOKEN
 
 cd "$ROOT/infra/env"
 terraform init -input=false -backend-config="bucket=${PROJECT}-tfstate" >/dev/null
-terraform apply -input=false -auto-approve -var project_id="$PROJECT" -var region="$REGION" -var zone="$ZONE" -var cluster=true
+tf_apply() {
+  terraform -chdir="$ROOT/infra/env" apply -input=false -auto-approve -var project_id="$PROJECT" -var region="$REGION" \
+    -var zone="$ZONE" -var cluster=true -var alert_email="${ALERT_EMAIL:-$GCP_OWNER}" "$@"
+}
+tf_apply -var slos=false
 
 gcloud container clusters get-credentials sentinel --zone "$ZONE"
 kubectl --context "$CTX" create namespace sentinel --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
@@ -27,6 +31,19 @@ kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/gke"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=15m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
+
+# SLOs and burn-rate alerts (infra/env/observability.tf): Cloud Monitoring accepts an SLO only once the demo's
+# span metrics exist in Managed Prometheus, a minute or two after the collector starts exporting.
+err=$(mktemp)
+for attempt in $(seq 1 10); do
+  if tf_apply -var slos=true >/dev/null 2>"$err"; then
+    echo "SLOs and alerts created"
+    break
+  fi
+  [ "$attempt" -eq 10 ] && { cat "$err" >&2; exit 1; }
+  echo "SLO metrics not in Managed Prometheus yet (attempt $attempt); retrying in 60 s"
+  sleep 60
+done
 
 echo "Window open since $(date -u +%FT%TZ). Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"
 echo "Close it with: GCP_OWNER=$GCP_OWNER infra/env/down.sh"

@@ -2,6 +2,20 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T4 telemetry to Google Cloud, SLOs and burn-rate alerts
+- Done: the demo's collector on GKE exports traces to Cloud Trace, logs to Cloud Logging and span and cluster
+  metrics to Managed Prometheus, writing as its Kubernetes service account (Workload Identity, no key);
+  `infra/env/observability.tf` with SLOs S1–S5 and page/ticket burn-rate alerts, only during a window;
+  `scripts/telemetry_check.py`; threat model T15. `monitoring/` deletion moved to P2-T5 with Sentinel's readers.
+- Verified: all signals arrive; SLO filters match the real labels; `cache-down` paged S5, S3 and S1 within
+  2 minutes and Cloud Monitoring opened the alerts; `down.sh` removed 22 resources, nothing billable left.
+- Fixed on the way: SLOs need their metric to exist first (second apply step); node_config drift on the
+  cluster; duplicate cluster-metric series rejected by Managed Prometheus; Helm releases left locked by
+  dropped requests.
+- Spend: ~40 min window plus ~119,000 samples an hour; estimated < $0.05. Budget still reports $0.00.
+- Next: P2-T5 Kubernetes MCP server; Sentinel reads Managed Prometheus and Cloud Logging; delete `services/`
+  and `monitoring/`.
+
 ## 2026-12-21 — P2-T3 fault catalog
 - Done: GKE Standard zonal cluster with one Spot node (ADR-0004); Chaos Mesh scoped to `otel-demo`;
   5 experiments in `deploy/chaos/`; `faults/` catalog, kubectl runner and CLI (11 faults: 5 chaos, 1 bad deploy,

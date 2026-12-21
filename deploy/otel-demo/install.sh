@@ -16,11 +16,20 @@ esac
 
 # Retried: helm is idempotent, and a flaky link to the API server ("tls: bad record MAC") has failed installs.
 # --force-conflicts: `python -m faults` patches the flag ConfigMap; a reinstall resets flags to the defaults.
+# A release record is ~0.5 MB; if the link drops it mid-upgrade, helm leaves the release "pending" and refuses
+# every later upgrade. Roll such a release back before retrying.
+unlock() {
+  local status
+  status=$(helm status otel-demo --kube-context "$CTX" -n otel-demo 2>/dev/null | awk '/^STATUS:/ {print $2}')
+  case "$status" in pending-*) helm rollback otel-demo --kube-context "$CTX" -n otel-demo --wait --timeout 5m || true ;; esac
+}
+
 for attempt in 1 2 3; do
+  unlock
   if helm upgrade --install otel-demo opentelemetry-demo \
     --repo https://open-telemetry.github.io/opentelemetry-helm-charts --version "$CHART_VERSION" \
     --kube-context "$CTX" --namespace otel-demo --create-namespace \
-    "${values[@]}" --force-conflicts --wait --timeout 15m; then
+    "${values[@]}" --force-conflicts --history-max 3 --wait --timeout 15m; then
     break
   fi
   [ "$attempt" -eq 3 ] && exit 1

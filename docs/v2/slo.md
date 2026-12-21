@@ -4,8 +4,8 @@ Sentinel's job is to keep these SLOs green. They are the ground truth for detect
 verification after a fix (the Verifier) and for the evals (phase 5). Sentinel's own SLOs (time to detect,
 time to diagnose, API availability) come in phase 6.
 
-**Status:** defined in P2-T2. Created as Cloud Monitoring SLOs with burn-rate alerts in P2-T4, once the
-collector exports to Google Cloud. Until then the span metrics stop at the collector.
+**Status:** defined in P2-T2; live in Cloud Monitoring since P2-T4 (`infra/env/observability.tf`), created by
+`infra/env/up.sh` with the cluster and removed by `down.sh`. On kind the span metrics stop at the collector.
 
 ## Where the SLIs come from
 
@@ -15,7 +15,19 @@ The demo's collector turns every span into metrics with the `span_metrics` conne
 - `traces.span.metrics.duration` — histogram (ms), same dimensions
 
 Only `SPAN_KIND_SERVER` spans count, so each request is counted once, by the service that answered it.
-"Bad" means `status.code = STATUS_CODE_ERROR`. Exact span names are confirmed against real metrics in P2-T4.
+"Bad" means `status.code = STATUS_CODE_ERROR`. Histogram buckets: 5, 10, 25, 50, 100, 250, 500 ms, 1, 2.5, 5,
+10 s (500 ms is the S2 threshold).
+
+In Managed Prometheus (confirmed against real metrics in P2-T4) the metrics are
+`traces_span_metrics_calls_total` and `traces_span_metrics_duration_milliseconds`, with labels
+`job` = `opentelemetry-demo/<service>`, `span_name`, `span_kind`, `status_code`. The SLO operations are
+`oteldemo.CheckoutService/PlaceOrder` (checkout) and `oteldemo.PaymentService/Charge` (payment).
+Query them with PromQL, for example the cart's error ratio:
+
+```promql
+sum(rate(traces_span_metrics_calls_total{job="opentelemetry-demo/cart", span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR"}[5m]))
+  / sum(rate(traces_span_metrics_calls_total{job="opentelemetry-demo/cart", span_kind="SPAN_KIND_SERVER"}[5m]))
+```
 
 ## SLOs
 
@@ -30,9 +42,10 @@ Production would use 28 days with the same targets.
 | S4 | Payment works | `payment` `Charge` spans not in error / all `Charge` spans | 99.5% | 0.5% of charges |
 | S5 | Cart works | `cart` server spans not in error / all `cart` server spans | 99.5% | 0.5% of cart calls |
 
-Alerting (P2-T4): multi-window burn rates from the SRE workbook. Page when the 1-hour burn rate exceeds 14.4
-and the 5-minute rate confirms; open a ticket when the 6-hour burn rate exceeds 6 and the 30-minute rate
-confirms. Sentinel's Watcher reads the same burn rates.
+Alerting: multi-window burn rates from the SRE workbook, one alert policy each per SLO. Page when the 1-hour
+burn rate exceeds 14.4 and the 5-minute rate confirms; ticket when the 6-hour burn rate exceeds 6 and the
+30-minute rate confirms. Alerts email the project owner during a window. Sentinel's Watcher reads the same
+burn rates (P2-T5): `select_slo_burn_rate("<slo>", "3600s")` through the Monitoring API.
 
 ## Which faults hit which SLO
 

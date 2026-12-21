@@ -92,7 +92,7 @@ kind delete cluster --name sentinel
 Every minute the cluster exists costs credit. Open a window only to verify or demo, and always close it.
 
 ```bash
-GCP_OWNER=<project owner> infra/env/up.sh      # ~10 min: cluster, Postgres, the OTel Demo and Chaos Mesh on Spot
+GCP_OWNER=<project owner> infra/env/up.sh      # ~20 min: cluster, Postgres, the OTel Demo, Chaos Mesh, SLOs
 scripts/k8s_smoke.sh gke_sentinel-ai-v2_us-central1-a_sentinel
 scripts/otel_demo_smoke.sh gke_sentinel-ai-v2_us-central1-a_sentinel
 GCP_OWNER=<project owner> infra/env/down.sh    # deletes workloads and their disks, removes the cluster,
@@ -124,6 +124,28 @@ when you're done.
 
 Open the shop locally: `kubectl -n otel-demo port-forward svc/frontend-proxy 8080:8080`, then
 http://localhost:8080.
+
+## Telemetry and SLOs
+
+On GKE the demo's collector exports traces to Cloud Trace, logs to Cloud Logging (log `otel-demo`) and metrics
+to Managed Service for Prometheus. It writes as its Kubernetes service account `otel-demo/otel-collector`
+through Workload Identity, with write-only roles granted while the cluster exists (`env/observability.tf`).
+Managed Prometheus bills every sample, so only span metrics (the SLIs) and cluster metrics (`k8s_*`, every
+60 s) are exported: about 120,000 samples an hour, under $0.01. Traces and logs stay inside the free tiers
+(2.5 M spans and 50 GiB a month).
+
+`up.sh` creates SLOs S1–S5 (`docs/v2/slo.md`) and their burn-rate alerts in a second Terraform step, once the
+span metrics exist (Cloud Monitoring refuses an SLO for a metric it has not seen). Alerts email `GCP_OWNER`
+(or `ALERT_EMAIL`). Alert conditions cost $0.10 a month each, so `down.sh` removes them with the cluster.
+
+```bash
+uv run python -m scripts.telemetry_check --project <project> signals    # what arrived, billed samples, burn rates
+uv run python -m scripts.telemetry_check --project <project> watch --context <ctx> --fault cache-down
+```
+
+PromQL works against Managed Prometheus (Console → Metrics explorer → PromQL, or the API at
+`monitoring.googleapis.com/v1/projects/<project>/location/global/prometheus/api/v1/query`), except a regex on
+`__name__`.
 
 ## Faults
 

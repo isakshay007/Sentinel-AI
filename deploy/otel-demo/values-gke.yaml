@@ -6,3 +6,36 @@ default:
 opentelemetry-collector:
   nodeSelector:
     cloud.google.com/gke-spot: "true"
+  # Telemetry to Google Cloud (P2-T4). Identity: the otel-collector Kubernetes service account, granted
+  # writer roles through Workload Identity in infra/env/observability.tf; no key.
+  config:
+    exporters:
+      googlecloud:
+        log: { default_log_name: otel-demo }
+      googlemanagedprometheus:
+        # Managed Prometheus keeps only job and instance from the resource. Cluster metrics need their
+        # Kubernetes object names, or every ReplicaSet's series collides and the whole write is rejected.
+        metric:
+          resource_filters:
+            - prefix: k8s.
+    processors:
+      resource_detection:
+        detectors: [env, gcp, system] # gcp: project, location and cluster, which Managed Prometheus needs
+      # Managed Prometheus bills every sample and has no free tier: export only the SLIs (span metrics) and
+      # cluster state (restarts, OOM kills, replicas). Runtime metrics and the collector's own are dropped;
+      # container CPU and memory come free from GKE's system metrics.
+      filter/gcp_metrics:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'not (IsMatch(name, "^traces\\.span\\.metrics\\.") or IsMatch(name, "^k8s\\."))'
+    service:
+      pipelines:
+        traces:
+          exporters: [googlecloud, span_metrics]
+        metrics:
+          receivers: [otlp, span_metrics, k8s_cluster]
+          processors: [k8s_attributes, memory_limiter, filter/gcp_metrics, resource_detection, resource, batch]
+          exporters: [googlemanagedprometheus]
+        logs:
+          exporters: [googlecloud]

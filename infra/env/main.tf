@@ -5,7 +5,9 @@ locals {
   services = [
     "artifactregistry.googleapis.com",
     "compute.googleapis.com",
+    "cloudtrace.googleapis.com",
     "container.googleapis.com",
+    "monitoring.googleapis.com",
     "secretmanager.googleapis.com",
   ]
 }
@@ -167,6 +169,12 @@ resource "google_container_cluster" "sentinel" {
     disk_size_gb    = 20
     service_account = google_service_account.nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+
+  # node_config describes only the deleted default pool; afterwards GKE reports the Spot pool's values, and
+  # without this a second apply tries to "update" a pool that no longer exists.
+  lifecycle {
+    ignore_changes = [node_config]
   }
 
   depends_on = [google_project_iam_member.nodes]

@@ -30,6 +30,7 @@ gcloud secrets versions access latest --secret=db-password |
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/gke"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=15m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
+kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/rbac" # Sentinel's ServiceAccount and Role
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
 
 # SLOs and burn-rate alerts (infra/env/observability.tf): Cloud Monitoring accepts an SLO only once the demo's

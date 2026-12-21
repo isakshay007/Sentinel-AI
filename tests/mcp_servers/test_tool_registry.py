@@ -2,7 +2,7 @@
 
 import pytest
 
-from mcp_servers import alert_server, infra_server, logs_server, metrics_server
+from mcp_servers import alert_server, infra_server, k8s_server, logs_server, metrics_server
 
 EXPECTED = {
     metrics_server: {"get_current_metrics", "get_metric_history", "detect_anomaly", "get_recent_errors"},
@@ -13,6 +13,16 @@ EXPECTED = {
         "get_deployment_history",
         "get_container_status",
         "flush_cache",
+    },
+    k8s_server: {
+        "get_workload_status",
+        "get_rollout_history",
+        "get_pod_logs",
+        "get_events",
+        "delete_pod",
+        "restart_workload",
+        "scale_workload",
+        "rollback_workload",
     },
     alert_server: {"send_notification", "create_incident_ticket", "get_on_call_engineer"},
 }

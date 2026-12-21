@@ -1,0 +1,7 @@
+# Sentinel's identity on the cluster: a ServiceAccount in `sentinel` that can read and act on the demo's
+# Deployments in `otel-demo` and nothing else. No namespace transformer: the Role must stay in otel-demo.
+# Apply after the demo is installed (the otel-demo namespace must exist).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - sentinel-rbac.yaml

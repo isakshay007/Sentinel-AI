@@ -55,13 +55,18 @@ import {
   ReferenceLine,
 } from "recharts";
 
-const SERVICES = ["user-service", "payment-service", "api-gateway"] as const;
+// The chart shows the services behind the SLOs (docs/v2/slo.md); every watched service gets a card.
+const CHARTED = ["frontend", "checkout", "payment", "cart", "product-catalog", "recommendation"] as const;
 const MAX_HISTORY = 60;
+const HEALTH_POLL_MS = 15000; // telemetry arrives about once a minute; the API caches it for 10 s
 
 const SERVICE_COLORS: Record<string, string> = {
-  "user-service": "#3b82f6",
-  "payment-service": "#f59e0b",
-  "api-gateway": "#10b981",
+  frontend: "#3b82f6",
+  checkout: "#f59e0b",
+  payment: "#10b981",
+  cart: "#a855f7",
+  "product-catalog": "#ec4899",
+  recommendation: "#14b8a6",
 };
 
 const THRESHOLDS: Record<string, number> = {
@@ -267,15 +272,19 @@ export default function DashboardPage() {
   const [latencyHistory, setLatencyHistory] = useState<ChartPoint[]>([]);
   const [activeTab, setActiveTab] = useState("cpu");
 
-  const [activeFault, setActiveFault] = useState<{ target: string; fault: string; duration: number; startedAt: number } | null>(null);
+  const [activeFault, setActiveFault] = useState<{ id: string; target: string; fault: string; duration: number; startedAt: number } | null>(null);
   const [faultRemaining, setFaultRemaining] = useState(0);
   const [stoppingChaos, setStoppingChaos] = useState(false);
   const [processingApproval, setProcessingApproval] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!activeFault || activeFault.duration <= 0) return;
+    if (!activeFault) return;
     const tick = () => {
       const elapsed = Math.floor((Date.now() - activeFault.startedAt) / 1000);
+      if (activeFault.duration <= 0) {
+        setFaultRemaining(elapsed); // open-ended fault: show how long it has been active
+        return;
+      }
       const rem = Math.max(0, activeFault.duration - elapsed);
       setFaultRemaining(rem);
       if (rem <= 0) setActiveFault(null);
@@ -326,7 +335,7 @@ export default function DashboardPage() {
       api.getServiceHealth().then((h) => {
         if (h) { setServices(h); if (h.services?.length > 0) pushHistory(h.services); }
       }).catch(() => { });
-    }, 3000);
+    }, HEALTH_POLL_MS);
     return () => clearInterval(id);
   }, [pushHistory]);
 
@@ -390,13 +399,9 @@ export default function DashboardPage() {
     if (!activeFault) return;
     setStoppingChaos(true);
     try {
-      const targets = activeFault.target.includes("+") ? activeFault.target.split("+").map((t) => t.trim()) : [activeFault.target];
-      for (const t of targets) {
-        if (t === "redis") continue;
-        try { await api.stopChaos(t); } catch { /* ignore */ }
-      }
+      await api.recoverFault(activeFault.id);
       setActiveFault(null);
-      toast.success("Chaos stopped");
+      toast.success(`Recovering ${activeFault.id}`);
     } catch (e) {
       toast.error(`Failed: ${(e as Error).message}`);
     } finally {
@@ -446,7 +451,7 @@ export default function DashboardPage() {
 
   const svcSparklines = useMemo(() => {
     const result: Record<string, { cpu: number[]; memory: number[]; latency: number[] }> = {};
-    for (const name of SERVICES) {
+    for (const { name } of svcList) {
       result[name] = {
         cpu: cpuHistory.map((p) => p[name] ?? 0),
         memory: memHistory.map((p) => p[name] ?? 0),
@@ -454,7 +459,7 @@ export default function DashboardPage() {
       };
     }
     return result;
-  }, [cpuHistory, memHistory, latencyHistory]);
+  }, [svcList, cpuHistory, memHistory, latencyHistory]);
 
   const activeChartData = activeTab === "cpu" ? cpuHistory : activeTab === "memory" ? memHistory : latencyHistory;
   const activeThreshold = activeTab === "cpu" ? THRESHOLDS.cpu : activeTab === "memory" ? THRESHOLDS.memory : THRESHOLDS.latency;
@@ -595,7 +600,7 @@ export default function DashboardPage() {
           </div>
           <Button size="sm" variant="outline" onClick={handleStopChaos} disabled={stoppingChaos} className="border-red-500/50 text-red-400 hover:bg-red-500 hover:text-white h-9 px-6 text-[11px] font-black uppercase tracking-widest rounded-lg transition-all duration-300 relative z-10 shadow-[0_0_15px_rgba(239,68,68,0.2)]">
             {stoppingChaos ? <Loader2 className="h-3 w-3 animate-spin" /> : <StopCircle className="h-4 w-4" />}
-            Emergency Stop
+            Recover
           </Button>
         </div>
       )}
@@ -766,7 +771,7 @@ export default function DashboardPage() {
                     />
                     <Legend wrapperStyle={{ fontSize: "10px", color: "#64748b" }} iconType="circle" iconSize={5} />
                     <ReferenceLine y={activeThreshold} stroke="#ef4444" strokeDasharray="6 3" strokeOpacity={0.3} />
-                    {SERVICES.map((name) => (
+                    {CHARTED.map((name) => (
                       <Line key={name} type="monotone" dataKey={name} stroke={SERVICE_COLORS[name]} strokeWidth={1.5} dot={false} isAnimationActive={false} />
                     ))}
                   </LineChart>

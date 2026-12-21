@@ -15,6 +15,7 @@ from backend.approval import router as approval_router
 from backend.background import spawn
 from backend.dashboard_api import router as dashboard_router
 from backend.dev_api import router as dev_router
+from backend.faults_api import router as faults_router
 from backend.limiter import limiter
 
 # Configure logging (uvicorn will override handler; this sets levels)
@@ -98,6 +99,7 @@ app.include_router(dashboard_router)
 # Dev router only when SENTINEL_DEV_MODE=1 (default: disabled for production)
 if os.getenv("SENTINEL_DEV_MODE", "0") == "1":
     app.include_router(dev_router)
+    app.include_router(faults_router)  # console fault injection: the operator's kube context, never the agents
 
 
 @app.get("/health")
@@ -109,10 +111,9 @@ def health():
 @app.get("/health/ready")
 def health_ready():
     """
-    Readiness check: Postgres must be reachable; Redis and telemetry configuration are reported only.
+    Readiness check: Postgres must be reachable; telemetry configuration is reported only.
     Returns 200 when Postgres is healthy, 503 otherwise.
     """
-    import redis as redis_lib
     from fastapi.responses import JSONResponse
     from sqlalchemy import text
 
@@ -129,18 +130,6 @@ def health_ready():
     except Exception as e:
         results["postgres"] = f"error: {str(e)[:80]}"
         all_ok = False
-
-    # Redis (optional — backend may work without it in minimal mode)
-    redis_url = os.getenv("REDIS_URL", "redis://redis:6379/0")
-    try:
-        r = redis_lib.Redis.from_url(redis_url, socket_timeout=2, socket_connect_timeout=2)
-        r.ping()
-        r.close()
-        results["redis"] = "ok"
-    except Exception as e:
-        results["redis"] = f"error: {str(e)[:80]}"
-        # Redis is used by services; backend uses it indirectly. Don't fail ready for Redis.
-        # all_ok = False
 
     # Telemetry comes from Google Cloud (ADR-0005). Report whether it is configured; don't call the API on
     # every probe (reads are metered) and don't fail readiness: only the watcher needs it.

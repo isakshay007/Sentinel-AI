@@ -22,8 +22,8 @@ dependencies = [
     "langchain-groq>=1.1.2",   # replaced by LiteLLM in P2-T6
     "mcp>=1.26,<2",            # 2.x renames FastMCP
     # Replaced later in v2 (see docs/v2/STACK.md)
-    "docker>=7.1",             # K8s MCP server replaces it in P2-T5
-    "redis>=7.2,<8",           # demo services only; removed with services/ in P2-T3
+    # K8s MCP server replaces it in P2-T5
+    # demo services only; removed with services/ in P2-T3
     "chromadb>=1.1.1",         # pgvector replaces it in phase 3
     "google-auth>=2.40",
     "kubernetes>=33",
@@ -75,11 +75,6 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
 explicit_package_bases = true
-
-[[tool.mypy.overrides]]
-# docker-py ships no type hints; without this mypy resolves `import docker` to this repo's docker/ folder
-module = ["docker", "docker.*"]
-follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
 # ChromaDB store is replaced by pgvector in phase 3; not worth typing against chromadb's stubs first

@@ -1,3 +1,12 @@
+# Local Sentinel: Postgres, the API (with the Watcher loop) and the console. The target system is the
+# OpenTelemetry Demo on GKE or kind (infra/env/up.sh, infra/kind/up.sh); Sentinel reads its telemetry from
+# Google Cloud and acts on it through its own ServiceAccount (ADR-0005).
+#
+# Before `docker compose up`, put Sentinel's credentials in ~/.config/sentinel (mounted read-only):
+#   scripts/sentinel_kubeconfig.sh <context>          -> kubeconfig (token-only, expires)
+#   gcloud auth application-default login && \
+#     cp ~/.config/gcloud/application_default_credentials.json ~/.config/sentinel/adc.json
+# and set SENTINEL_GCP_PROJECT in .env. Without them the console still runs; the Watcher reports errors.
 services:
   postgres:
     image: postgres:16
@@ -13,62 +22,6 @@ services:
     networks:
       - sentinel-net
 
-  redis:
-    image: redis:7-alpine
-    container_name: sentinel-redis
-    ports:
-      - "6379:6379"
-    networks:
-      - sentinel-net
-
-  user-service:
-    build:
-      context: ./services/user-service
-    container_name: sentinel-user-service
-    restart: "no"
-    cap_add:
-      - NET_ADMIN
-    depends_on:
-      - redis
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-    networks:
-      sentinel-net:
-        aliases:
-          - user-service
-
-  payment-service:
-    build:
-      context: ./services/payment-service
-    container_name: sentinel-payment-service
-    restart: "no"
-    cap_add:
-      - NET_ADMIN
-    depends_on:
-      - redis
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-    networks:
-      sentinel-net:
-        aliases:
-          - payment-service
-
-  api-gateway:
-    build:
-      context: ./services/api-gateway
-    container_name: sentinel-api-gateway
-    restart: "no"
-    cap_add:
-      - NET_ADMIN
-    depends_on:
-      - redis
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-    networks:
-      sentinel-net:
-        aliases:
-          - api-gateway
-
   backend:
     build:
       context: .
@@ -79,22 +32,17 @@ services:
       - .env
     depends_on:
       - postgres
-      - redis
-      - user-service
-      - payment-service
-      - api-gateway
     environment:
-      # LLM auth (pulled from .env via env_file; listed explicitly for clarity)
       GROQ_API_KEY: ${GROQ_API_KEY}
       DATABASE_URL: postgresql://sentinel:sentinel@postgres:5432/sentinelai
-      PROMETHEUS_URL: http://prometheus:9090
-      LOKI_URL: http://loki:3100
+      GOOGLE_APPLICATION_CREDENTIALS: /run/sentinel/adc.json
+      SENTINEL_KUBECONFIG: /run/sentinel/kubeconfig
       WATCHER_ENABLED: "1"
-      WATCHER_POLL_INTERVAL: "15"
+      WATCHER_POLL_INTERVAL: "30"
       CORS_ORIGINS: "http://localhost:3000"
     volumes:
       - .:/app
-      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SENTINEL_CONFIG_DIR:-${HOME}/.config/sentinel}:/run/sentinel:ro
     ports:
       - "8000:8000"
     networks:
@@ -116,85 +64,8 @@ services:
     networks:
       - sentinel-net
 
-  prometheus:
-    image: prom/prometheus:v2.55.0
-    container_name: sentinel-prometheus
-    volumes:
-      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
-    command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.retention.time=7d"
-    ports:
-      - "9090:9090"
-    networks:
-      - sentinel-net
-    depends_on:
-      - user-service
-      - payment-service
-      - api-gateway
-      - cadvisor
-
-  cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
-    container_name: sentinel-cadvisor
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-    networks:
-      - sentinel-net
-    ports:
-      - "8080:8080"
-
-  loki:
-    image: grafana/loki:2.9.4
-    container_name: sentinel-loki
-    command: -config.file=/etc/loki/config.yml
-    volumes:
-      - ./monitoring/loki/loki-config.yml:/etc/loki/config.yml:ro
-      - loki_data:/loki
-    ports:
-      - "3100:3100"
-    networks:
-      - sentinel-net
-
-  promtail:
-    image: grafana/promtail:2.9.4
-    container_name: sentinel-promtail
-    command: -config.file=/etc/promtail/config.yml
-    volumes:
-      - ./monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
-      - /var/log:/var/log
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - sentinel-net
-    depends_on:
-      - loki
-
-  grafana:
-    image: grafana/grafana:11.0.0
-    container_name: sentinel-grafana
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: sentinel
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/sentinel-services.json
-    ports:
-      - "3001:3000"
-    volumes:
-      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
-      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
-      - grafana_data:/var/lib/grafana
-    networks:
-      - sentinel-net
-    depends_on:
-      - prometheus
-      - loki
-
 networks:
   sentinel-net:
 
 volumes:
   postgres_data:
-  loki_data:
-  grafana_data:

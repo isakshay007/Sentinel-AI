@@ -50,16 +50,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body || { decided_by: "human_operator", reason: "Rejected by operator" }),
     }),
-  injectFault: (target: string, type: string, intensity: number, duration: number) =>
-    fetchApi<InjectFaultResponse>("/api/chaos/inject", {
-      method: "POST",
-      body: JSON.stringify({ target, type, intensity, duration }),
-    }),
-  stopChaos: (target: string) =>
-    fetchApi<{ status: string }>("/api/chaos/stop", {
-      method: "POST",
-      body: JSON.stringify({ target }),
-    }),
+  // Fault injection is a dev-mode feature of the API (SENTINEL_DEV_MODE=1, SENTINEL_FAULT_CONTEXT); 404 otherwise.
+  listFaults: () => fetchApi<FaultsResponse>("/api/faults"),
+  injectFault: (faultId: string) =>
+    fetchApi<InjectFaultResponse>(`/api/faults/${encodeURIComponent(faultId)}/inject`, { method: "POST" }),
+  recoverFault: (faultId: string) =>
+    fetchApi<{ status: string; fault: string; target: string }>(
+      `/api/faults/${encodeURIComponent(faultId)}/recover`,
+      { method: "POST" },
+    ),
   getWatcherStatus: () => fetchApi<WatcherStatus>("/api/watcher/status"),
 };
 
@@ -269,11 +268,25 @@ export interface ApproveResult {
   incident_id?: string;
 }
 
+export interface FaultInfo {
+  id: string;
+  mechanism: "chaos" | "flag" | "rollout";
+  target: string;
+  slos: string[];
+  description: string;
+  v1: string | null;
+}
+
+export interface FaultsResponse {
+  context: string | null;
+  faults: FaultInfo[];
+}
+
 export interface InjectFaultResponse {
   status: string;
   fault: string;
   target: string;
-  duration: number;
+  mechanism: string;
 }
 
 export interface WatcherStatus {

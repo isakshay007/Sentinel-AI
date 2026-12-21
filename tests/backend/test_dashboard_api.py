@@ -1,13 +1,11 @@
-"""Read APIs the console uses, plus chaos injection (with fake services and Docker)."""
+"""Read APIs the console uses."""
 
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
-import docker
 from backend import dashboard_api
 from backend.database import SessionLocal
 from backend.models import AgentDecision, Approval, AuditLog, Incident, IncidentEvent
@@ -177,117 +175,12 @@ def test_safety_report_prefers_full_run(client, db, eval_dir) -> None:
 
 def test_services_health_rounds_values(client, db, monkeypatch) -> None:
     async def fake_all():
-        return [{"service": "user-service", "cpu_percent": 12.345, "memory_percent": 50, "status": "healthy"}]
+        return [{"service": "checkout", "cpu_percent": 12.345, "memory_percent": 50, "status": "healthy"}]
 
     monkeypatch.setattr(dashboard_api, "get_all_services_health", fake_all)
     for path in ("/api/services/health", "/api/service-health"):
         svc = client.get(path).json()["services"][0]
-        assert (svc["name"], svc["cpu_percent"], svc["response_time_ms"]) == ("user-service", 12.3, 0.0)
-
-
-class FakeContainer:
-    def __init__(self, status="running"):
-        self.status = status
-        self.calls: list[str] = []
-
-    def stop(self):
-        self.calls.append("stop")
-
-    def start(self):
-        self.calls.append("start")
-
-
-@pytest.fixture
-def fake_docker(monkeypatch):
-    containers: dict[str, FakeContainer] = {}
-
-    def get(name):
-        if name not in containers:
-            raise docker.errors.NotFound(name)
-        return containers[name]
-
-    monkeypatch.setattr(docker, "from_env", lambda: SimpleNamespace(containers=SimpleNamespace(get=get)))
-    return containers
-
-
-@pytest.fixture
-def fake_services(monkeypatch):
-    """Route the backend's outgoing httpx calls to a handler the test controls."""
-    requests: list[httpx.Request] = []
-    state = {"handler": lambda r: httpx.Response(200, json={"status": "ok"})}
-
-    real = httpx.AsyncClient
-
-    class Client(real):
-        def __init__(self, *args, **kwargs):
-            def handle(request):
-                requests.append(request)
-                return state["handler"](request)
-
-            super().__init__(transport=httpx.MockTransport(handle))
-
-    monkeypatch.setattr(httpx, "AsyncClient", Client)
-    state["requests"] = requests
-    return state
-
-
-def test_inject_http_fault_calls_service_and_audits(client, db, fake_services) -> None:
-    body = {"target": "user-service", "type": "memory_leak", "intensity": 70, "duration": 60}
-    out = client.post("/api/chaos/inject", json=body).json()
-    assert out == {"status": "injecting", "fault": "memory_leak", "target": "user-service", "duration": 60}
-    assert str(fake_services["requests"][0].url) == "http://user-service:8001/chaos/memory?percent=70&duration=60"
-    with SessionLocal() as s:
-        assert s.query(AuditLog).one().action == "inject_memory_leak"
-
-
-@pytest.mark.parametrize(
-    ("body", "error"),
-    [
-        ({"target": "nope", "type": "cpu_spike"}, "Unknown service target: nope"),
-        ({"target": "user-service", "type": "meteor"}, "Unknown fault: meteor"),
-    ],
-)
-def test_inject_rejects_unknown_input(client, db, fake_services, body, error) -> None:
-    assert client.post("/api/chaos/inject", json=body).json() == {"error": error}
-
-
-def test_inject_kill_and_cache_failure_stop_containers(client, db, fake_docker) -> None:
-    svc = fake_docker["sentinel-payment-service"] = FakeContainer()
-    redis = fake_docker["sentinel-redis"] = FakeContainer()
-    client.post("/api/chaos/inject", json={"target": "payment-service", "type": "kill_service"})
-    client.post("/api/chaos/inject", json={"target": "redis", "type": "cache_failure"})
-    assert (svc.calls, redis.calls) == (["stop"], ["stop"])
-
-
-def test_stop_chaos_calls_service(client, db, fake_services) -> None:
-    fake_services["handler"] = lambda r: httpx.Response(200, json={"status": "stopped", "by": "service"})
-    assert client.post("/api/chaos/stop", json={"target": "api-gateway"}).json()["by"] == "service"
-    assert fake_services["requests"][0].url.path == "/chaos/stop"
-
-
-def test_stop_chaos_non_json_reply(client, db, fake_services) -> None:
-    fake_services["handler"] = lambda r: httpx.Response(200, text="ok")
-    assert client.post("/api/chaos/stop", json={"target": "api-gateway"}).json() == {"status": "stopped"}
-
-
-def test_stop_chaos_restarts_unreachable_service(client, db, fake_services, fake_docker) -> None:
-    def refuse(request):
-        raise httpx.ConnectError("refused", request=request)
-
-    fake_services["handler"] = refuse
-    c = fake_docker["sentinel-user-service"] = FakeContainer(status="exited")
-    assert client.post("/api/chaos/stop", json={"target": "user-service"}).json()["status"] == "restarted"
-    assert c.calls == ["start"]
-
-
-@pytest.mark.parametrize(("status", "expected"), [("exited", "restarted"), ("running", "already_running")])
-def test_stop_chaos_for_redis_uses_docker(client, db, fake_docker, status, expected) -> None:
-    fake_docker["sentinel-redis"] = FakeContainer(status=status)
-    assert client.post("/api/chaos/stop", json={"target": "redis"}).json()["status"] == expected
-
-
-def test_stop_chaos_unknown_target(client, db, fake_docker) -> None:
-    assert client.post("/api/chaos/stop", json={"target": "ghost"}).json() == {"error": "Unknown service target: ghost"}
+        assert (svc["name"], svc["cpu_percent"], svc["response_time_ms"]) == ("checkout", 12.3, 0.0)
 
 
 def test_watcher_status_reports_loop_state(client, db) -> None:

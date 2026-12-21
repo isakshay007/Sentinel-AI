@@ -29,6 +29,18 @@ UP, CPU, MEM, P95, ERR = (
 @pytest.fixture(autouse=True)
 def project(monkeypatch):
     monkeypatch.setattr(tm, "PROJECT", "test-project")
+    monkeypatch.setattr(tm, "_snapshot", None)
+
+
+def labelled(label: str, **values) -> dict:
+    """A vector with one series per service, labelled as the grouped queries label them."""
+
+    def key(svc: str) -> str:
+        name = svc.replace("_", "-")
+        return f"opentelemetry-demo/{name}" if label == "job" else name
+
+    result = [{"metric": {label: key(svc)}, "value": [1700000000, str(v)]} for svc, v in values.items()]
+    return {"status": "success", "data": {"resultType": "vector", "result": result}}
 
 
 @pytest.fixture
@@ -137,25 +149,32 @@ async def test_health_status_counts_threshold_breaches(api, cpu, mem, expected) 
     assert (health["cpu_percent"], health["memory_percent"], health["up"]) == (float(cpu), float(mem), 1)
 
 
-async def test_all_services_health_covers_every_service(api) -> None:
+async def test_all_services_health_covers_every_service_in_order(api) -> None:
     results = await tm.get_all_services_health()
     assert [r["service"] for r in results] == tm.SERVICES
 
 
 async def test_check_anomalies_reports_down_service(api) -> None:
-    api.answers[UP] = vector(0)
+    api.answers[UP] = labelled("k8s_deployment_name", payment=0, cart=1)
     out = await tm.check_anomalies("payment")
     assert out["worst_severity"] == "critical"
     assert out["anomalies"][0]["metric"] == "up"
+    assert await tm.check_anomalies("cart") is None
 
 
 async def test_check_anomalies_none_when_healthy(api) -> None:
-    api.answers.update({UP: vector(1), CPU: vector(10)})
+    api.answers.update({UP: labelled("k8s_deployment_name", cart=1), CPU: labelled("container_name", cart=10)})
     assert await tm.check_anomalies("cart") is None
 
 
 async def test_check_anomalies_grades_each_metric(api) -> None:
-    api.answers.update({UP: vector(1), CPU: vector(85), MEM: vector(110)})
+    api.answers.update(
+        {
+            UP: labelled("k8s_deployment_name", recommendation=1),
+            CPU: labelled("container_name", recommendation=85),
+            MEM: labelled("container_name", recommendation=110),
+        }
+    )
     out = await tm.check_anomalies("recommendation")
     assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {
         "cpu_percent": "warning",
@@ -165,12 +184,73 @@ async def test_check_anomalies_grades_each_metric(api) -> None:
 
 
 async def test_check_anomalies_error_rate_and_latency(api) -> None:
-    api.answers.update({UP: vector(1), ERR: vector(0.11), P95: vector(510)})
+    api.answers.update(
+        {
+            UP: labelled("k8s_deployment_name", checkout=1),
+            ERR: labelled("job", checkout=0.11),
+            P95: labelled("job", checkout=510),
+        }
+    )
     out = await tm.check_anomalies("checkout")
     assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {
         "error_rate": "warning",
         "response_time_ms": "critical",
     }
+
+
+async def test_check_anomalies_outside_the_watched_list_queries_that_service(api) -> None:
+    api.answers[UP] = vector(0)
+    out = await tm.check_anomalies("load-generator")
+    assert out["anomalies"][0]["metric"] == "up"
+    assert all('k8s_deployment_name="load-generator"' in q for q in queries_seen(api) if UP in q)
+
+
+async def test_all_services_health_is_five_grouped_queries_and_cached(api, monkeypatch) -> None:
+    api.answers.update(
+        {
+            UP: labelled("k8s_deployment_name", frontend=1, quote=1),
+            P95: {
+                "status": "success",
+                "data": {"result": [{"metric": {"job": "quote"}, "value": [1, "42"]}]},  # quote has no namespace
+            },
+        }
+    )
+    first = await tm.get_all_services_health()
+    assert len(api.seen) == 5
+    assert all("sum by" in q for q in queries_seen(api))
+    by_name = {h["service"]: h for h in first}
+    assert by_name["quote"]["response_time_ms"] == 42.0
+    assert by_name["frontend"]["status"] == "healthy"
+    assert by_name["email"]["status"] == "unknown"  # no data at all
+
+    assert await tm.get_all_services_health() is first  # within CACHE_SECONDS
+    assert len(api.seen) == 5
+    monkeypatch.setattr(tm, "CACHE_SECONDS", 0)
+    await tm.get_all_services_health()
+    assert len(api.seen) == 10
+
+
+def test_grouped_cpu_and_memory_fall_back_to_requests_per_container() -> None:
+    q = tm.batch_queries()
+    for metric in ("cpu_percent", "memory_percent"):
+        query, label = q[metric]
+        assert label == "container_name"
+        assert " or sum by (container_name)" in query
+        assert 'namespace_name="otel-demo"' in query
+
+
+async def test_prom_vector_skips_unusable_series(api) -> None:
+    api.answers["x"] = {
+        "status": "success",
+        "data": {
+            "result": [
+                {"metric": {"job": "opentelemetry-demo/cart"}, "value": [1, "0.5"]},
+                {"metric": {"job": "opentelemetry-demo/ad"}, "value": [1, "NaN"]},
+                {"metric": {}, "value": [1, "3"]},
+            ]
+        },
+    }
+    assert await tm.prom_vector("x", "job") == {"cart": 0.5}
 
 
 def matrix(values):

@@ -25,11 +25,16 @@ def test_ready_when_postgres_up_reports_telemetry_config(client, monkeypatch, pr
     assert body["status"] == "ready"  # telemetry is reported, never fails readiness
     assert body["checks"]["postgres"] == "ok"
     assert body["checks"]["telemetry"] == telemetry
-    assert body["checks"]["redis"].startswith("error")  # optional: reported, never fails readiness
+    assert "redis" not in body["checks"]
 
 
 def test_dev_reset_is_not_mounted_by_default(client) -> None:
     assert client.post("/api/dev/reset").status_code == 404
+
+
+def test_fault_injection_is_not_mounted_by_default(client) -> None:
+    assert client.get("/api/faults").status_code == 404
+    assert client.post("/api/faults/payment-down/inject").status_code == 404
 
 
 def test_dev_reset_refuses_unless_enabled(db, monkeypatch) -> None:

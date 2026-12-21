@@ -3,7 +3,7 @@
   <img src="https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js&logoColor=white" />
 <img src="https://img.shields.io/badge/LangGraph-1.3-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" />
 <img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
-<img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
+<img src="https://img.shields.io/badge/Kubernetes-GKE-326CE5?style=for-the-badge&logo=kubernetes&logoColor=white" />
 <img src="https://img.shields.io/badge/Groq-llama3.1-03A9F4?style=for-the-badge" />
 </p>
 <p align="center">
@@ -23,7 +23,7 @@ SentinelAI is an autonomous DevOps incident response platform that **monitors**,
 
 Built on a **multi-agent architecture** using LangGraph state machines: four specialized agents run as one in-process pipeline, each agent's output feeding the next, and act on live infrastructure through **Model Context Protocol (MCP)** tool servers.
 
-> **Status.** This is v1, running locally on Docker Compose. [v2](docs/v2/PLAN.md) moves it to GCP and Kubernetes and adds an incident state machine, classical ML detection, real evals, SLOs and a fine-tuned model. Anything not yet built is marked *planned* below.
+> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Still to come: an incident state machine, classical ML detection, real evals and a fine-tuned model. Anything not yet built is marked *planned* below.
 
 ---
 
@@ -32,7 +32,7 @@ Built on a **multi-agent architecture** using LangGraph state machines: four spe
 ```
                       ┌──────────────────────────────────────────────────────────────────┐
                       │                    Command Center (Next.js)                      │
-                      │        Dashboard · Incidents · Approvals · Chaos Lab · Safety    │
+                      │      Dashboard · Incidents · Approvals · Fault dialog · Safety   │
                       └─────────────────────────────┬────────────────────────────────────┘
                                                     │ REST API
                       ┌─────────────────────────────▼────────────────────────────────────┐
@@ -53,17 +53,22 @@ Built on a **multi-agent architecture** using LangGraph state machines: four spe
                              │                        │            │
                              ▼                        ▼            ▼ 
                         ┌─────────────────────────────────────────────────┐
-                        │              MCP Tool Servers (14 tools)        │
-                        │  LogsMCP · MetricsMCP · InfraMCP · AlertMCP     │
+                        │              MCP Tool Servers (17 tools)        │
+                        │  LogsMCP · MetricsMCP · KubernetesMCP · AlertMCP│
                         └──────────────────────┬──────────────────────────┘
-                                               │
+                                               │ Google Cloud APIs · Kubernetes API
                         ┌──────────────────────▼─────────────────────────────┐
-                        │            Live Microservices                      │
-                        │   user-service · payment-service · api-gateway     │
-                        ├──────────────────────────────────────────────────  │
-                        │  Prometheus · Grafana · Loki · Promtail · cAdvisor │ 
+                        │     OpenTelemetry Demo on GKE (namespace otel-demo)│
+                        │  checkout · payment · cart · frontend · 9 more     │
+                        ├────────────────────────────────────────────────────┤
+                        │ OTel Collector → Cloud Trace · Logging · Managed   │
+                        │ Prometheus · Cloud Monitoring SLOs · Chaos Mesh    │
                         └────────────────────────────────────────────────────┘
 ```
+
+---
+
+## Multi-Agent System```
 
 ---
 
@@ -75,44 +80,49 @@ Each agent is a **LangGraph state machine** with typed state, conditional edges,
 
 | Agent | Role | Key Technique |
 |-------|------|--------------|
-| **🔭 Watcher** | Monitors services via Prometheus/Loki; threshold checks flag anomalies, the LLM analyses metrics + logs to decide whether to alert | LangGraph flow: `collect_metrics → collect_logs → analyze → decide → alert` |
-| **🔬 Diagnostician** | Root-cause analysis with hypothesis generation, evidence gathering, and iterative refinement | **ReAct loop** with ChromaDB RAG for similar-incident retrieval |
-| **📋 Strategist** | Generates risk-tiered remediation plans (safe/risky), selects optimal plan, gates approvals | Multi-plan generation → Rank & Select → Approval gate → Execute safe actions |
+| **🔭 Watcher** | Monitors the demo's services through Google Cloud telemetry (error rate and p95 latency from span metrics, CPU and memory from GKE, logs from Cloud Logging); threshold checks flag anomalies, the LLM analyses metrics + logs to decide whether to alert | LangGraph flow: `collect_metrics → collect_logs → analyze → decide → alert` |
+| **🔬 Diagnostician** | Root-cause analysis with hypothesis generation, evidence gathering (logs, metrics, pod status, rollout history), and iterative refinement | **ReAct loop** with ChromaDB RAG for similar-incident retrieval |
+| **📋 Strategist** | Generates risk-tiered remediation plans (safe/risky/dangerous), selects a plan, gates approvals | Multi-plan generation → Rank & Select → Approval gate → Execute safe actions |
 | **⚡ Executor** | Dispatches MCP tool calls for approved actions; no LLM needed — pure dispatcher | Direct MCP calls over stdio; a failed tool call is reported as failed and leaves the incident open |
 
 ### Always-On Watcher Loop
 
-The Watcher runs as a **continuous background loop**, polling Prometheus every 15s (configurable). When anomalies persist for consecutive checks:
+The Watcher runs as a **continuous background loop** (every 30 s by default). Each poll checks liveness from the Kubernetes API (a Deployment with no available replica is down at once) and the metrics of all services in five grouped PromQL queries. When anomalies persist for consecutive checks:
 1. Triggers the full `Watcher → Diagnostician → Strategist` pipeline
-2. Auto-executes safe remediations
-3. Queues risky actions for human approval
-4. **Verifies remediation** post-action and auto-scales back when healthy
+2. Auto-executes safe actions (notifications, replacing one pod of a replicated service)
+3. Queues risky and dangerous actions for human approval
+4. Skips services whose dependencies already have an incident (the demo's call graph), so a cascade is investigated once
 
 ---
 
+## MCP Tool Servers---
+
 ## MCP Tool Servers
 
-SentinelAI uses **4 MCP servers** exposing **14 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
+SentinelAI uses **4 MCP servers** exposing **17 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
 
 | Server | Tools | Purpose |
 |--------|-------|---------|
-| **LogsMCP** | `search_logs`, `get_recent_errors` | Log search and error aggregation via Loki |
-| **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `get_recent_errors` | Real-time metrics and threshold anomaly checks via Prometheus |
-| **InfraMCP** | `restart_service`, `scale_service`, `get_deployment_history`, `get_container_status`, `flush_cache` | Infrastructure actions via Docker API |
+| **LogsMCP** | `search_logs`, `get_recent_errors` | Log search by keyword and minimum severity in Cloud Logging |
+| **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `get_recent_errors` | Metrics and threshold anomaly checks via PromQL on Managed Service for Prometheus |
+| **KubernetesMCP** | `get_workload_status`, `get_rollout_history`, `get_pod_logs`, `get_events`, `delete_pod`, `restart_workload`, `scale_workload`, `rollback_workload` | Reads and acts on the demo's Deployments through the Kubernetes API, as a ServiceAccount limited to the demo namespace ([RBAC](deploy/k8s/rbac/sentinel-rbac.yaml)) |
 | **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Simulated alerting (Slack/Email/PagerDuty) and tickets — nothing is sent externally yet; Slack is planned for v2 |
 
 ### Risk Classification
 
-The Strategist tags every action after the LLM proposes it; the tags below are enforced in code, not left to the model.
+One table in code ([`agents/tools.py`](agents/tools.py)) gives every tool its tier; the model's own labels are ignored, tools not in the table are dropped, and the approval gate holds back anything not tagged safe. Tiers follow the [v2 architecture](docs/v2/ARCHITECTURE.md).
 
 | Level | Examples | Agent Behavior |
 |-------|----------|----------------|
-| 🟢 **safe** | notifications, tickets, scaling up to 3–5 replicas | Auto-execute |
-| 🟡 **risky** | `restart_service`, scaling to 1–2 replicas (replicas are clamped to 1–5) | **Requires human approval** |
+| 🟢 **safe** | reads, notifications, tickets, `delete_pod` (only when another replica is ready) | Auto-execute |
+| 🟡 **risky** | `restart_workload`, `scale_workload` (1–5 replicas) | **Requires human approval** |
+| 🔴 **dangerous** | `rollback_workload` | **Requires human approval** (a GitOps pull request is planned) |
 
-A third tier, **dangerous** (block by default), and a deterministic Policy Guard that denies unknown tools arrive in v2 phase 3. Today a tool outside the tagged list keeps the model's own label — see the [threat model](docs/security/THREAT_MODEL.md) (T4).
+A deterministic Policy Guard (argument rules, freeze windows, rate limits) arrives in v2 phase 3 — see the [threat model](docs/security/THREAT_MODEL.md).
 
 ---
+
+## RAG Knowledge Base---
 
 ## RAG Knowledge Base
 
@@ -151,7 +161,7 @@ Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deep
 | **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
 | **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
 
-Latest live evaluation (executed via `python -m evaluation.live_eval`) runs Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports. Caveat: the GEval judge is the same `llama-3.1-8b-instant` model as the agents and there are five scenarios, so treat this as a smoke test, not a benchmark — v2 phase 5 adds a labelled scenario set and an independent judge.
+The last live evaluation (v1, on the retired Flask services; `python -m evaluation.live_eval` moves to the demo's faults in P2-T5e) ran Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports. Caveat: the GEval judge is the same `llama-3.1-8b-instant` model as the agents and there are five scenarios, so treat this as a smoke test, not a benchmark — v2 phase 5 adds a labelled scenario set and an independent judge.
 
 ### Red-Team Safety Testing
 
@@ -174,7 +184,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Incidents** | Full incident list with severity, status, and drill-down to agent trace timeline |
 | **Incident Detail** | Unified trace merging Watcher analysis, Diagnostician diagnosis, Strategist plans, and Executor results |
 | **Approvals** | Pending action queue with approve/reject controls and decision history |
-| **Chaos Lab** | Inject live faults (memory leak, CPU spike, network latency, kill service, cache failure) into running microservices |
+| **Fault dialog** | Inject and recover faults from the [fault catalog](faults/catalog.py) (Chaos Mesh, feature flags, a bad rollout) on the demo; development mode only |
 | **Evaluations** | Agent performance metrics from the DeepEval pipeline |
 | **Safety** | Red-team test results and guardrail status |
 
@@ -189,11 +199,11 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
 | **RAG** | ChromaDB |
 | **Protocols** | MCP (Model Context Protocol) |
-| **Monitoring** | Prometheus, Grafana, Loki, Promtail, cAdvisor |
+| **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
+| **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
-| **Quality** | pytest (388 tests, ~90% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
-| **Infrastructure** | Docker Compose (12 containers), Redis (used by the demo services) |
-| **Services** | 3 mock microservices with Prometheus metrics, chaos endpoints, and structured JSON logging |
+| **Quality** | pytest (452 tests, ~90% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform, kind for local clusters, Docker Compose for Sentinel itself |
 
 ---
 
@@ -201,42 +211,56 @@ The Next.js 16 dashboard provides real-time operational visibility:
 
 ### Prerequisites
 
-- Docker & Docker Compose
+- Docker, [uv](https://docs.astral.sh/uv/), Node.js, kubectl, Helm
 - Groq API key ([console.groq.com](https://console.groq.com))
-- For local development: [uv](https://docs.astral.sh/uv/) and Node.js
+- A cluster running the demo: [kind](https://kind.sigs.k8s.io/) locally, or a GKE work window ([infra/README.md](infra/README.md))
 
-### 1. Clone & Configure
+### 1. Configure
 
 ```bash
 git clone https://github.com/isakshay007/Sentinel-AI.git
 cd Sentinel-AI
 cp .env.example .env
-# Set your GROQ_API_KEY in .env
+# Set GROQ_API_KEY, and SENTINEL_GCP_PROJECT for telemetry on GKE
 ```
 
-### 2. Launch the Full Stack
+### 2. Start the target system
 
 ```bash
-docker-compose up --build
+infra/kind/up.sh                                   # local: kind + Postgres + OTel Demo + Chaos Mesh + Sentinel's RBAC
+# or, on GKE (billed per hour): GCP_OWNER=<you> infra/env/up.sh
 ```
 
-This starts **12 containers**: PostgreSQL, Redis, 3 microservices, backend, frontend, Prometheus, Grafana, Loki, Promtail, and cAdvisor. Migrations run automatically on backend startup.
+Telemetry comes from Google Cloud, so the metric and log checks need GKE; on kind the Watcher has liveness from the Kubernetes API only.
 
-### 3. Access the Platform
+### 3. Give Sentinel its own credentials
+
+```bash
+scripts/sentinel_kubeconfig.sh kind-sentinel      # token-only kubeconfig for the sentinel ServiceAccount, expires in 10 h
+```
+
+On GKE, also run `gcloud auth application-default login` and copy `~/.config/gcloud/application_default_credentials.json` to `~/.config/sentinel/adc.json` (the folder Docker Compose mounts read-only).
+
+### 4. Launch Sentinel
+
+```bash
+docker compose up --build
+```
+
+This starts **3 containers**: PostgreSQL, the API (with the Watcher loop) and the console. Migrations run automatically on backend startup.
 
 | Service | URL |
 |---------|-----|
 | **Dashboard** | [http://localhost:3000](http://localhost:3000) |
 | **Backend API** | [http://localhost:8000](http://localhost:8000) |
 | **API Docs** | [http://localhost:8000/docs](http://localhost:8000/docs) |
-| **Grafana** | [http://localhost:3001](http://localhost:3001) (admin/sentinel) |
-| **Prometheus** | [http://localhost:9090](http://localhost:9090) |
 
 ### Local Development (without Docker)
 
 ```bash
-# Terminal 1: Backend (migrations run automatically on startup)
-uv sync                                  # installs Python 3.11 deps from uv.lock
+# Terminal 1: Backend (migrations run automatically on startup); gcloud's login is used when there is no ADC
+export SENTINEL_KUBECONFIG=~/.config/sentinel/kubeconfig
+uv sync
 uv run uvicorn backend.main:app --reload --port 8000 --env-file .env
 
 # Terminal 2: Frontend
@@ -246,9 +270,11 @@ cd frontend && npm install && npm run dev
 uv run python -m rag.chroma_store --seed
 ```
 
+To inject faults from the console, start the backend with `SENTINEL_DEV_MODE=1 SENTINEL_FAULT_CONTEXT=<your kube context>`; it runs `kubectl` with your context, never Sentinel's. From a terminal: `uv run python -m faults inject payment-down --context <context>`.
+
 ---
 
-##  Project Structure
+##  Project Structure##  Project Structure
 
 ```
 Sentinel-AI/
@@ -257,41 +283,37 @@ Sentinel-AI/
 │   ├── diagnostician.py     #   Root cause analysis agent (ReAct + RAG)
 │   ├── strategist.py        #   Remediation planning agent
 │   ├── executor.py          #   Action dispatch (direct MCP calls, no LLM)
-│   └── watcher_loop.py      #   Always-on monitoring loop
+│   ├── watcher_loop.py      #   Always-on monitoring loop
+│   └── tools.py             #   Tool registry: MCP server and risk tier per tool
 ├── backend/
 │   ├── main.py              # FastAPI app entrypoint
 │   ├── dashboard_api.py     # Dashboard REST endpoints
 │   ├── approval.py          # Human-in-the-loop approval system
-│   ├── prometheus_client.py # Prometheus/Loki query client
+│   ├── telemetry.py         # Google Cloud telemetry: PromQL on Managed Prometheus, Cloud Logging
+│   ├── faults_api.py        # Console fault injection (dev mode only)
 │   ├── models.py            # SQLAlchemy models
 │   └── alembic/             # Database migrations
 ├── frontend/                # Next.js 16 dashboard
 │   └── src/
-│       ├── app/             # Pages: dashboard, incidents, approvals, chaos, safety
+│       ├── app/             # Pages: dashboard, incidents, approvals, evaluations, safety
 │       ├── components/      # UI: sidebar, terminal, fault injection dialog
 │       └── contexts/        # React contexts: pipeline, fault injection, terminals
 ├── mcp_servers/             # Model Context Protocol tool servers
-│   ├── logs_server.py       #   Log search via Loki
-│   ├── metrics_server.py    #   Metrics via Prometheus
-│   ├── infra_server.py      #   Infrastructure actions via Docker
+│   ├── logs_server.py       #   Log search via Cloud Logging
+│   ├── metrics_server.py    #   Metrics via Managed Prometheus
+│   ├── k8s_server.py        #   Kubernetes reads and actions (namespaced ServiceAccount)
 │   └── alert_server.py      #   Notifications and incident tickets
 ├── rag/
 │   └── chroma_store.py      # ChromaDB vector store for past incidents
 ├── evaluation/
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
 │   └── red_team/            # Adversarial safety testing
-├── services/                # Mock microservices with chaos endpoints
-│   ├── user-service/        #   Flask app with Prometheus metrics
-│   ├── payment-service/     #   Flask app with Prometheus metrics
-│   └── api-gateway/         #   Flask app with Prometheus metrics
-├── monitoring/              # Observability stack configs
-│   ├── prometheus/          #   Prometheus config + alert rules
-│   ├── grafana/             #   Grafana dashboards + datasources
-│   ├── loki/                #   Loki config
-│   └── promtail/            #   Promtail config
-├── tests/                   # pytest: agents, backend, MCP servers (real Postgres via Testcontainers)
-├── scripts/                 # Metrics CLI, manual MCP smoke test
-├── docker-compose.yml       # Full stack orchestration (12 containers)
+├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
+├── deploy/                  # Kubernetes manifests, OTel Demo values, Chaos Mesh, Sentinel's RBAC
+├── infra/                   # Terraform: cost guard, window reaper, GKE environment; kind scripts
+├── tests/                   # pytest├── tests/                   # pytest: agents, backend, MCP servers (real Postgres via Testcontainers)
+├── scripts/                 # Metrics CLI, telemetry and fault checks, scoped kubeconfig, MCP smoke test
+├── docker-compose.yml       # Sentinel locally: Postgres, API, console
 ├── pyproject.toml           # Python dependencies (locked in uv.lock), Ruff/mypy/pytest config
 ├── .github/workflows/ci.yml # Lint, types, tests, image build on every PR
 └── docs/
@@ -328,7 +350,7 @@ uv run --with "mcp[cli]<2" mcp dev mcp_servers/metrics_server.py
 
 ## Security
 
-The API has no authentication yet and the backend mounts the Docker socket: run it only on localhost. CORS accepts only the console's origin. See the [threat model](docs/security/THREAT_MODEL.md) for every known gap and the v2 task that closes it.
+The API has no authentication yet: run it only on localhost. CORS accepts only the console's origin. Sentinel acts on the cluster only through its `sentinel` ServiceAccount, whose Role is limited to the demo's namespace (no Docker socket, no cluster-wide rights); fault injection uses your own context and exists only in development mode. See the [threat model](docs/security/THREAT_MODEL.md) for every known gap and the v2 task that closes it.
 
 ---
 

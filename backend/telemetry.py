@@ -157,6 +157,52 @@ def queries(service: str) -> dict[str, str]:
     }
 
 
+def batch_queries() -> dict[str, tuple[str, str]]:
+    """PromQL for each health metric of every service at once: metric -> (query, label naming the service).
+
+    Five queries per poll instead of five per service; the console and the Watcher share the result.
+    """
+    ns = f'namespace_name="{NAMESPACE}"'
+    server = 'span_kind="SPAN_KIND_SERVER"'
+
+    def ratio(used: str, limit: str, request: str) -> str:
+        by = "sum by (container_name)"
+        return f"100 * {by} ({used}) / ({by} ({limit}) or {by} ({request}))"
+
+    return {
+        "up": (
+            f'sum by (k8s_deployment_name) (k8s_deployment_available{{k8s_namespace_name="{NAMESPACE}"}})',
+            "k8s_deployment_name",
+        ),
+        "cpu_percent": (
+            ratio(
+                f"rate(kubernetes_io:container_cpu_core_usage_time{{{ns}}}[5m])",
+                f"kubernetes_io:container_cpu_limit_cores{{{ns}}}",
+                f"kubernetes_io:container_cpu_request_cores{{{ns}}}",
+            ),
+            "container_name",
+        ),
+        "memory_percent": (
+            ratio(
+                f'kubernetes_io:container_memory_used_bytes{{{ns},memory_type="non-evictable"}}',
+                f"kubernetes_io:container_memory_limit_bytes{{{ns}}}",
+                f"kubernetes_io:container_memory_request_bytes{{{ns}}}",
+            ),
+            "container_name",
+        ),
+        "response_time_ms": (
+            "histogram_quantile(0.95, sum by (le, job) "
+            f"(rate(traces_span_metrics_duration_milliseconds_bucket{{{server}}}[5m])))",
+            "job",
+        ),
+        "error_rate": (
+            f'sum by (job) (rate(traces_span_metrics_calls_total{{{server},status_code="STATUS_CODE_ERROR"}}[5m]))'
+            f" / sum by (job) (rate(traces_span_metrics_calls_total{{{server}}}[5m]))",
+            "job",
+        ),
+    }
+
+
 def _number(value: Any) -> float | None:
     try:
         v = float(value)
@@ -177,6 +223,24 @@ async def prom_query(query: str) -> float | None:
     if data["data"].get("resultType") == "scalar":
         return _number(result[1])
     return _number(result[0]["value"][1])
+
+
+async def prom_vector(query: str, label: str) -> dict[str, float]:
+    """Instant query returning many series: {value of `label`: value}. Span-metric jobs are reduced to the
+    service name ("opentelemetry-demo/checkout" -> "checkout")."""
+    async with await _async_client() as client:
+        resp = await client.get(f"{_prom_base()}/query", params={"query": query})
+        resp.raise_for_status()
+        data = resp.json()
+    if data.get("status") != "success":
+        return {}
+    out: dict[str, float] = {}
+    for series in data.get("data", {}).get("result", []):
+        key = series.get("metric", {}).get(label)
+        value = _number((series.get("value") or [None, None])[1])
+        if key and value is not None:
+            out[key.rsplit("/", 1)[-1]] = value
+    return out
 
 
 async def prom_range_query(query: str, minutes_back: int = 60, step: str = "60s") -> list[tuple[float, float]]:
@@ -211,23 +275,43 @@ def classify(health: dict[str, Any]) -> str:
     return "healthy" if breaches == 0 else "warning" if breaches == 1 else "critical"
 
 
-async def get_service_health(service: str) -> dict[str, Any]:
-    """One health snapshot; the shape the console and agents use."""
-    values = {name: await prom_query(q) for name, q in queries(service).items()}
-    up = values.pop("up")
+def _health(service: str, values: dict[str, float | None]) -> dict[str, Any]:
+    values = dict(values)
+    up = values.pop("up", None)
     health: dict[str, Any] = {name: float(v) if v is not None else 0.0 for name, v in values.items()}
     health.update(service=service, up=(1 if up > 0 else 0) if up is not None else None)
-    health["status"] = classify(health) if any(v is not None for v in values.values()) or up == 0 else "unknown"
+    known = up is not None or any(v is not None for v in values.values())
+    health["status"] = classify(health) if known else "unknown"
     return health
 
 
+async def get_service_health(service: str) -> dict[str, Any]:
+    """One service's health snapshot; the shape the console and agents use."""
+    return _health(service, {name: await prom_query(q) for name, q in queries(service).items()})
+
+
+CACHE_SECONDS = 10.0
+_snapshot: tuple[float, list[dict[str, Any]]] | None = None
+
+
 async def get_all_services_health() -> list[dict[str, Any]]:
-    return [await get_service_health(s) for s in SERVICES]
+    """Every watched service's health from five grouped queries, reused for CACHE_SECONDS (the console polls
+    and the Watcher checks each service; the data itself changes about once a minute)."""
+    global _snapshot
+    if _snapshot and time.monotonic() - _snapshot[0] < CACHE_SECONDS:
+        return _snapshot[1]
+    vectors = {name: await prom_vector(q, label) for name, (q, label) in batch_queries().items()}
+    result = [_health(s, {name: vec.get(s) for name, vec in vectors.items()}) for s in SERVICES]
+    _snapshot = (time.monotonic(), result)
+    return result
 
 
 async def check_anomalies(service: str) -> dict[str, Any] | None:
     """None when healthy; otherwise the breached metrics with a severity each."""
-    health = await get_service_health(service)
+    if service in SERVICES:
+        health = next(h for h in await get_all_services_health() if h["service"] == service)
+    else:
+        health = await get_service_health(service)
     anomalies: list[dict[str, Any]] = []
     if health["up"] == 0:
         anomalies.append({"metric": "up", "value": 0, "threshold": 1, "severity": "critical"})

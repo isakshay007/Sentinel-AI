@@ -2,12 +2,12 @@
 # Write a kubeconfig that acts as Sentinel's ServiceAccount (deploy/k8s/rbac), with a short-lived token, so a
 # locally run Sentinel has only that account's rights, not yours.
 #   scripts/sentinel_kubeconfig.sh <context> [hours, default 10]
-#   export SENTINEL_KUBECONFIG=~/.kube/sentinel.yaml
+#   export SENTINEL_KUBECONFIG=~/.config/sentinel/kubeconfig   (docker compose mounts that folder)
 # The token is never printed; the file is readable only by you and expires with the token.
 set -euo pipefail
 CTX=${1:?usage: $0 <kube-context> [hours]}
 HOURS=${2:-10}
-OUT=${SENTINEL_KUBECONFIG:-$HOME/.kube/sentinel.yaml}
+OUT=${SENTINEL_KUBECONFIG:-$HOME/.config/sentinel/kubeconfig}
 
 server=$(kubectl config view --raw --minify --context "$CTX" -o jsonpath='{.clusters[0].cluster.server}')
 ca=$(kubectl config view --raw --minify --context "$CTX" -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')

@@ -2,17 +2,19 @@
 
 Newest first. One entry per task or session.
 
-## 2026-12-21 — P2-T3 fault catalog (in progress)
+## 2026-12-21 — P2-T3 fault catalog
 - Done: GKE Standard zonal cluster with one Spot node (ADR-0004); Chaos Mesh scoped to `otel-demo`;
   5 experiments in `deploy/chaos/`; `faults/` catalog, kubectl runner and CLI (11 faults: 5 chaos, 1 bad deploy,
   5 flags); `scripts/fault_check.py`; threat model T14.
-- Verified: unit tests (425 pass); GKE window up with Postgres, demo and Chaos Mesh; chaos faults and the bad
-  deploy degrade the shop and recover; `down.sh` left nothing billable.
-- Fixed on the way: flag faults restarted flagd, which broke the cart for minutes and hid the flags' own effect
-  (flagd now hot-reloads the ConfigMap); frontend had no CPU limit, so the CPU fault did nothing; Helm 4 field
-  conflict on the flag ConfigMap.
-- Spend: window ~2 h 10 min on one Spot e2-standard-4, estimated ~$0.15. Budget still reports $0.00.
-- Next: clean full `fault_check` run in a short window (laptop awake), then close P2-T3.
+- Verified: 425 tests; clean run of all 11 faults on GKE (`docs/v2/reports/faults-2026-12-21-0515.md`): chaos
+  faults and the bad deploy break their target and recover; flag faults are slow or silent in user traffic and
+  need P2-T4 telemetry to measure; `down.sh` left nothing billable after both windows.
+- Fixed on the way: flag faults restarted flagd, which broke the cart for minutes (flagd now hot-reloads its
+  ConfigMap); frontend had no CPU limit; Helm 4 field conflict on the flag ConfigMap; Chaos Mesh CRDs (1.3 MB)
+  dropped by a flaky link, now applied one by one; reports written after every fault (a sleeping laptop stalled
+  the first full run).
+- Spend: ~3 h 20 min on one Spot e2-standard-4 over two windows, estimated ~$0.25. Budget still reports $0.00.
+- Next: P2-T4 telemetry to Google Cloud and SLOs S1–S5 with burn-rate alerts.
 
 ## 2026-12-21 — P2-T2 OpenTelemetry Demo and SLO definitions
 - Done: `deploy/otel-demo/` (trimmed values, GKE Spot overlay, pinned installer) installed by `infra/kind/up.sh`

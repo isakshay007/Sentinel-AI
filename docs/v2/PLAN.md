@@ -49,7 +49,7 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
       pgvector in the cluster, Artifact Registry, Secret Manager, IAM;
       the same manifests run on kind locally
 - [x] P2-T2 OpenTelemetry Demo on kind and GKE via Helm (trimmed, Spot); SLO definitions in `docs/v2/slo.md`
-- [ ] P2-T3 Fault catalog (`faults/`): Chaos Mesh experiments for the existing 5 fault types, a bad deploy and the
+- [x] P2-T3 Fault catalog (`faults/`): Chaos Mesh experiments for the existing 5 fault types, a bad deploy and the
       demo's flags; GKE Standard so Chaos Mesh can run (ADR-0004)
 - [ ] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; SLOs S1–S5 and burn-rate
       alerts in Cloud Monitoring; delete `monitoring/`

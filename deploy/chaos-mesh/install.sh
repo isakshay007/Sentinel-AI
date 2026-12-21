@@ -4,12 +4,27 @@
 set -euo pipefail
 CTX=${1:?usage: install.sh <kube-context>}
 CHART_VERSION=2.8.10
+REPO=https://charts.chaos-mesh.org
 DIR=$(cd "$(dirname "$0")" && pwd)
 
-# Retried: helm is idempotent, and a flaky link to the API server ("tls: bad record MAC") has failed installs.
+# A flaky link to the API server ("tls: bad record MAC") drops large requests. The chart's CRDs reach 1.3 MB
+# and helm sends them in one go, so they are applied one file at a time with retries, then helm skips them.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+helm pull chaos-mesh --repo "$REPO" --version "$CHART_VERSION" --untar -d "$tmp"
+for crd in "$tmp"/chaos-mesh/crds/*.yaml; do
+  for attempt in 1 2 3 4 5; do
+    if kubectl --context "$CTX" apply --server-side --force-conflicts -f "$crd" >/dev/null; then
+      break
+    fi
+    [ "$attempt" -eq 5 ] && exit 1
+    echo "CRD $(basename "$crd") failed (attempt $attempt); retrying" >&2
+    sleep 5
+  done
+done
+
 for attempt in 1 2 3; do
-  if helm upgrade --install chaos-mesh chaos-mesh \
-    --repo https://charts.chaos-mesh.org --version "$CHART_VERSION" \
+  if helm upgrade --install chaos-mesh "$tmp/chaos-mesh" --skip-crds \
     --kube-context "$CTX" --namespace chaos-mesh --create-namespace \
     -f "$DIR/values.yaml" --wait --timeout 10m; then
     break

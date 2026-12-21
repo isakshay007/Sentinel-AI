@@ -81,8 +81,9 @@ re-link unless there is credit left (Console → Billing → Credits).
 ## Local cluster (kind)
 
 ```bash
-infra/kind/up.sh                      # create cluster "sentinel", random DB password, Postgres + pgvector
+infra/kind/up.sh                      # cluster "sentinel": Postgres + pgvector, then the OTel Demo shop
 scripts/k8s_smoke.sh kind-sentinel    # migrations + pgvector check through a port-forward
+scripts/otel_demo_smoke.sh kind-sentinel   # shop answers; 90 s of load-generator traffic, checkouts included, succeeds
 kind delete cluster --name sentinel
 ```
 
@@ -91,8 +92,9 @@ kind delete cluster --name sentinel
 Every minute the cluster exists costs credit. Open a window only to verify or demo, and always close it.
 
 ```bash
-GCP_OWNER=<project owner> infra/env/up.sh      # ~10 min: cluster, DB password from Secret Manager, Postgres on Spot
+GCP_OWNER=<project owner> infra/env/up.sh      # ~15 min: cluster, Postgres and the OTel Demo on Spot
 scripts/k8s_smoke.sh gke_sentinel-ai-v2_us-central1_sentinel
+scripts/otel_demo_smoke.sh gke_sentinel-ai-v2_us-central1_sentinel
 GCP_OWNER=<project owner> infra/env/down.sh    # deletes workloads and their disks, removes the cluster,
                                                # fails if any disk, IP, forwarding rule or VM is left
 ```
@@ -107,3 +109,17 @@ docker buildx build --platform linux/amd64 -f docker/Dockerfile.backend \
 ```
 
 Artifact Registry keeps the 3 newest versions and deletes older ones after a day (0.5 GB free tier).
+
+## Target system: OpenTelemetry Demo
+
+`deploy/otel-demo/` installs the demo shop (chart pinned in `install.sh`) into namespace `otel-demo`, trimmed
+to the shop, its load generator and its fault flags: ~1.0 vCPU and ~1.6 GiB of requests, about $0.02/hour
+on Spot. The bundled Jaeger/Prometheus/Grafana/OpenSearch, Kafka and the LLM components are off; see the
+comments in `values.yaml`. Every container has explicit requests, init containers included, because
+Autopilot bills a container without requests at 0.5 vCPU / 2 GiB. SLOs: `docs/v2/slo.md`.
+
+On the laptop the whole stack needs most of a 4 GB Docker VM: run `kind delete cluster --name sentinel`
+when you're done.
+
+Open the shop locally: `kubectl -n otel-demo port-forward svc/frontend-proxy 8080:8080`, then
+http://localhost:8080.

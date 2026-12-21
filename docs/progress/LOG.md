@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T2 OpenTelemetry Demo and SLO definitions
+- Done: `deploy/otel-demo/` (trimmed values, GKE Spot overlay, pinned installer) installed by `infra/kind/up.sh`
+  and `infra/env/up.sh`; `down.sh` deletes it first; `scripts/otel_demo_smoke.sh`; `docs/v2/slo.md` (S1–S5 and
+  the flag-to-SLO map); CI renders the chart.
+- Verified: kind and GKE smoke checks pass (0% failed, all checkouts succeed); every pod on Spot; demo requests
+  1.0 vCPU / 1.8 GiB; second window closed clean (~20 min).
+- Fixed on the way: Go services starved by the chart's tight `GOMEMLIMIT` (flagd at 7 cores, checkouts timing
+  out); Autopilot rejects the collector DaemonSet's hostPath `/`, so the collector is a Deployment.
+- Spend: budget still reports $0.00 (data lags). Laptop: kind with the full stack is near the 4 GB Docker limit.
+- Next: P2-T3 Chaos Mesh + flag-driven faults; delete `services/`.
+
 ## 2026-12-21 — P2-T1 environment layer and Postgres on Kubernetes
 - Done: `infra/env/` Terraform (VPC, Artifact Registry with cleanup, Secret Manager, least-privilege node
   account; GKE Autopilot only when `cluster=true`), `infra/env/up.sh` / `down.sh` work window,

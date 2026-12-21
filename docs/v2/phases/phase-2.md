@@ -46,7 +46,9 @@ verify.
 - **Arm laptop, amd64 cluster.** Images for GKE are built with `docker buildx --platform linux/amd64`
   locally until CI builds them (P2-T7).
 - **Spot preemption** can restart Postgres mid-demo. Data lives on a persistent disk; acceptable for demos.
-- **OTel Demo size.** It may not fit cheaply on Autopilot; trim components in P2-T2 if needed.
+- **OTel Demo size.** Trimmed in P2-T2 to ~1 vCPU / 1.8 GiB of requests (~$0.02/hour on Spot).
+- **Laptop capacity.** kind with the full stack starves a thermally throttled Mac (4 GB Docker VM). Keep the
+  kind cluster down when not in use; verify heavier pieces (Chaos Mesh, Argo) on GKE if kind can't hold them.
 
 ## Exit checks
 

@@ -18,7 +18,7 @@ pvc_disks() { gcloud compute disks list --filter="name~^pvc-" --format="value(na
 if gcloud container clusters describe sentinel --region "$REGION" >/dev/null 2>&1; then
   gcloud container clusters get-credentials sentinel --region "$REGION" >/dev/null 2>&1
   # Persistent volumes outlive a deleted cluster; deleting the namespace deletes their disks first.
-  kubectl --context "$CTX" delete namespace sentinel --ignore-not-found --wait=true --timeout=10m
+  kubectl --context "$CTX" delete namespace sentinel otel-demo --ignore-not-found --wait=true --timeout=10m
   for _ in $(seq 1 30); do
     [ -z "$(pvc_disks)" ] && break
     sleep 10

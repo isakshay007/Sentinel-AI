@@ -75,8 +75,17 @@ jobs:
           kubectl kustomize deploy/k8s/overlays/kind > /dev/null
           kubectl kustomize deploy/k8s/overlays/gke > /dev/null
 
+      - uses: azure/setup-helm@v4
+
+      - name: Helm render (OTel Demo)
+        run: |
+          helm template otel-demo opentelemetry-demo \
+            --repo https://open-telemetry.github.io/opentelemetry-helm-charts \
+            --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/otel-demo/install.sh)" \
+            -f deploy/otel-demo/values.yaml -f deploy/otel-demo/values-gke.yaml > /dev/null
+
       - name: Shell syntax
-        run: for f in infra/*/*.sh scripts/*.sh; do bash -n "$f"; done
+        run: for f in infra/*/*.sh scripts/*.sh deploy/*/*.sh; do bash -n "$f"; done
 
   docker:
     name: Backend image

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local cluster: create kind cluster "sentinel" (if missing) and deploy Postgres + pgvector.
+# Local cluster: create kind cluster "sentinel" (if missing), deploy Postgres + pgvector and the OTel Demo.
 # Remove it with: kind delete cluster --name sentinel
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -16,4 +16,5 @@ if ! kubectl --context "$CTX" -n sentinel get secret postgres >/dev/null 2>&1; t
 fi
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/kind"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=5m
-echo "kind cluster ready. Smoke check: scripts/k8s_smoke.sh $CTX"
+"$ROOT/deploy/otel-demo/install.sh" "$CTX" kind
+echo "kind cluster ready. Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"

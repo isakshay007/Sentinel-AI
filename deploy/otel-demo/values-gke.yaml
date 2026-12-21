@@ -1,0 +1,8 @@
+# GKE Autopilot: everything on Spot capacity (ADR-0003).
+default:
+  schedulingRules:
+    nodeSelector:
+      cloud.google.com/gke-spot: "true"
+opentelemetry-collector:
+  nodeSelector:
+    cloud.google.com/gke-spot: "true"

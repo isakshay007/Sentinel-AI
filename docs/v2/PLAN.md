@@ -48,10 +48,11 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 - [x] P2-T1 Terraform environment layer (up/down per work window): GKE Autopilot with Spot pods, Postgres +
       pgvector in the cluster, Artifact Registry, Secret Manager, IAM;
       the same manifests run on kind locally
-- [ ] P2-T2 OpenTelemetry Demo on GKE via Helm; SLOs for its key services in Cloud Monitoring
+- [x] P2-T2 OpenTelemetry Demo on kind and GKE via Helm (trimmed, Spot); SLO definitions in `docs/v2/slo.md`
 - [ ] P2-T3 Chaos Mesh experiments for the existing 5 fault types plus a bad deploy; delete `services/` and the
       custom chaos endpoints
-- [ ] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; delete `monitoring/`
+- [ ] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; SLOs S1–S5 and burn-rate
+      alerts in Cloud Monitoring; delete `monitoring/`
       (Prometheus, Loki, Promtail, cAdvisor, Grafana)
 - [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`
 - [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback via Agent Platform; Gemini API free

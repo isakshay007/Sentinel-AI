@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open a GKE work window: create the Autopilot cluster and deploy Postgres on Spot capacity.
+# Open a GKE work window: create the Autopilot cluster; deploy Postgres and the OTel Demo on Spot capacity.
 # Every window costs credit (ADR-0003). Close it with infra/env/down.sh as soon as you are done.
 #
 #   GCP_OWNER=<project owner's Google login> infra/env/up.sh
@@ -24,6 +24,7 @@ gcloud secrets versions access latest --secret=db-password |
     --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/gke"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=15m
+"$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
 
-echo "Window open since $(date -u +%FT%TZ). Smoke check: scripts/k8s_smoke.sh $CTX"
+echo "Window open since $(date -u +%FT%TZ). Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"
 echo "Close it with: GCP_OWNER=$GCP_OWNER infra/env/down.sh"

@@ -326,7 +326,7 @@ async def test_auto_resolve_db_failure_is_swallowed(loop):
 
 @pytest.mark.usefixtures("db")
 def test_get_open_incident_for_service_matches_on_metadata_service():
-    add_incident("payment-service")
+    add_incident("payment")
     add_incident(SVC, status="resolved")
     older = add_incident(SVC, status="open", minutes_ago=30)
     newer = add_incident(SVC, status="investigating", minutes_ago=1)
@@ -336,7 +336,7 @@ def test_get_open_incident_for_service_matches_on_metadata_service():
     assert found is not None
     assert found.id == newer  # most recent first
     assert older != newer
-    assert watcher_loop.get_open_incident_for_service("api-gateway") is None
+    assert watcher_loop.get_open_incident_for_service("frontend") is None
 
 
 @pytest.mark.usefixtures("db")

@@ -25,11 +25,11 @@ def test_pagerduty_only_pages_for_high_and_critical() -> None:
 
 
 def test_all_channels_fan_out_and_are_logged() -> None:
-    out = json.loads(alerts.send_notification("all", "x" * 150, severity="critical", service="user-service"))
+    out = json.loads(alerts.send_notification("all", "x" * 150, severity="critical", service="cart"))
     assert [r["type"] for r in out["recipients"]] == ["slack", "email", "pagerduty"]
     assert out["message_preview"] == "x" * 100 + "..."
     assert len(alerts._notification_log) == 1
-    assert json.loads(alerts.notification_history())[0]["service"] == "user-service"
+    assert json.loads(alerts.notification_history())[0]["service"] == "cart"
 
 
 @pytest.mark.parametrize(

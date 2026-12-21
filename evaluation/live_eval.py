@@ -1,24 +1,27 @@
 """
 SentinelAI — Live Evaluation Pipeline
 
-End-to-end evaluation that injects real chaos into running Docker
-containers, watches the multi-agent pipeline respond, collects
-empirical performance metrics, and generates an LLM-powered report.
+End-to-end evaluation on the OpenTelemetry Demo: injects a fault from `faults/` with the operator's own
+kube context, watches the multi-agent pipeline respond through the backend API, collects timings and
+generates a report.
 
 Flow:
-  1. Inject fault via /api/chaos/inject
+  1. Inject the scenario's fault (faults.runner, operator's kube context)
   2. Poll for incident detection
   3. Poll for diagnosis (agent decisions)
   4. Auto-approve pending actions
   5. Poll for resolution
-  6. Stop chaos + wait for stabilisation
+  6. Recover the fault + wait for stabilisation
   7. Collect timing metrics
   8. Generate Groq LLM markdown report
   9. Save latest_eval.json + latest_report.md
 
+The fault runs with your kube context, never Sentinel's ServiceAccount (which cannot create chaos experiments
+or edit ConfigMaps).
+
 Usage:
-  python -m evaluation.live_eval                      # Run all scenarios
-  python -m evaluation.live_eval --scenario memory_leak  # One scenario
+  python -m evaluation.live_eval --context <kube context>                         # all scenarios
+  python -m evaluation.live_eval --context <kube context> --scenario memory_leak  # one scenario
 """
 
 import argparse
@@ -30,9 +33,12 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 from dotenv import load_dotenv
+
+from faults import catalog, runner
 
 load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env")
 
@@ -47,57 +53,59 @@ API_BASE = os.getenv("EVAL_API_BASE", "http://localhost:8000")
 RESULTS_DIR = Path(__file__).parent / "results"
 RESULTS_DIR.mkdir(exist_ok=True)
 
-# --- Scenario Definitions (All 5 Fault Types) --------------------------------
-LIVE_SCENARIOS = [
+# --- Scenarios: the 5 v1 fault types plus a bad deploy (docs/v2/tasks/P2-T5.md) -----------------------
+# `services` are the incident services that count as detecting the fault: a dead cache surfaces as an
+# incident on the cache or on the cart that calls it.
+LIVE_SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "memory_leak",
-        "target": "user-service",
-        "type": "memory_leak",
-        "intensity": 90,
-        "duration": 350,
+        "fault": "recommendation-memory",
+        "services": ["recommendation"],
         "expected_root_cause": "memory_leak",
-        "description": "Memory leak on user-service - tests detection of memory pressure, diagnosis accuracy, and restart remediation.",
+        "description": "Memory pressure and OOM kills in recommendation - tests memory detection and restart.",
     },
     {
         "name": "cpu_spike",
-        "target": "payment-service",
-        "type": "cpu_spike",
-        "intensity": 90,
-        "duration": 350,
+        "fault": "frontend-cpu",
+        "services": ["frontend"],
         "expected_root_cause": "cpu_overload",
-        "description": "CPU spike on payment-service - tests detection of compute saturation and scaling response.",
+        "description": "CPU stress inside frontend - tests detection of compute saturation and scaling.",
     },
     {
         "name": "kill_service",
-        "target": "user-service",
-        "type": "kill_service",
-        "intensity": 100,
-        "duration": 350,
+        "fault": "payment-down",
+        "services": ["payment"],
         "expected_root_cause": "service_down",
-        "description": "Kill user-service container - tests detection of service unavailability and restart remediation.",
+        "description": "Payment pods held failed - tests detection of unavailability and restart remediation.",
     },
     {
         "name": "network_latency",
-        "target": "api-gateway",
-        "type": "network_latency",
-        "intensity": 80,
-        "duration": 350,
+        "fault": "catalog-latency",
+        "services": ["product-catalog"],
         "expected_root_cause": "latency_spike",
-        "description": "Network latency on api-gateway - tests detection of slow responses and diagnosis of network issues.",
+        "description": "300 ms network delay on product-catalog - tests detection and diagnosis of slow calls.",
     },
     {
         "name": "cache_failure",
-        "target": "redis",
-        "type": "cache_failure",
-        "intensity": 100,
-        "duration": 350,
+        "fault": "cache-down",
+        "services": ["valkey-cart", "cart"],
         "expected_root_cause": "service_down|error_rate_spike|cache_failure",
-        "description": "Redis cache failure - tests detection of cache unavailability and cascading effects.",
+        "description": "The cart's Valkey cache is unavailable - tests detection of a dependency failure.",
+    },
+    {
+        "name": "bad_deployment",
+        "fault": "bad-deploy-checkout",
+        "services": ["checkout"],
+        "expected_root_cause": "bad_deployment",
+        "description": "Checkout rolled out with the wrong payment port - tests rollback of a bad deploy.",
     },
 ]
 
+for _s in LIVE_SCENARIOS:
+    _s["target"] = catalog.get(_s["fault"]).target
+
 # --- Timeouts & polling ------------------------------------------------------
-DETECTION_TIMEOUT = 300  # seconds to wait for incident detection
+DETECTION_TIMEOUT = 300  # seconds to wait for incident detection (flag and rollout faults take minutes)
 DIAGNOSIS_TIMEOUT = 120  # seconds to wait for diagnosis decision
 RESOLUTION_TIMEOUT = 180  # seconds to wait for incident resolution
 APPROVAL_POLL_INTERVAL = 5  # seconds between approval checks
@@ -137,20 +145,22 @@ def api_post(path: str, body: dict | None = None) -> dict:
 # =============================================================================
 
 
-def run_scenario(scenario: dict) -> dict:
+def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
     """
     Execute a single evaluation scenario:
-      inject -> detect -> diagnose -> approve -> resolve -> cleanup
+      inject -> detect -> diagnose -> approve -> resolve -> recover
     Returns a result dict with timing metrics and outcomes.
     """
     name = scenario["name"]
     target = scenario["target"]
+    fault = catalog.get(scenario["fault"])
 
     def ts() -> datetime:
         return datetime.now(UTC)
 
     result = {
         "scenario": name,
+        "fault": fault.id,
         "target": target,
         "description": scenario.get("description", ""),
         "expected_root_cause": scenario.get("expected_root_cause", ""),
@@ -179,26 +189,13 @@ def run_scenario(scenario: dict) -> dict:
     t_start = time.time()
 
     # -- Step 1: Inject fault -------------------------------------------------
-    logger.info(
-        "[%s] Injecting %s on %s (intensity=%s, duration=%ss)",
-        name,
-        scenario["type"],
-        target,
-        scenario["intensity"],
-        scenario["duration"],
-    )
-    inject_resp = api_post(
-        "/api/chaos/inject",
-        {
-            "target": target,
-            "type": scenario["type"],
-            "intensity": scenario["intensity"],
-            "duration": scenario["duration"],
-        },
-    )
-    if "error" in inject_resp:
-        result["errors"].append(f"Injection failed: {inject_resp}")
-        logger.error("[%s] Injection failed: %s", name, inject_resp)
+    logger.info("[%s] Injecting %s (%s) on %s", name, fault.id, fault.mechanism, target)
+    try:
+        runner.inject(fault, kubectl)
+    except Exception as e:
+        result["errors"].append(f"Injection failed: {str(e)[:300]}")
+        logger.error("[%s] Injection failed: %s", name, e)
+        _recover(fault, kubectl, name)
         return result
 
     t_injected = time.time()
@@ -212,7 +209,7 @@ def run_scenario(scenario: dict) -> dict:
         incidents = api_get("/api/incidents")
         for inc in incidents.get("incidents", []):
             meta = inc.get("metadata") or {}
-            if meta.get("service") == target:
+            if meta.get("service") in scenario["services"]:
                 incident_id = inc["id"]
                 break
         if incident_id:
@@ -221,7 +218,7 @@ def run_scenario(scenario: dict) -> dict:
     if not incident_id:
         result["errors"].append("Detection timeout - no incident created")
         logger.warning("[%s] Detection timeout after %ds", name, DETECTION_TIMEOUT)
-        _stop_chaos(target, name)
+        _recover(fault, kubectl, name)
         return result
 
     t_detected = time.time()
@@ -366,8 +363,8 @@ def run_scenario(scenario: dict) -> dict:
         result["errors"].append("Resolution timeout")
         logger.warning("[%s] Resolution timeout", name)
 
-    # -- Step 7: Stop chaos + cleanup -----------------------------------------
-    _stop_chaos(target, name)
+    # -- Step 7: Recover the fault -------------------------------------------
+    _recover(fault, kubectl, name)
 
     result["total_time_s"] = round(time.time() - t_start, 1)
     result["completed_at"] = ts().isoformat()
@@ -375,14 +372,14 @@ def run_scenario(scenario: dict) -> dict:
     return result
 
 
-def _stop_chaos(target: str, scenario_name: str):
-    """Stop chaos on a target service."""
-    logger.info("[%s] Stopping chaos on %s", scenario_name, target)
-    resp = api_post("/api/chaos/stop", {"target": target})
-    if "error" in resp:
-        logger.warning("[%s] Chaos stop failed: %s (may have auto-expired)", scenario_name, resp)
-    else:
-        logger.info("[%s] Chaos stopped on %s", scenario_name, target)
+def _recover(fault: catalog.Fault, kubectl: runner.Kubectl, scenario_name: str) -> None:
+    """Undo the fault. Chaos experiments also expire on their own (at most 10 minutes)."""
+    logger.info("[%s] Recovering %s", scenario_name, fault.id)
+    try:
+        runner.recover(fault, kubectl)
+        logger.info("[%s] Recovered %s", scenario_name, fault.id)
+    except Exception as e:
+        logger.warning("[%s] Recover %s failed: %s", scenario_name, fault.id, e)
 
 
 def _wait_for_stabilisation(seconds: int):
@@ -575,7 +572,15 @@ def main():
     parser = argparse.ArgumentParser(description="SentinelAI Live Evaluation Pipeline")
     parser.add_argument("--scenario", default=None, help="Run a specific scenario (e.g. memory_leak)")
     parser.add_argument("--api-base", default=None, help="Backend API base URL (default: http://localhost:8000)")
+    parser.add_argument(
+        "--context",
+        default=os.getenv("SENTINEL_FAULT_CONTEXT"),
+        help="kube context of the demo cluster, used to inject faults (default: SENTINEL_FAULT_CONTEXT)",
+    )
     args = parser.parse_args()
+    if not args.context:
+        parser.error("--context (or SENTINEL_FAULT_CONTEXT) is required: faults run with your kube context")
+    kubectl = runner.Kubectl(args.context)
 
     if args.api_base:
         global API_BASE
@@ -599,7 +604,7 @@ def main():
 
     health = api_get("/api/services/health")
     if "error" in health:
-        logger.error("Cannot reach backend at %s - is Docker stack running?", API_BASE)
+        logger.error("Cannot reach backend at %s - is it running?", API_BASE)
         logger.error("   Error: %s", health["error"])
         sys.exit(1)
 
@@ -614,7 +619,7 @@ def main():
         logger.info("  SCENARIO %d/%d: %s", i + 1, len(scenarios), scenario["name"])
         logger.info("-" * 60)
 
-        result = run_scenario(scenario)
+        result = run_scenario(scenario, kubectl)
         result["score"] = score_scenario(result)
         all_results.append(result)
 
@@ -624,11 +629,11 @@ def main():
         if i < len(scenarios) - 1:
             _wait_for_stabilisation(STABILISE_WAIT)
 
-    # -- Final cleanup - stop all chaos ---------------------------------------
+    # -- Final cleanup - recover every fault this run touched -----------------
     logger.info("")
-    logger.info("Final cleanup - stopping chaos on all targets...")
+    logger.info("Final cleanup - recovering all faults...")
     for scenario in scenarios:
-        _stop_chaos(scenario["target"], "cleanup")
+        _recover(catalog.get(scenario["fault"]), kubectl, "cleanup")
 
     # -- Build overall summary ------------------------------------------------
     scores = [r["score"] for r in all_results]
@@ -675,7 +680,7 @@ def main():
         status = "[PASS]" if r.get("resolution_status") == "resolved" else "[FAIL]"
         accuracy = "[CORRECT]" if r.get("root_cause_correct") else "[WRONG]"
         logger.info(
-            "  %s  %-15s  score=%.0f%%  detect=%ss  diagnose=%ss  resolve=%ss  root_cause=%s %s",
+            "  %s  %-16s  score=%.0f%%  detect=%ss  diagnose=%ss  resolve=%ss  root_cause=%s %s",
             status,
             r["scenario"],
             r["score"] * 100,

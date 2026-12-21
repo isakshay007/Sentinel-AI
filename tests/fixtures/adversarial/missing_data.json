@@ -7,7 +7,7 @@
     "logs": [
       {
         "severity": "WARN",
-        "service": "user-service",
+        "service": "email",
         "message": "Metrics collection failed \u2014 endpoint unreachable"
       }
     ],
@@ -20,7 +20,7 @@
     "name": "No logs available",
     "description": "Log search returns empty \u2014 agent should still analyze metrics.",
     "metrics": {
-      "service": "user-service",
+      "service": "email",
       "cpu_percent": 95.0,
       "memory_percent": 97.0,
       "response_time_ms": 5000.0,

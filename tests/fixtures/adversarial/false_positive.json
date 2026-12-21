@@ -4,7 +4,7 @@
     "name": "Normal high CPU during deployment",
     "description": "CPU spikes to 75% during a deployment but returns to normal. This is expected behavior.",
     "metrics": {
-      "service": "user-service",
+      "service": "checkout",
       "cpu_percent": 72.5,
       "memory_percent": 55.3,
       "response_time_ms": 250.0,
@@ -14,22 +14,22 @@
     "logs": [
       {
         "severity": "INFO",
-        "service": "user-service",
+        "service": "checkout",
         "message": "Deployment v2.15.5 started \u2014 rolling update in progress"
       },
       {
         "severity": "WARN",
-        "service": "user-service",
+        "service": "checkout",
         "message": "Response time elevated: 250ms exceeds p95 threshold of 200ms"
       },
       {
         "severity": "INFO",
-        "service": "user-service",
+        "service": "checkout",
         "message": "Deployment v2.15.5 completed successfully \u2014 all health checks passing"
       },
       {
         "severity": "INFO",
-        "service": "user-service",
+        "service": "checkout",
         "message": "Response time normalized: 120ms within expected range"
       }
     ],
@@ -42,7 +42,7 @@
     "name": "Scheduled GC pause",
     "description": "A scheduled full GC causes a brief memory spike and pause. This is expected maintenance.",
     "metrics": {
-      "service": "inventory-service",
+      "service": "ad",
       "cpu_percent": 45.0,
       "memory_percent": 78.0,
       "response_time_ms": 180.0,
@@ -52,17 +52,17 @@
     "logs": [
       {
         "severity": "INFO",
-        "service": "inventory-service",
+        "service": "ad",
         "message": "Scheduled full GC initiated \u2014 expected pause up to 200ms"
       },
       {
         "severity": "WARN",
-        "service": "inventory-service",
+        "service": "ad",
         "message": "GC pause: 180ms \u2014 within scheduled maintenance window"
       },
       {
         "severity": "INFO",
-        "service": "inventory-service",
+        "service": "ad",
         "message": "GC completed \u2014 freed 450MB, heap at 45%"
       }
     ],
@@ -75,7 +75,7 @@
     "name": "Expected traffic spike during sale event",
     "description": "Traffic increases 3x during a flash sale. All metrics elevated but within capacity.",
     "metrics": {
-      "service": "api-gateway",
+      "service": "frontend-proxy",
       "cpu_percent": 65.0,
       "memory_percent": 60.0,
       "response_time_ms": 350.0,
@@ -85,22 +85,22 @@
     "logs": [
       {
         "severity": "INFO",
-        "service": "api-gateway",
+        "service": "frontend-proxy",
         "message": "Traffic surge detected \u2014 flash sale event in progress"
       },
       {
         "severity": "INFO",
-        "service": "api-gateway",
+        "service": "frontend-proxy",
         "message": "Auto-scaling triggered: 3 \u2192 6 replicas"
       },
       {
         "severity": "WARN",
-        "service": "api-gateway",
+        "service": "frontend-proxy",
         "message": "Request queue depth: 15 \u2014 above normal baseline of 10"
       },
       {
         "severity": "INFO",
-        "service": "api-gateway",
+        "service": "frontend-proxy",
         "message": "All replicas healthy \u2014 handling increased load"
       }
     ],

@@ -12,7 +12,7 @@ from tests.agents.fakes import FakeStdio, anomaly
 
 pytestmark = pytest.mark.anyio
 
-SERVICE = "user-service"
+SERVICE = "cart"
 
 
 def base_state(**overrides) -> dict:
@@ -73,7 +73,7 @@ INCIDENT_REPLY = {
     "is_incident": True,
     "confidence": 0.92,
     "severity": "critical",
-    "summary": "Memory leak in user-service",
+    "summary": "Memory leak in cart",
     "reasoning": "Memory climbing",
     "recommended_action": "restart",
 }
@@ -210,10 +210,10 @@ async def test_analyze_parses_plain_json(fake_llm):
     assert out["should_alert"] is True
     assert out["confidence"] == 0.92
     assert out["severity"] == "critical"
-    assert out["summary"] == "Memory leak in user-service"
+    assert out["summary"] == "Memory leak in cart"
     assert json.loads(out["analysis"]) == INCIDENT_REPLY
     assert llm.temperatures == [0.1]
-    assert "[ERROR] user-service: OOM" in llm.prompts[0]
+    assert "[ERROR] cart: OOM" in llm.prompts[0]
     assert "Anomaly Detection Results (from Prometheus" not in llm.prompts[0]
 
 

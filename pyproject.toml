@@ -51,7 +51,7 @@ constraint-dependencies = ["sentry-sdk<3"]
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-extend-exclude = ["services", "frontend", "backend/alembic/versions"]
+extend-exclude = ["frontend", "backend/alembic/versions"]
 force-exclude = true # honour the excludes when pre-commit passes file names
 
 [tool.ruff.lint]

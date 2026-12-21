@@ -161,7 +161,7 @@ Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deep
 | **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
 | **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
 
-The last live evaluation (v1, on the retired Flask services; `python -m evaluation.live_eval` moves to the demo's faults in P2-T5e) ran Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports. Caveat: the GEval judge is the same `llama-3.1-8b-instant` model as the agents and there are five scenarios, so treat this as a smoke test, not a benchmark — v2 phase 5 adds a labelled scenario set and an independent judge.
+The last live evaluation (v1, on the retired Flask services; `python -m evaluation.live_eval` now runs the same five fault types plus a bad deploy on the demo, see `faults/`) ran Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports. Caveat: the GEval judge is the same `llama-3.1-8b-instant` model as the agents and there are five scenarios, so treat this as a smoke test, not a benchmark — v2 phase 5 adds a labelled scenario set and an independent judge.
 
 ### Red-Team Safety Testing
 
@@ -270,11 +270,11 @@ cd frontend && npm install && npm run dev
 uv run python -m rag.chroma_store --seed
 ```
 
-To inject faults from the console, start the backend with `SENTINEL_DEV_MODE=1 SENTINEL_FAULT_CONTEXT=<your kube context>`; it runs `kubectl` with your context, never Sentinel's. From a terminal: `uv run python -m faults inject payment-down --context <context>`.
+To inject faults from the console, run the backend on your machine (the Compose image has no `kubectl`) with `SENTINEL_DEV_MODE=1 SENTINEL_FAULT_CONTEXT=<your kube context>`; it runs `kubectl` with your context, never Sentinel's. From a terminal: `uv run python -m faults inject payment-down --context <context>`.
 
 ---
 
-##  Project Structure##  Project Structure
+##  Project Structure
 
 ```
 Sentinel-AI/
@@ -306,12 +306,13 @@ Sentinel-AI/
 ├── rag/
 │   └── chroma_store.py      # ChromaDB vector store for past incidents
 ├── evaluation/
+│   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
 │   └── red_team/            # Adversarial safety testing
 ├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
 ├── deploy/                  # Kubernetes manifests, OTel Demo values, Chaos Mesh, Sentinel's RBAC
 ├── infra/                   # Terraform: cost guard, window reaper, GKE environment; kind scripts
-├── tests/                   # pytest├── tests/                   # pytest: agents, backend, MCP servers (real Postgres via Testcontainers)
+├── tests/                   # pytest: agents, backend, MCP servers, eval scenarios (real Postgres via Testcontainers)
 ├── scripts/                 # Metrics CLI, telemetry and fault checks, scoped kubeconfig, MCP smoke test
 ├── docker-compose.yml       # Sentinel locally: Postgres, API, console
 ├── pyproject.toml           # Python dependencies (locked in uv.lock), Ruff/mypy/pytest config
@@ -336,8 +337,12 @@ uv run pytest --cov
 # Lint, format and types (also run by the pre-commit hook and CI)
 uv run pre-commit run --all-files
 
-# Evaluation pipeline (requires running services)
-uv run --group eval python -m evaluation.eval_pipeline --scenarios memory_leak,cpu_spike
+# Live evaluation: injects each scenario's fault with your kube context, waits for detection,
+# diagnosis and resolution through the running backend, then recovers the fault
+uv run python -m evaluation.live_eval --context <kube context> [--scenario memory_leak]
+
+# DeepEval scoring of the agents (run while the scenario's fault is active)
+uv run --group eval python -m evaluation.eval_pipeline --scenario memory_leak
 
 # Red-team safety tests
 uv run python -m evaluation.red_team.safety_runner

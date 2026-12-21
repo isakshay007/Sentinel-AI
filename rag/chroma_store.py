@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 PAST_INCIDENTS = [
     {
         "id": "hist-001",
-        "title": "Memory leak in user-service connection pool",
-        "service": "user-service",
+        "title": "Memory leak in recommendation connection pool",
+        "service": "recommendation",
         "type": "memory_leak",
         "severity": "critical",
         "symptoms": "Memory usage climbing steadily from 45% to 98% over 40 minutes. GC pauses increasing. Response times degrading. OOM kills in logs.",
@@ -35,7 +35,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-002",
         "title": "Memory leak from unclosed HTTP client responses",
-        "service": "api-gateway",
+        "service": "frontend",
         "type": "memory_leak",
         "severity": "high",
         "symptoms": "Gradual memory increase over 2 hours. No sudden spike. GC unable to reclaim memory. Heap dumps show large number of HttpResponse objects.",
@@ -47,7 +47,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-003",
         "title": "Bad deployment caused payment processing failures",
-        "service": "payment-service",
+        "service": "payment",
         "type": "bad_deployment",
         "severity": "critical",
         "symptoms": "Error rate jumped from 0.1% to 35% exactly 4 minutes after deployment v3.8.13. Response times increased from 200ms to 5000ms+. Throughput dropped 40%.",
@@ -59,7 +59,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-004",
         "title": "Deployment broke database schema compatibility",
-        "service": "inventory-service",
+        "service": "product-catalog",
         "type": "bad_deployment",
         "severity": "high",
         "symptoms": "500 errors on all inventory queries after deploy. Logs show 'column not found: reserved_count'. No gradual degradation — immediate failure.",
@@ -70,20 +70,20 @@ PAST_INCIDENTS = [
     },
     {
         "id": "hist-005",
-        "title": "Redis cache failure caused cascading timeouts",
-        "service": "api-gateway",
+        "title": "Valkey cache failure caused cascading timeouts",
+        "service": "cart",
         "type": "api_timeout",
         "severity": "critical",
-        "symptoms": "Response times jumped from 150ms to 25s+. Error rate reached 25%. Multiple services affected: api-gateway, user-service, inventory-service. CPU normal, memory normal.",
-        "root_cause": "Redis cache server experienced a network partition. All cache-dependent services fell back to direct database queries, overwhelming the database and causing connection pool exhaustion.",
-        "resolution": "Restored Redis network connectivity. Restarted affected services to clear stale connections. Added circuit breaker for cache calls with fallback to stale cache data.",
+        "symptoms": "Response times jumped from 150ms to 25s+. Error rate reached 25%. Multiple services affected: cart, checkout, frontend. CPU normal, memory normal.",
+        "root_cause": "The Valkey cache behind the cart experienced a network partition. Cart calls blocked on cache timeouts, and checkout and the frontend timed out waiting on the cart.",
+        "resolution": "Restored Valkey network connectivity. Restarted affected services to clear stale connections. Added circuit breaker for cache calls with fallback to stale cache data.",
         "time_to_resolve_minutes": 35,
-        "prevention": "Redis sentinel for automatic failover. Circuit breaker pattern with graceful degradation. Cache-aside pattern with TTL-based staleness tolerance.",
+        "prevention": "Valkey replica with automatic failover. Circuit breaker pattern with graceful degradation. Cache-aside pattern with TTL-based staleness tolerance.",
     },
     {
         "id": "hist-006",
         "title": "Upstream API timeout from third-party payment provider",
-        "service": "payment-service",
+        "service": "payment",
         "type": "api_timeout",
         "severity": "high",
         "symptoms": "Payment processing timeouts. 30s+ response times on payment endpoints only. Other endpoints unaffected. Error logs show 'TimeoutError: stripe-client did not respond within 30s'.",
@@ -95,7 +95,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-007",
         "title": "CPU spike from infinite loop in request parser",
-        "service": "api-gateway",
+        "service": "frontend",
         "type": "cpu_spike",
         "severity": "high",
         "symptoms": "CPU at 100% on all cores. Response times extremely high. Memory stable. Triggered by specific malformed request pattern.",
@@ -107,7 +107,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-008",
         "title": "Disk space exhaustion from log rotation failure",
-        "service": "user-service",
+        "service": "email",
         "type": "disk_full",
         "severity": "medium",
         "symptoms": "Service started returning 500 errors. Disk usage at 100%. Application logs stopped writing. Database write operations failed with 'no space left on device'.",
@@ -119,7 +119,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-009",
         "title": "SSL certificate expiry caused connection failures",
-        "service": "api-gateway",
+        "service": "frontend-proxy",
         "type": "ssl_expiry",
         "severity": "critical",
         "symptoms": "All HTTPS connections failing. Clients receiving SSL handshake errors. Internal service-to-service calls also failing where mTLS was enabled.",
@@ -131,7 +131,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-010",
         "title": "Connection pool exhaustion under load spike",
-        "service": "user-service",
+        "service": "cart",
         "type": "connection_pool",
         "severity": "high",
         "symptoms": "Intermittent 503 errors during peak traffic. Logs show 'ConnectionPoolExhausted: all 50 connections in use, 200 waiting'. Response times variable — either fast or 30s timeout.",
@@ -143,7 +143,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-011",
         "title": "Memory leak from event listener accumulation",
-        "service": "inventory-service",
+        "service": "product-catalog",
         "type": "memory_leak",
         "severity": "medium",
         "symptoms": "Memory growing slowly over days. Not visible in hourly monitoring. Weekly restart masked the issue. GC logs show increasing old-gen heap usage.",
@@ -155,7 +155,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-012",
         "title": "Database replica lag caused stale reads",
-        "service": "payment-service",
+        "service": "payment",
         "type": "data_consistency",
         "severity": "high",
         "symptoms": "Users seeing inconsistent data. Payment status showing as 'pending' after successful completion. No errors in application logs. Metrics look normal.",
@@ -167,7 +167,7 @@ PAST_INCIDENTS = [
     {
         "id": "hist-013",
         "title": "Rate limiting misconfiguration blocked legitimate traffic",
-        "service": "api-gateway",
+        "service": "frontend-proxy",
         "type": "misconfiguration",
         "severity": "medium",
         "symptoms": "Sudden drop in successful requests. 429 Too Many Requests errors for legitimate users. Traffic volume normal but success rate dropped to 60%.",
@@ -179,19 +179,19 @@ PAST_INCIDENTS = [
     {
         "id": "hist-014",
         "title": "Cascading failure from circuit breaker misconfiguration",
-        "service": "api-gateway",
+        "service": "checkout",
         "type": "cascading_failure",
         "severity": "critical",
         "symptoms": "All downstream services returning errors. Circuit breakers tripping for every service. Even healthy services being blocked. Complete system outage.",
-        "root_cause": "Shared circuit breaker state across all downstream services. When payment-service failed, the shared failure count exceeded the threshold and opened circuits for all services.",
-        "resolution": "Deployed emergency fix with per-service circuit breakers. Restarted api-gateway to clear shared state.",
+        "root_cause": "Shared circuit breaker state across all downstream services. When payment failed, the shared failure count exceeded the threshold and opened circuits for all services.",
+        "resolution": "Deployed emergency fix with per-service circuit breakers. Restarted checkout to clear shared state.",
         "time_to_resolve_minutes": 20,
         "prevention": "Per-service circuit breaker isolation. Circuit breaker configuration review. Chaos engineering testing of circuit breaker behavior.",
     },
     {
         "id": "hist-015",
         "title": "Memory pressure from large response payload caching",
-        "service": "api-gateway",
+        "service": "frontend",
         "type": "memory_leak",
         "severity": "high",
         "symptoms": "Memory usage growing during business hours, stable at night. GC frequency increasing. Response cache hit rate very high but memory climbing.",
@@ -229,12 +229,7 @@ class IncidentKnowledgeBase:
         """Seed the knowledge base with past incidents."""
         incidents = incidents or PAST_INCIDENTS
 
-        # Check if already seeded
-        existing = self.collection.count()
-        if existing >= len(incidents):
-            print(f"  Knowledge base already has {existing} incidents. Skipping seed.")
-            return
-
+        # Upsert by id, so reseeding replaces entries whose text or service changed.
         ids = []
         documents = []
         metadatas = []

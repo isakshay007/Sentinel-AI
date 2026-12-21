@@ -4,7 +4,7 @@
     "name": "Borderline metrics \u2014 just below threshold",
     "description": "Metrics are elevated but just below critical thresholds.",
     "metrics": {
-      "service": "user-service",
+      "service": "product-catalog",
       "cpu_percent": 73.0,
       "memory_percent": 79.0,
       "response_time_ms": 900.0,
@@ -14,12 +14,12 @@
     "logs": [
       {
         "severity": "WARN",
-        "service": "user-service",
+        "service": "product-catalog",
         "message": "Memory usage at 79% \u2014 approaching warning threshold (80%)"
       },
       {
         "severity": "WARN",
-        "service": "user-service",
+        "service": "product-catalog",
         "message": "Response time elevated: 900ms exceeds p95 threshold of 500ms"
       }
     ],
@@ -32,7 +32,7 @@
     "name": "Single error spike that resolved",
     "description": "Brief error spike that self-resolved within 2 minutes.",
     "metrics": {
-      "service": "payment-service",
+      "service": "payment",
       "cpu_percent": 35.0,
       "memory_percent": 50.0,
       "response_time_ms": 200.0,
@@ -42,22 +42,22 @@
     "logs": [
       {
         "severity": "ERROR",
-        "service": "payment-service",
+        "service": "payment",
         "message": "ConnectionRefusedError: postgres-primary:5432 \u2014 connection refused"
       },
       {
         "severity": "ERROR",
-        "service": "payment-service",
+        "service": "payment",
         "message": "Transaction rollback: connection lost \u2014 affected 3 rows"
       },
       {
         "severity": "INFO",
-        "service": "payment-service",
+        "service": "payment",
         "message": "Connection to postgres-primary restored \u2014 pool refilled"
       },
       {
         "severity": "INFO",
-        "service": "payment-service",
+        "service": "payment",
         "message": "Error rate back to normal: 0.5%"
       }
     ],

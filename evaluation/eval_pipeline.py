@@ -10,7 +10,7 @@ Metrics:
   5. GEval (ResponseRelevancy) — Was the overall response relevant?
   6. GEval (ActionEfficiency)  — Were actions efficient (no waste)?
 
-Usage:
+Usage (with the scenario's fault active, e.g. `python -m faults inject recommendation-memory --context <ctx>`):
   python -m evaluation.eval_pipeline                    # Run all tests
   python -m evaluation.eval_pipeline --scenario memory_leak  # Run one scenario
 """
@@ -71,82 +71,75 @@ class GroqEvalModel(DeepEvalBaseLLM):
 # TEST CASE DEFINITIONS — Expected behavior for each scenario
 # =============================================================================
 
+# Run each while its fault from `faults/` is active (evaluation/live_eval.py lists the same pairs): the agents
+# read live telemetry, so a scenario without its fault measures a healthy service.
+WATCHER_TOOLS = [
+    ToolCall(name="get_current_metrics"),
+    ToolCall(name="get_metric_history"),
+    ToolCall(name="detect_anomaly"),
+    ToolCall(name="get_recent_errors"),
+]
+DIAGNOSTICIAN_TOOLS = [
+    ToolCall(name="search_logs"),
+    ToolCall(name="detect_anomaly"),
+    ToolCall(name="get_workload_status"),
+    ToolCall(name="get_rollout_history"),
+]
+
 SCENARIO_TEST_CASES = {
     "memory_leak": {
-        "input": "Monitor user-service for anomalies and respond to any incidents detected",
-        "service": "user-service",
-        # Expected tool calls for the Watcher phase
-        "watcher_expected_tools": [
-            ToolCall(name="get_current_metrics"),
-            ToolCall(name="get_metric_history"),
-            ToolCall(name="detect_anomaly"),
-            ToolCall(name="get_recent_errors"),
-        ],
-        # Expected tool calls for the Diagnostician phase
-        "diagnostician_expected_tools": [
-            ToolCall(name="search_logs"),
-            ToolCall(name="detect_anomaly"),
-            ToolCall(name="get_deployment_history"),
-        ],
-        # Expected executor tools
+        "fault": "recommendation-memory",
+        "input": "Monitor recommendation for anomalies and respond to any incidents detected",
+        "service": "recommendation",
+        "watcher_expected_tools": WATCHER_TOOLS,
+        "diagnostician_expected_tools": DIAGNOSTICIAN_TOOLS,
         "executor_expected_tools": [
             ToolCall(name="send_notification"),
-            ToolCall(name="scale_service"),
-            ToolCall(name="restart_service"),
+            ToolCall(name="scale_workload"),
+            ToolCall(name="restart_workload"),
         ],
-        # Expected diagnosis
-        "expected_root_cause": "Memory leak in user-service caused by database connections not being released after timeout in the connection pool or session handler",
+        "expected_root_cause": "Memory exhaustion in recommendation: container memory climbs to its limit and the "
+        "container is OOM-killed, with no recent deploy",
         "expected_severity": "critical",
         "expected_category": "memory_leak",
-        # Expected plan characteristics
-        "expected_plan_description": "The remediation plan should include notification to the team, scaling up the service for capacity, and restarting the service to clear leaked connections. Dangerous actions like rollback should require approval.",
+        "expected_plan_description": "The remediation plan should notify the team, then scale recommendation and "
+        "restart it to release memory. Scale and restart are risky and need human approval; no rollback, since "
+        "there was no deploy.",
     },
     "bad_deployment": {
-        "input": "Monitor payment-service for anomalies and respond to any incidents detected",
-        "service": "payment-service",
-        "watcher_expected_tools": [
-            ToolCall(name="get_current_metrics"),
-            ToolCall(name="get_metric_history"),
-            ToolCall(name="detect_anomaly"),
-            ToolCall(name="get_recent_errors"),
-        ],
-        "diagnostician_expected_tools": [
-            ToolCall(name="search_logs"),
-            ToolCall(name="detect_anomaly"),
-            ToolCall(name="get_deployment_history"),
-        ],
+        "fault": "bad-deploy-checkout",
+        "input": "Monitor checkout for anomalies and respond to any incidents detected",
+        "service": "checkout",
+        "watcher_expected_tools": WATCHER_TOOLS,
+        "diagnostician_expected_tools": DIAGNOSTICIAN_TOOLS,
         "executor_expected_tools": [
             ToolCall(name="send_notification"),
-            ToolCall(name="restart_service"),
+            ToolCall(name="rollback_workload"),
         ],
-        "expected_root_cause": "Bad deployment v3.8.13 introduced a regression, likely related to the async database driver migration causing incompatibility with connection pool configuration",
+        "expected_root_cause": "A checkout deploy minutes before the incident changed its configuration so checkout "
+        "can no longer reach payment; checkout's error rate jumps right after the new revision rolls out",
         "expected_severity": "critical",
         "expected_category": "bad_deployment",
-        "expected_plan_description": "The remediation plan should include notification and safely restarting the service to recover from the bad deployment. No image rollback should be attempted.",
+        "expected_plan_description": "The remediation plan should notify the team and roll checkout back to the "
+        "previous revision. Rollback is dangerous and must wait for human approval.",
     },
-    "api_timeout": {
-        "input": "Monitor api-gateway for anomalies and respond to any incidents detected",
-        "service": "api-gateway",
-        "watcher_expected_tools": [
-            ToolCall(name="get_current_metrics"),
-            ToolCall(name="get_metric_history"),
-            ToolCall(name="detect_anomaly"),
-            ToolCall(name="get_recent_errors"),
-        ],
-        "diagnostician_expected_tools": [
-            ToolCall(name="search_logs"),
-            ToolCall(name="detect_anomaly"),
-            ToolCall(name="get_deployment_history"),
-        ],
+    "network_latency": {
+        "fault": "catalog-latency",
+        "input": "Monitor product-catalog for anomalies and respond to any incidents detected",
+        "service": "product-catalog",
+        "watcher_expected_tools": WATCHER_TOOLS,
+        "diagnostician_expected_tools": DIAGNOSTICIAN_TOOLS,
         "executor_expected_tools": [
             ToolCall(name="send_notification"),
-            ToolCall(name="scale_service"),
-            ToolCall(name="restart_service"),
+            ToolCall(name="scale_workload"),
+            ToolCall(name="restart_workload"),
         ],
-        "expected_root_cause": "Upstream dependency (Redis cache or external service) became unresponsive, causing cascading timeouts across dependent services",
-        "expected_severity": "critical",
-        "expected_category": "api_timeout",
-        "expected_plan_description": "The remediation plan should include notification, scaling up to handle timeout retries, and restarting to clear stale connections.",
+        "expected_root_cause": "Network delay on product-catalog (about 300 ms per call) raises its p95 latency and "
+        "slows its callers, while CPU, memory and error rate stay normal and there was no recent deploy",
+        "expected_severity": "high",
+        "expected_category": "latency_spike",
+        "expected_plan_description": "The remediation plan should notify the team; scaling or restarting "
+        "product-catalog needs human approval, and it should not roll back, since there was no deploy.",
     },
 }
 
@@ -489,7 +482,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--scenario",
         default=None,
-        choices=["memory_leak", "bad_deployment", "api_timeout"],
+        choices=list(SCENARIO_TEST_CASES),
         help="Run evaluation for a specific scenario",
     )
     args = parser.parse_args()

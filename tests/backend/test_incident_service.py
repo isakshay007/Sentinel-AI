@@ -53,7 +53,7 @@ def test_transition_unknown_incident(db) -> None:
 
 def test_resolving_cancels_pending_approvals(db) -> None:
     iid = make_incident("investigating")
-    a = add_approval_request(iid, "strategist", "restart", "restart_service", {}, "risky", "user-service")
+    a = add_approval_request(iid, "strategist", "restart", "restart_service", {}, "risky", "cart")
     assert svc.transition_incident_status(iid, "resolved") is True
     with SessionLocal() as s:
         inc = s.get(Incident, iid)

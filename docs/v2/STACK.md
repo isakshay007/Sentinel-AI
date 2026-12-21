@@ -19,6 +19,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | | SQLAlchemy + Alembic | Models and migrations | |
 | Agents | LangGraph | Incident Commander state machine; Postgres checkpointer for crash recovery; `interrupt` for human approval | Agent orchestration |
 | | MCP Python SDK | Every tool behind an MCP server (telemetry, Kubernetes, GitOps, sandbox); Sentinel also exposes its own MCP server | Tool protocols |
+| | `kubernetes` client, `google-auth` | Kubernetes API calls behind the Kubernetes MCP server; tokens for Managed Prometheus and Cloud Logging, read over `httpx` (ADR-0005) | Kubernetes API, GCP auth |
 | | LiteLLM | One client for every model: fallbacks, budgets, cost per incident | LLM ops |
 | | Pydantic | Structured outputs for every agent step | Reliability |
 | Models | Gemini via Gemini Enterprise Agent Platform (formerly Vertex AI) | Primary LLM and embeddings; GCP-native auth and billing | Cloud AI services |

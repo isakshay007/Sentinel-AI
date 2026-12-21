@@ -16,50 +16,16 @@ def test_health(client) -> None:
     assert client.get("/health").json() == {"status": "healthy", "service": "sentinelai"}
 
 
-def test_ready_when_postgres_up_and_prometheus_healthy(client, monkeypatch) -> None:
-    import httpx
+@pytest.mark.parametrize(("project", "telemetry"), [("p", "ok"), ("", "error: SENTINEL_GCP_PROJECT not set")])
+def test_ready_when_postgres_up_reports_telemetry_config(client, monkeypatch, project, telemetry) -> None:
+    from backend import telemetry as tm
 
-    class Prom:
-        def __init__(self, *a, **k):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def get(self, url):
-            return SimpleNamespace(status_code=200)
-
-    monkeypatch.setattr(httpx, "Client", Prom)
+    monkeypatch.setattr(tm, "PROJECT", project)
     body = client.get("/health/ready").json()
-    assert body["status"] == "ready"
+    assert body["status"] == "ready"  # telemetry is reported, never fails readiness
     assert body["checks"]["postgres"] == "ok"
-    assert body["checks"]["prometheus"] == "ok"
+    assert body["checks"]["telemetry"] == telemetry
     assert body["checks"]["redis"].startswith("error")  # optional: reported, never fails readiness
-
-
-def test_not_ready_when_prometheus_unhealthy(client, monkeypatch) -> None:
-    import httpx
-
-    class Prom:
-        def __init__(self, *a, **k):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def get(self, url):
-            return SimpleNamespace(status_code=503)
-
-    monkeypatch.setattr(httpx, "Client", Prom)
-    resp = client.get("/health/ready")
-    assert resp.status_code == 503
-    assert resp.json()["checks"]["prometheus"] == "status 503"
 
 
 def test_dev_reset_is_not_mounted_by_default(client) -> None:

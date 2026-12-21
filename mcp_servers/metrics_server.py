@@ -1,12 +1,12 @@
 """
 SentinelAI — MetricsMCP Server (LIVE)
-Exposes live Prometheus-backed metrics tools via MCP protocol.
+Exposes the target system's metrics via MCP, read from Google Cloud (backend.telemetry, ADR-0005).
 
 Tools:
-  1. get_current_metrics  — Get latest metrics for a service (from Prometheus)
-  2. get_metric_history   — Get time-series metric data (from Prometheus)
+  1. get_current_metrics  — Get latest metrics for a service
+  2. get_metric_history   — Get time-series metric data
   3. detect_anomaly       — Check if a metric is anomalous vs thresholds
-  4. get_recent_errors    — Get recent error logs (via Loki)
+  4. get_recent_errors    — Get recent error logs (Cloud Logging)
 
 Changes from original:
   - detect_anomaly now returns is_anomalous=True when service health is
@@ -22,12 +22,8 @@ import logging
 
 from mcp.server.fastmcp import FastMCP
 
-from backend.prometheus_client import (
-    THRESHOLDS,
-    get_service_health,
-    query_loki,
-)
-from backend.prometheus_client import get_metric_history as prom_get_metric_history
+from backend.telemetry import THRESHOLDS, get_service_health, search_logs
+from backend.telemetry import get_metric_history as read_metric_history
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +55,7 @@ def _run(coro):
 @mcp.tool()
 def get_current_metrics(service: str) -> str:
     """
-    Get the most recent metrics snapshot for a specific service from Prometheus.
+    Get the most recent metrics snapshot for a specific service.
 
     Returns:
         JSON with the latest metric values and service health status.
@@ -95,16 +91,16 @@ def get_current_metrics(service: str) -> str:
 @mcp.tool()
 def get_metric_history(service: str, metric: str, minutes: int = 60) -> str:
     """
-    Get time-series data for a specific metric over a time window from Prometheus.
+    Get time-series data for a specific metric over a time window.
 
     Args:
-        service: Service name (e.g., 'user-service')
+        service: Service name (e.g., 'checkout')
         metric: Metric name — one of: cpu_percent, memory_percent,
                 response_time_ms, error_rate
         minutes: How many minutes of history to return (default: 60)
     """
     try:
-        history = _run(prom_get_metric_history(service, metric, minutes))
+        history = _run(read_metric_history(service, metric, minutes))
     except Exception as e:
         return json.dumps(
             {
@@ -198,7 +194,7 @@ def detect_anomaly(service: str, metric: str) -> str:
 @mcp.tool()
 def get_recent_errors(service: str, minutes: int = 10) -> str:
     """
-    Get recent error logs for a service via Loki.
+    Get recent error logs (severity ERROR and above) for a service from Cloud Logging.
 
     Returns:
         {
@@ -210,7 +206,7 @@ def get_recent_errors(service: str, minutes: int = 10) -> str:
         }
     """
     try:
-        logs = _run(query_loki("error", service, minutes))
+        logs = _run(search_logs("", service, minutes, min_severity="ERROR"))
     except Exception as e:
         return json.dumps(
             {

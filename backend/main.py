@@ -109,10 +109,9 @@ def health():
 @app.get("/health/ready")
 def health_ready():
     """
-    Readiness check — verifies Postgres, Redis, and Prometheus are reachable.
-    Returns 200 if all dependencies are healthy, 503 otherwise.
+    Readiness check: Postgres must be reachable; Redis and telemetry configuration are reported only.
+    Returns 200 when Postgres is healthy, 503 otherwise.
     """
-    import httpx
     import redis as redis_lib
     from fastapi.responses import JSONResponse
     from sqlalchemy import text
@@ -143,19 +142,11 @@ def health_ready():
         # Redis is used by services; backend uses it indirectly. Don't fail ready for Redis.
         # all_ok = False
 
-    # Prometheus (optional for readiness — watcher needs it)
-    prom_url = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
-    try:
-        with httpx.Client(timeout=3.0) as client:
-            resp = client.get(f"{prom_url}/-/healthy")
-            if resp.status_code == 200:
-                results["prometheus"] = "ok"
-            else:
-                results["prometheus"] = f"status {resp.status_code}"
-                all_ok = False
-    except Exception as e:
-        results["prometheus"] = f"error: {str(e)[:80]}"
-        # Prometheus optional for readiness (required for full watcher functionality)
+    # Telemetry comes from Google Cloud (ADR-0005). Report whether it is configured; don't call the API on
+    # every probe (reads are metered) and don't fail readiness: only the watcher needs it.
+    from backend import telemetry
+
+    results["telemetry"] = "ok" if telemetry.PROJECT else "error: SENTINEL_GCP_PROJECT not set"
 
     if all_ok:
         return {"status": "ready", "checks": results}

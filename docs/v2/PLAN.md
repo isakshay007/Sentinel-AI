@@ -54,7 +54,7 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
       demo's flags; GKE Standard so Chaos Mesh can run (ADR-0004)
 - [x] P2-T4 OpenTelemetry Collector → Managed Prometheus, Cloud Logging, Cloud Trace; SLOs S1–S5 and burn-rate
       alerts in Cloud Monitoring (alerts exist only during a window)
-- [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`;
+- [~] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`;
       metrics/logs MCP servers and the Watcher read Managed Prometheus and Cloud Logging; delete `services/`,
       `monitoring/` (Prometheus, Loki, Promtail, cAdvisor, Grafana) and the `/chaos/*` endpoints (console fault
       dialog uses `faults/`)

@@ -18,7 +18,7 @@ def _health(**overrides):
 
 @pytest.fixture
 def health(monkeypatch):
-    """Replace Prometheus with a canned health snapshot; returns a setter."""
+    """Replace Google Cloud with a canned health snapshot; returns a setter."""
     state: dict = {"value": _health(), "error": None}
 
     async def fake_get_service_health(service):
@@ -31,15 +31,15 @@ def health(monkeypatch):
 
 
 def test_get_current_metrics_returns_snapshot(health) -> None:
-    out = json.loads(ms.get_current_metrics("user-service"))
+    out = json.loads(ms.get_current_metrics("checkout"))
     assert out["health_status"] == "healthy"
     assert out["metrics"] == {"cpu_percent": 20.0, "memory_percent": 40.0, "response_time_ms": 120, "error_rate": 0.5}
 
 
 def test_get_current_metrics_reports_backend_error(health) -> None:
-    health["error"] = ConnectionError("prometheus down")
-    out = json.loads(ms.get_current_metrics("user-service"))
-    assert out["error"] == "prometheus down"
+    health["error"] = ConnectionError("monitoring down")
+    out = json.loads(ms.get_current_metrics("checkout"))
+    assert out["error"] == "monitoring down"
     assert "metrics" not in out
 
 
@@ -58,7 +58,7 @@ def test_detect_anomaly_threshold_bands(health, value, anomalous, severity) -> N
     elif value == "critical":
         value = threshold * 1.2
     health["value"] = _health(cpu_percent=value)
-    out = json.loads(ms.detect_anomaly("user-service", "cpu_percent"))
+    out = json.loads(ms.detect_anomaly("checkout", "cpu_percent"))
     assert out["is_anomalous"] is anomalous
     assert out["severity"] == severity
     assert out["evidence"] == {"current_value": float(value), "threshold": threshold}
@@ -67,21 +67,21 @@ def test_detect_anomaly_threshold_bands(health, value, anomalous, severity) -> N
 @pytest.mark.parametrize("snapshot", [{}, {"status": "unknown"}])
 def test_detect_anomaly_treats_unknown_health_as_critical(health, snapshot) -> None:
     health["value"] = snapshot
-    out = json.loads(ms.detect_anomaly("user-service", "cpu_percent"))
+    out = json.loads(ms.detect_anomaly("checkout", "cpu_percent"))
     assert out["is_anomalous"] is True
     assert out["severity"] == "critical"
 
 
 def test_detect_anomaly_treats_unreachable_service_as_critical(health) -> None:
     health["error"] = TimeoutError("timed out")
-    out = json.loads(ms.detect_anomaly("user-service", "memory_percent"))
+    out = json.loads(ms.detect_anomaly("checkout", "memory_percent"))
     assert out["is_anomalous"] is True
     assert out["severity"] == "critical"
     assert "timed out" in out["message"]
 
 
 def test_detect_anomaly_unknown_metric_is_never_anomalous(health) -> None:
-    out = json.loads(ms.detect_anomaly("user-service", "not_a_metric"))
+    out = json.loads(ms.detect_anomaly("checkout", "not_a_metric"))
     assert out["is_anomalous"] is False
     assert out["evidence"]["threshold"] is None
 
@@ -90,13 +90,13 @@ def test_get_metric_history_tags_result(monkeypatch) -> None:
     async def fake_history(service, metric, minutes):
         return {"data_points": [1, 2, 3], "minutes": minutes}
 
-    monkeypatch.setattr(ms, "prom_get_metric_history", fake_history)
-    out = json.loads(ms.get_metric_history("payment-service", "error_rate", 15))
+    monkeypatch.setattr(ms, "read_metric_history", fake_history)
+    out = json.loads(ms.get_metric_history("payment", "error_rate", 15))
     assert out == {
         "data_points": [1, 2, 3],
         "minutes": 15,
         "tool": "get_metric_history",
-        "service": "payment-service",
+        "service": "payment",
         "metric": "error_rate",
     }
 
@@ -105,31 +105,31 @@ def test_get_metric_history_reports_error(monkeypatch) -> None:
     async def boom(*_):
         raise RuntimeError("no data")
 
-    monkeypatch.setattr(ms, "prom_get_metric_history", boom)
-    out = json.loads(ms.get_metric_history("payment-service", "error_rate"))
+    monkeypatch.setattr(ms, "read_metric_history", boom)
+    out = json.loads(ms.get_metric_history("payment", "error_rate"))
     assert out["error"] == "no data"
 
 
 def test_get_recent_errors_counts_logs(monkeypatch) -> None:
-    async def fake_loki(query, service, minutes):
-        assert (query, service, minutes) == ("error", "api-gateway", 5)
+    async def fake_logs(query, service, minutes, min_severity=None):
+        assert (query, service, minutes, min_severity) == ("", "frontend", 5, "ERROR")
         return [{"level": "ERROR", "message": "a"}, {"level": "ERROR", "message": "b"}]
 
-    monkeypatch.setattr(ms, "query_loki", fake_loki)
-    out = json.loads(ms.get_recent_errors("api-gateway", 5))
+    monkeypatch.setattr(ms, "search_logs", fake_logs)
+    out = json.loads(ms.get_recent_errors("frontend", 5))
     assert out["error_count"] == 2
 
 
 def test_get_recent_errors_reports_error(monkeypatch) -> None:
-    async def boom(*_):
-        raise RuntimeError("loki down")
+    async def boom(*_, **__):
+        raise RuntimeError("logging down")
 
-    monkeypatch.setattr(ms, "query_loki", boom)
-    assert json.loads(ms.get_recent_errors("api-gateway"))["error"] == "loki down"
+    monkeypatch.setattr(ms, "search_logs", boom)
+    assert json.loads(ms.get_recent_errors("frontend"))["error"] == "logging down"
 
 
 @pytest.mark.anyio
 async def test_tools_work_inside_a_running_event_loop(health) -> None:
     """FastMCP calls sync tools from its own loop; _run must hand the coroutine to a thread."""
-    out = json.loads(ms.get_current_metrics("user-service"))
+    out = json.loads(ms.get_current_metrics("checkout"))
     assert out["health_status"] == "healthy"

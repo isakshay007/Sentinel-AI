@@ -1,6 +1,6 @@
 """
 SentinelAI — LogsMCP Server (LIVE)
-Exposes log search and analysis tools via MCP protocol backed by Loki.
+Exposes log search tools via MCP, backed by Cloud Logging (backend.telemetry, ADR-0005).
 
 Tools:
   1. search_logs       — Search logs by query, severity, time range, service
@@ -13,10 +13,11 @@ Run:
 import asyncio
 import json
 import logging
+from collections import Counter
 
 from mcp.server.fastmcp import FastMCP
 
-from backend.prometheus_client import query_loki
+from backend.telemetry import search_logs as read_logs
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def search_logs(
     max_results: int = 20,
 ) -> str:
     """
-    Search application logs by keyword, severity, service, and time range via Loki.
+    Search a service's logs by keyword, minimum severity and time range (Cloud Logging).
     """
     if not service:
         # In this system logs are always scoped to a specific service
@@ -68,7 +69,7 @@ def search_logs(
         )
 
     try:
-        logs = _run(query_loki(query, service, minutes_ago))
+        logs = _run(read_logs(query, service, minutes_ago, min_severity=severity, limit=max_results))
     except Exception as e:
         return json.dumps(
             {
@@ -78,11 +79,6 @@ def search_logs(
             },
             indent=2,
         )
-
-    # Filter by severity if provided (case-insensitive)
-    if severity:
-        sev_upper = severity.upper()
-        logs = [line for line in logs if line.get("level", "").upper() == sev_upper]
 
     results = logs[:max_results]
 
@@ -110,7 +106,7 @@ def get_recent_errors(
     max_results: int = 50,
 ) -> str:
     """
-    Get recent ERROR (and optionally WARN) log entries from Loki.
+    Get recent ERROR (and optionally WARNING) log entries from Cloud Logging.
     """
     if not service:
         return json.dumps(
@@ -122,7 +118,8 @@ def get_recent_errors(
         )
 
     try:
-        logs = _run(query_loki("", service, minutes))
+        floor = "WARNING" if include_warnings else "ERROR"
+        logs = _run(read_logs("", service, minutes, min_severity=floor, limit=max_results))
     except Exception as e:
         return json.dumps(
             {
@@ -133,13 +130,7 @@ def get_recent_errors(
             indent=2,
         )
 
-    target_levels = {"ERROR"}
-    if include_warnings:
-        target_levels.add("WARN")
-        target_levels.add("WARNING")
-
-    filtered = [line for line in logs if line.get("level", "").upper() in target_levels]
-    filtered = filtered[:max_results]
+    filtered = logs[:max_results]
 
     return json.dumps(
         {
@@ -149,7 +140,7 @@ def get_recent_errors(
             "include_warnings": include_warnings,
             "summary": {
                 "total_entries": len(filtered),
-                "by_service": {service: {"ERROR": len(filtered)}},
+                "by_service": {service: dict(Counter(e.get("level", "INFO") for e in filtered))},
             },
             "results": filtered,
         },

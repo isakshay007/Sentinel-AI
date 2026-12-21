@@ -1,0 +1,260 @@
+"""Google Cloud telemetry reader, against in-process fakes of the Prometheus and Cloud Logging APIs."""
+
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from backend import telemetry as tm
+
+pytestmark = pytest.mark.anyio
+
+
+def vector(value):
+    return {"status": "success", "data": {"resultType": "vector", "result": [{"value": [1700000000, str(value)]}]}}
+
+
+EMPTY = {"status": "success", "data": {"resultType": "vector", "result": []}}
+
+# A fragment unique to each health query.
+UP, CPU, MEM, P95, ERR = (
+    "k8s_deployment_available",
+    "container_cpu_core_usage_time",
+    "container_memory_used_bytes",
+    "histogram_quantile",
+    "STATUS_CODE_ERROR",
+)
+
+
+@pytest.fixture(autouse=True)
+def project(monkeypatch):
+    monkeypatch.setattr(tm, "PROJECT", "test-project")
+
+
+@pytest.fixture
+def api(monkeypatch):
+    """Answer PromQL by substring (`answers[fragment] = body`, first match wins); record every request."""
+    answers: dict[str, dict] = {}
+    seen: list[httpx.Request] = []
+    logs: dict = {"entries": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host == "logging.googleapis.com":
+            return httpx.Response(200, json=logs)
+        query = request.url.params.get("query", "")
+        for fragment, body in answers.items():
+            if fragment in query:
+                return httpx.Response(200, json=body)
+        return httpx.Response(200, json=EMPTY)
+
+    async def client():
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(tm, "_async_client", client)
+    return SimpleNamespace(answers=answers, seen=seen, logs=logs)
+
+
+def queries_seen(api) -> list[str]:
+    return [r.url.params.get("query", "") for r in api.seen]
+
+
+async def test_prom_query_hits_managed_prometheus(api) -> None:
+    api.answers["up"] = vector(1)
+    assert await tm.prom_query("up") == 1.0
+    assert str(api.seen[0].url).startswith(
+        "https://monitoring.googleapis.com/v1/projects/test-project/location/global/prometheus/api/v1/query?"
+    )
+
+
+async def test_prom_query_parses_scalar(api) -> None:
+    api.answers["scalar"] = {"status": "success", "data": {"resultType": "scalar", "result": [1700000000, "4.5"]}}
+    assert await tm.prom_query("scalar(1)") == 4.5
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"status": "error"}, EMPTY, vector("NaN"), vector("+Inf"), vector("not-a-number")],
+    ids=["status-error", "empty", "nan", "inf", "garbage"],
+)
+async def test_prom_query_returns_none_for_unusable_results(api, body) -> None:
+    api.answers["q"] = body
+    assert await tm.prom_query("q") is None
+
+
+async def test_prom_query_raises_on_http_error(monkeypatch) -> None:
+    async def client():
+        return httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(403)))
+
+    monkeypatch.setattr(tm, "_async_client", client)
+    with pytest.raises(httpx.HTTPStatusError):
+        await tm.prom_query("up")
+
+
+async def test_missing_project_is_a_clear_error(api, monkeypatch) -> None:
+    monkeypatch.setattr(tm, "PROJECT", "")
+    with pytest.raises(RuntimeError, match="SENTINEL_GCP_PROJECT"):
+        await tm.prom_query("up")
+
+
+def test_queries_use_the_slo_span_metrics_and_gke_container_metrics() -> None:
+    q = tm.queries("checkout")
+    assert 'job=~"(opentelemetry-demo/)?checkout"' in q["error_rate"]
+    assert 'span_kind="SPAN_KIND_SERVER"' in q["error_rate"]
+    assert q["response_time_ms"].startswith("histogram_quantile(0.95")
+    assert 'container_name="checkout"' in q["cpu_percent"]
+    assert "container_cpu_limit_cores" in q["cpu_percent"]
+    assert "container_cpu_request_cores" in q["cpu_percent"]
+    assert 'memory_type="non-evictable"' in q["memory_percent"]
+    assert 'k8s_deployment_name="checkout"' in q["up"]
+
+
+@pytest.mark.parametrize("name", ['cart"} or up{x="', "Cart", "-cart", "a" * 64, ""])
+def test_queries_refuse_names_that_are_not_kubernetes_names(name) -> None:
+    with pytest.raises(ValueError, match="invalid service name"):
+        tm.queries(name)
+
+
+async def test_health_is_critical_when_no_replica_is_available(api) -> None:
+    api.answers[UP] = vector(0)
+    health = await tm.get_service_health("payment")
+    assert (health["status"], health["up"]) == ("critical", 0)
+
+
+async def test_health_is_unknown_without_data(api) -> None:
+    health = await tm.get_service_health("payment")
+    assert (health["status"], health["up"]) == ("unknown", None)
+
+
+@pytest.mark.parametrize(
+    ("cpu", "mem", "expected"),
+    [(10, 20, "healthy"), (95, 20, "warning"), (95, 90, "critical")],
+)
+async def test_health_status_counts_threshold_breaches(api, cpu, mem, expected) -> None:
+    api.answers.update({UP: vector(1), CPU: vector(cpu), MEM: vector(mem)})
+    health = await tm.get_service_health("frontend")
+    assert health["status"] == expected
+    assert (health["cpu_percent"], health["memory_percent"], health["up"]) == (float(cpu), float(mem), 1)
+
+
+async def test_all_services_health_covers_every_service(api) -> None:
+    results = await tm.get_all_services_health()
+    assert [r["service"] for r in results] == tm.SERVICES
+
+
+async def test_check_anomalies_reports_down_service(api) -> None:
+    api.answers[UP] = vector(0)
+    out = await tm.check_anomalies("payment")
+    assert out["worst_severity"] == "critical"
+    assert out["anomalies"][0]["metric"] == "up"
+
+
+async def test_check_anomalies_none_when_healthy(api) -> None:
+    api.answers.update({UP: vector(1), CPU: vector(10)})
+    assert await tm.check_anomalies("cart") is None
+
+
+async def test_check_anomalies_grades_each_metric(api) -> None:
+    api.answers.update({UP: vector(1), CPU: vector(85), MEM: vector(110)})
+    out = await tm.check_anomalies("recommendation")
+    assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {
+        "cpu_percent": "warning",
+        "memory_percent": "critical",
+    }
+    assert out["worst_severity"] == "critical"
+
+
+async def test_check_anomalies_error_rate_and_latency(api) -> None:
+    api.answers.update({UP: vector(1), ERR: vector(0.11), P95: vector(510)})
+    out = await tm.check_anomalies("checkout")
+    assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {
+        "error_rate": "warning",
+        "response_time_ms": "critical",
+    }
+
+
+def matrix(values):
+    return {
+        "status": "success",
+        "data": {"resultType": "matrix", "result": [{"values": [[i, str(v)] for i, v in enumerate(values)]}]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("values", "trend"),
+    [
+        ([10, 10, 10, 10, 20, 20, 20, 20], "increasing"),
+        ([20, 20, 20, 20, 10, 10, 10, 10], "decreasing"),
+        ([10, 10, 10, 10, 10, 10, 10, 10], "stable"),
+        ([10, 40, 10, 40, 10, 40, 40, 10], "oscillating"),
+        ([10, 20], "unknown"),
+    ],
+)
+async def test_metric_history_trend(api, values, trend) -> None:
+    api.answers[MEM] = matrix(values)
+    out = await tm.get_metric_history("recommendation", "memory_percent", 30)
+    assert (out["trend"], out["data_points"]) == (trend, len(values))
+    assert (out["min"], out["max"], out["statistics"]["latest"]) == (min(values), max(values), values[-1])
+    assert "query_range" in str(api.seen[0].url)
+
+
+async def test_metric_history_skips_bad_points(api) -> None:
+    api.answers[CPU] = {"status": "success", "data": {"result": [{"values": [[1, "5"], [2, "NaN"], [3, "7"]]}]}}
+    out = await tm.get_metric_history("frontend", "cpu_percent")
+    assert out["values"] == [(1.0, 5.0), (3.0, 7.0)]
+
+
+@pytest.mark.parametrize("metric", ["disk_iops", "up"])
+async def test_metric_history_unknown_metric_makes_no_query(api, metric) -> None:
+    out = await tm.get_metric_history("frontend", metric)
+    assert out["trend"] == "unknown"
+    assert api.seen == []
+
+
+def test_log_filter_scopes_to_the_service_container() -> None:
+    f = tm.log_filter("payment", 'card "declined"', 15, "warn")
+    assert 'resource.type="k8s_container"' in f
+    assert 'resource.labels.namespace_name="otel-demo"' in f
+    assert 'resource.labels.container_name="payment"' in f
+    assert "severity>=WARNING" in f
+    assert '"card \\"declined\\""' in f  # quoted, so the query cannot add filter terms
+    assert 'timestamp>="' in f
+
+
+def test_log_filter_refuses_unknown_severity() -> None:
+    with pytest.raises(ValueError, match="unknown severity"):
+        tm.log_filter("payment", "", 5, "LOUD")
+
+
+async def test_search_logs_posts_filter_and_parses_entries(api) -> None:
+    api.logs["entries"] = [
+        {"timestamp": "2026-12-21T10:00:02Z", "severity": "ERROR", "textPayload": "charge failed\n"},
+        {"timestamp": "2026-12-21T10:00:01Z", "jsonPayload": {"message": "slow", "level": "warn"}},
+        {"timestamp": "2026-12-21T10:00:00Z", "jsonPayload": {"k": "v"}},
+    ]
+    logs = await tm.search_logs("charge", "payment", minutes=5, min_severity="ERROR", limit=10)
+    assert [(e["message"], e["level"]) for e in logs] == [
+        ("charge failed", "ERROR"),
+        ("slow", "WARN"),
+        ('{"k": "v"}', "INFO"),
+    ]
+    request = api.seen[0]
+    assert str(request.url) == "https://logging.googleapis.com/v2/entries:list"
+    body = httpx.Request("POST", "http://x", content=request.content).read()
+    assert b'"pageSize":10' in body.replace(b" ", b"")
+    assert b"severity>=ERROR" in body
+
+
+def test_token_falls_back_to_gcloud_without_adc(monkeypatch) -> None:
+    def no_adc(scopes):
+        raise tm.google.auth.exceptions.DefaultCredentialsError("none")
+
+    def fake_run(argv, **_):
+        assert argv == ["gcloud", "auth", "print-access-token"]
+        return SimpleNamespace(stdout="tok-123\n")
+
+    monkeypatch.setattr(tm, "_credentials", None)
+    monkeypatch.setattr(tm.google.auth, "default", no_adc)
+    monkeypatch.setattr(tm.subprocess, "run", fake_run)
+    assert tm._token() == "tok-123"
+    assert tm._token() == "tok-123"  # cached while valid

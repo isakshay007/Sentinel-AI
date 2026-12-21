@@ -5,74 +5,68 @@ import pytest
 from mcp_servers import logs_server as ls
 
 LOGS = [
-    {"level": "ERROR", "message": "db timeout"},
-    {"level": "warn", "message": "slow query"},
+    {"level": "ERROR", "message": "charge failed"},
+    {"level": "WARNING", "message": "slow query"},
     {"level": "WARNING", "message": "retrying"},
-    {"level": "INFO", "message": "ok"},
-    {"message": "no level"},
 ]
 
 
 @pytest.fixture
-def loki(monkeypatch):
+def logs(monkeypatch):
+    """Cloud Logging stand-in: records each call's arguments, returns LOGS."""
     calls: list = []
 
-    async def fake_query_loki(query, service, minutes):
-        calls.append((query, service, minutes))
+    async def fake_read_logs(query, service, minutes, min_severity=None, limit=100):
+        calls.append((query, service, minutes, min_severity, limit))
         return list(LOGS)
 
-    monkeypatch.setattr(ls, "query_loki", fake_query_loki)
+    monkeypatch.setattr(ls, "read_logs", fake_read_logs)
     return calls
 
 
-def test_search_logs_requires_service(loki) -> None:
+def test_search_logs_requires_service(logs) -> None:
     out = json.loads(ls.search_logs("timeout"))
     assert "service is required" in out["error"]
-    assert loki == []
+    assert logs == []
 
 
-def test_search_logs_passes_query_and_window(loki) -> None:
-    out = json.loads(ls.search_logs("timeout", service="user-service", minutes_ago=15))
-    assert loki == [("timeout", "user-service", 15)]
+def test_search_logs_passes_query_severity_window_and_limit(logs) -> None:
+    out = json.loads(ls.search_logs("timeout", severity="warn", service="payment", minutes_ago=15, max_results=5))
+    assert logs == [("timeout", "payment", 15, "warn", 5)]
     assert out["total_matches"] == len(LOGS)
 
 
-def test_search_logs_filters_severity_case_insensitively(loki) -> None:
-    out = json.loads(ls.search_logs("x", severity="warn", service="user-service"))
-    assert [r["message"] for r in out["results"]] == ["slow query"]
-
-
-def test_search_logs_caps_results(loki) -> None:
-    out = json.loads(ls.search_logs("x", service="user-service", max_results=2))
+def test_search_logs_caps_results(logs) -> None:
+    out = json.loads(ls.search_logs("x", service="payment", max_results=2))
     assert len(out["results"]) == 2
 
 
 def test_search_logs_reports_backend_error(monkeypatch) -> None:
-    async def boom(*_):
-        raise RuntimeError("loki down")
+    async def boom(*_, **__):
+        raise RuntimeError("logging down")
 
-    monkeypatch.setattr(ls, "query_loki", boom)
-    assert json.loads(ls.search_logs("x", service="user-service"))["error"] == "loki down"
-
-
-def test_recent_errors_includes_warnings_by_default(loki) -> None:
-    out = json.loads(ls.get_recent_errors(service="user-service"))
-    assert [r["message"] for r in out["results"]] == ["db timeout", "slow query", "retrying"]
-    assert out["summary"]["total_entries"] == 3
+    monkeypatch.setattr(ls, "read_logs", boom)
+    assert json.loads(ls.search_logs("x", service="payment"))["error"] == "logging down"
 
 
-def test_recent_errors_can_exclude_warnings(loki) -> None:
-    out = json.loads(ls.get_recent_errors(service="user-service", include_warnings=False))
-    assert [r["message"] for r in out["results"]] == ["db timeout"]
+def test_recent_errors_includes_warnings_by_default(logs) -> None:
+    out = json.loads(ls.get_recent_errors(service="payment"))
+    assert logs[0][3] == "WARNING"
+    assert out["summary"] == {"total_entries": 3, "by_service": {"payment": {"ERROR": 1, "WARNING": 2}}}
 
 
-def test_recent_errors_requires_service(loki) -> None:
+def test_recent_errors_can_exclude_warnings(logs) -> None:
+    ls.get_recent_errors(service="payment", include_warnings=False)
+    assert logs[0][3] == "ERROR"
+
+
+def test_recent_errors_requires_service(logs) -> None:
     assert "service is required" in json.loads(ls.get_recent_errors())["error"]
 
 
 def test_recent_errors_reports_backend_error(monkeypatch) -> None:
-    async def boom(*_):
-        raise RuntimeError("loki down")
+    async def boom(*_, **__):
+        raise RuntimeError("logging down")
 
-    monkeypatch.setattr(ls, "query_loki", boom)
-    assert json.loads(ls.get_recent_errors(service="user-service"))["error"] == "loki down"
+    monkeypatch.setattr(ls, "read_logs", boom)
+    assert json.loads(ls.get_recent_errors(service="payment"))["error"] == "logging down"

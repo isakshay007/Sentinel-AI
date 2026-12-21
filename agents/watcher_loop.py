@@ -28,7 +28,7 @@ import docker
 from backend.background import spawn
 from backend.database import SessionLocal
 from backend.models import Incident
-from backend.prometheus_client import SERVICES, check_anomalies
+from backend.telemetry import SERVICES, check_anomalies
 
 logger = logging.getLogger(__name__)
 

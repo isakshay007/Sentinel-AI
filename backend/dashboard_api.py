@@ -14,7 +14,7 @@ from fastapi import APIRouter
 
 from backend.database import SessionLocal
 from backend.models import AgentDecision, Approval, AuditLog, Incident, IncidentEvent
-from backend.prometheus_client import get_all_services_health
+from backend.telemetry import get_all_services_health
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 logger = logging.getLogger(__name__)
@@ -502,7 +502,7 @@ def get_safety_report():
 
 @router.get("/service-health")
 async def get_service_health():
-    """Service health (legacy path). Returns live Prometheus data."""
+    """Service health (legacy path)."""
     return await get_services_health()
 
 
@@ -510,7 +510,7 @@ async def get_service_health():
 async def get_services_health():
     """
     Service health (design path: /api/services/health).
-    Uses live Prometheus metrics via backend.prometheus_client.
+    Live metrics from Google Cloud via backend.telemetry.
     """
     health_list = await get_all_services_health()
     services = [

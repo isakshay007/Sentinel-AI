@@ -50,7 +50,7 @@ jobs:
           if-no-files-found: ignore
 
   terraform:
-    name: Terraform
+    name: Terraform and manifests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -63,10 +63,20 @@ jobs:
         run: terraform fmt -check -recursive infra
 
       - name: Validate
-        working-directory: infra/bootstrap
         run: |
-          terraform init -backend=false -input=false
-          terraform validate
+          for layer in infra/bootstrap infra/env; do
+            terraform -chdir="$layer" init -backend=false -input=false
+            terraform -chdir="$layer" validate
+          done
+
+      # Render the Kubernetes overlays so a broken patch fails here, not during a paid GKE window.
+      - name: Kustomize
+        run: |
+          kubectl kustomize deploy/k8s/overlays/kind > /dev/null
+          kubectl kustomize deploy/k8s/overlays/gke > /dev/null
+
+      - name: Shell syntax
+        run: for f in infra/*/*.sh scripts/*.sh; do bash -n "$f"; done
 
   docker:
     name: Backend image

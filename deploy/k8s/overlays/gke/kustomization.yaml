@@ -1,0 +1,7 @@
+# GKE Autopilot (infra/env/up.sh): Spot capacity and balanced persistent disks (ADR-0003).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - path: postgres-spot.yaml

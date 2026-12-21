@@ -45,8 +45,8 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 
 - [x] P2-T0 Cost guard: project on the education billing account, $50 budget with alerts, automatic billing
       cut-off at $45 (`infra/bootstrap/`, `infra/budget_guard/`), tested end to end
-- [ ] P2-T1 Terraform environment layer (up/down per work window): GKE Autopilot with Spot pods, Postgres +
-      pgvector in the cluster (Cloud SQL module off by default), Artifact Registry, Secret Manager, IAM;
+- [x] P2-T1 Terraform environment layer (up/down per work window): GKE Autopilot with Spot pods, Postgres +
+      pgvector in the cluster, Artifact Registry, Secret Manager, IAM;
       the same manifests run on kind locally
 - [ ] P2-T2 OpenTelemetry Demo on GKE via Helm; SLOs for its key services in Cloud Monitoring
 - [ ] P2-T3 Chaos Mesh experiments for the existing 5 fault types plus a bad deploy; delete `services/` and the
@@ -56,12 +56,13 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 - [ ] P2-T5 Kubernetes MCP server with a scoped service account; remove the Docker SDK and `docker.sock`
 - [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback via Agent Platform; Gemini API free
       tier in development; remove Groq
-- [ ] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation
+- [ ] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation;
+      backend image runs as non-root
 - [ ] P2-T8 Console on GKE behind IAP; slim `docker-compose.yml` to local dev only
 - [ ] P2-T9 Runbook: rebuild the whole environment from scratch
 
 Exit: `terraform apply` + an Argo CD sync rebuilds everything; no keys in CI; all 5 v1 scenarios still pass on GKE;
-phase spend ≤ $8 and `terraform destroy` leaves only the bootstrap layer.
+phase spend ≤ $8 and `infra/env/down.sh` leaves only the free always-on resources.
 
 ---
 

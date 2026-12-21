@@ -6,7 +6,8 @@ The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may 
 | --- | --- | --- | --- |
 | `bootstrap/` | Project services, Terraform state bucket, $50 budget with alert emails, billing cut-off | Always on | ~$0/month (free tiers) |
 | `budget_guard/` | Source of the cut-off function (Cloud Run function, Python) | Deployed by `bootstrap/` | ~$0 |
-| `env/` (P2-T1) | GKE Autopilot, Artifact Registry, workloads | Up for a work window, then destroyed | Counts against the phase budget |
+| `env/` | VPC, Artifact Registry, Secret Manager, node service account (always on, ~$0); GKE Autopilot (only during a work window) | Cluster: `up.sh` → work → `down.sh` | Cluster time counts against the phase budget |
+| `kind/` | Local Kubernetes with the same manifests (`deploy/k8s/overlays/kind`) | On the laptop | Free |
 
 ## Cost guard
 
@@ -76,3 +77,33 @@ gcloud billing projects link <project> --billing-account=<billing account> --acc
 
 If the cut-off fired for real, the credit is nearly gone: destroy the environment layer first and do not
 re-link unless there is credit left (Console → Billing → Credits).
+
+## Local cluster (kind)
+
+```bash
+infra/kind/up.sh                      # create cluster "sentinel", random DB password, Postgres + pgvector
+scripts/k8s_smoke.sh kind-sentinel    # migrations + pgvector check through a port-forward
+kind delete cluster --name sentinel
+```
+
+## GKE work window
+
+Every minute the cluster exists costs credit. Open a window only to verify or demo, and always close it.
+
+```bash
+GCP_OWNER=<project owner> infra/env/up.sh      # ~10 min: cluster, DB password from Secret Manager, Postgres on Spot
+scripts/k8s_smoke.sh gke_sentinel-ai-v2_us-central1_sentinel
+GCP_OWNER=<project owner> infra/env/down.sh    # deletes workloads and their disks, removes the cluster,
+                                               # fails if any disk, IP, forwarding rule or VM is left
+```
+
+`down.sh` deletes the `sentinel` namespace before the cluster because persistent disks outlive a deleted
+cluster and keep billing. So the GKE database starts empty in every window (kind keeps its data until
+`kind delete cluster`). Images for GKE are built for amd64 on the laptop until CI builds them (P2-T7):
+
+```bash
+docker buildx build --platform linux/amd64 -f docker/Dockerfile.backend \
+  -t us-central1-docker.pkg.dev/sentinel-ai-v2/sentinel/backend:<tag> --push .
+```
+
+Artifact Registry keeps the 3 newest versions and deletes older ones after a day (0.5 GB free tier).

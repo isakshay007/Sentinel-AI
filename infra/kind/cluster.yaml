@@ -1,0 +1,6 @@
+# Local Kubernetes for Sentinel (ADR-0003). Create with infra/kind/up.sh.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: sentinel
+nodes:
+  - role: control-plane

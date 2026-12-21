@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T1 environment layer and Postgres on Kubernetes
+- Done: `infra/env/` Terraform (VPC, Artifact Registry with cleanup, Secret Manager, least-privilege node
+  account; GKE Autopilot only when `cluster=true`), `infra/env/up.sh` / `down.sh` work window,
+  `deploy/k8s/` Postgres + pgvector (base + kind/gke overlays, Spot on GKE), `infra/kind/`,
+  `scripts/k8s_smoke.sh`, phase-2 design, CI renders overlays and validates both Terraform layers.
+- Verified: kind and GKE both run migrations and pgvector; data survives a pod restart; on GKE Postgres runs on
+  a Spot node and the backend image from Artifact Registry returns `/health` 200; `down.sh` left no cluster,
+  disks, IPs or VMs; `terraform plan` clean on both layers.
+- Spend: first window ~20 min, estimated < $0.10 (to confirm when billing data lands).
+- Next: P2-T2 OpenTelemetry Demo (kind first, then a GKE window).
+
 ## 2026-12-20 — P2-T0 cost guard
 - Done: project `sentinel-ai-v2` (personal owner; the university workspace blocks student project creation) on
   the education billing account; `infra/bootstrap/` Terraform (state bucket, $50 budget, alerts at 25–100%,

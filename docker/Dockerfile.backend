@@ -12,9 +12,17 @@ WORKDIR /app
 
 # Dependencies first so code changes don't invalidate this layer. The eval group (deepeval) is left out.
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-install-project
+# uv's download cache stays in a BuildKit cache mount, out of the image.
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 
 COPY . .
+
+# Runs as an unprivileged user (uid 10001). On GKE the root filesystem is read-only: the chart mounts writable
+# emptyDirs for /tmp and /app/data (the RAG store) and sets HOME=/tmp.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin sentinel \
+    && mkdir -p /app/data && chown 10001:10001 /app/data
+ENV PYTHONDONTWRITEBYTECODE=1
+USER 10001
 
 # Production: no --reload. For dev, override: docker run ... uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

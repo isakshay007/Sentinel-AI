@@ -12,3 +12,12 @@ data
 postgres_data
 evaluation/results
 .claude
+# Not needed at runtime: infrastructure (with Terraform's provider binaries), docs, tests, tool caches
+infra
+docs
+tests
+**/.terraform
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.coverage

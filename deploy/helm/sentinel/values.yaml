@@ -1,0 +1,35 @@
+# Sentinel's backend. Argo CD sets image.tag to the commit it syncs (deploy/argocd/sentinel.yaml), so the pod
+# runs the image CI built from that commit.
+image:
+  repository: us-central1-docker.pkg.dev/sentinel-ai-v2/sentinel/backend
+  tag: ""  # required: a full commit SHA
+  pullPolicy: IfNotPresent
+
+gcp:
+  project: sentinel-ai-v2
+  # Google service account the pod acts as through Workload Identity (infra/env/main.tf, google_service_account.agents)
+  serviceAccount: sentinel-agents@sentinel-ai-v2.iam.gserviceaccount.com
+
+# The namespace Sentinel watches and acts on; its Role lives there and nowhere else.
+targetNamespace: otel-demo
+
+database:
+  host: postgres
+  name: sentinelai
+  user: sentinel
+  secretName: postgres  # created by infra/env/up.sh from Secret Manager
+  secretKey: password
+
+watcher:
+  enabled: true
+  pollIntervalSeconds: 30
+
+# Extra settings, e.g. SENTINEL_LLM_BUDGET_DAY_USD (see .env.example).
+env: {}
+
+resources:
+  requests: { cpu: 250m, memory: 768Mi }
+  limits: { memory: 1536Mi }
+
+nodeSelector: {}
+tolerations: []

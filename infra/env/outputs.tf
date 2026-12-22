@@ -6,3 +6,8 @@ output "registry" {
 output "cluster" {
   value = var.cluster ? google_container_cluster.sentinel[0].name : null
 }
+
+output "agents_service_account" {
+  description = "Google service account of Sentinel's backend pod (Helm value gcp.serviceAccount)."
+  value       = google_service_account.agents.email
+}

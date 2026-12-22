@@ -89,6 +89,12 @@ jobs:
             --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/chaos-mesh/install.sh)" \
             -f deploy/chaos-mesh/values.yaml > /dev/null
 
+      - name: Sentinel chart
+        run: |
+          helm lint deploy/helm/sentinel --set image.tag="$GITHUB_SHA"
+          helm template sentinel deploy/helm/sentinel -n sentinel --set image.tag="$GITHUB_SHA" > /dev/null
+          ! helm template sentinel deploy/helm/sentinel > /dev/null 2>&1  # no image tag: refuses to render
+
       - name: Shell syntax
         run: for f in infra/*/*.sh scripts/*.sh deploy/*/*.sh; do bash -n "$f"; done
 
@@ -103,4 +109,6 @@ jobs:
         run: docker build -f docker/Dockerfile.backend -t sentinel-backend:ci .
 
       - name: Smoke test
-        run: docker run --rm sentinel-backend:ci python -c "import backend.main, backend.llm"
+        run: |
+          docker run --rm sentinel-backend:ci python -c "import backend.main, backend.llm"
+          test "$(docker run --rm sentinel-backend:ci id -u)" = 10001  # runs as non-root

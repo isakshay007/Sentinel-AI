@@ -125,6 +125,32 @@ resource "google_project_iam_member" "nodes" {
   member  = "serviceAccount:${google_service_account.nodes.email}"
 }
 
+# --- Sentinel's identity on Google Cloud (P2-T7): the backend pod acts as this account through Workload
+# Identity (Kubernetes service account sentinel/sentinel, deploy/helm/sentinel). Reads telemetry, calls Gemini;
+# writes nothing. Always on and free; the binding is unused while no cluster exists.
+
+resource "google_service_account" "agents" {
+  account_id   = "sentinel-agents"
+  display_name = "Sentinel agents (backend pod)"
+}
+
+resource "google_project_iam_member" "agents" {
+  for_each = toset([
+    "roles/monitoring.viewer", # Managed Prometheus queries
+    "roles/logging.viewer",    # Cloud Logging search
+    "roles/aiplatform.user",   # Gemini on Vertex AI (ADR-0006)
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.agents.email}"
+}
+
+resource "google_service_account_iam_member" "agents_workload_identity" {
+  service_account_id = google_service_account.agents.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[sentinel/sentinel]"
+}
+
 # --- Cluster: only during a work window (ADR-0004: Standard, zonal, one Spot node) -------------------
 
 resource "google_container_cluster" "sentinel" {

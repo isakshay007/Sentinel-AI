@@ -1,0 +1,36 @@
+# Least privilege for mcp_servers/k8s_server.py (docs/v2/tasks/P2-T5.md). Nothing cluster-wide, no secrets,
+# no configmaps, no create: Sentinel can restart, scale and roll back what exists, not deploy new things.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-operator
+  namespace: {{ .Values.targetNamespace }}
+  labels: {{- include "sentinel.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-operator
+  namespace: {{ .Values.targetNamespace }}
+  labels: {{- include "sentinel.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sentinel-operator
+subjects:
+  - kind: ServiceAccount
+    name: sentinel
+    namespace: {{ .Release.Namespace }}

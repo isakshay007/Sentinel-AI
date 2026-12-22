@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sentinel
+description: Sentinel's backend (API, Watcher loop, agents) on Kubernetes, deployed by Argo CD (P2-T7)
+type: application
+version: 0.1.0
+appVersion: "2.0.0"

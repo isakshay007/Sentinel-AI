@@ -1,0 +1,81 @@
+{{- if not .Values.image.tag }}
+{{- fail "image.tag is required: the commit SHA whose image CI pushed" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-backend
+  labels: {{- include "sentinel.labels" . | nindent 4 }}
+spec:
+  replicas: 1  # the Watcher loop runs in the process: two replicas would open every incident twice
+  strategy:
+    type: Recreate  # same reason: never two Watchers during a rollout
+  selector:
+    matchLabels: {{- include "sentinel.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sentinel.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: sentinel
+      automountServiceAccountToken: true  # the Kubernetes tools act as this ServiceAccount
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: backend
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.secretName }}
+                  key: {{ .Values.database.secretKey }}
+            - name: DATABASE_URL
+              value: "postgresql://{{ .Values.database.user }}:$(POSTGRES_PASSWORD)@{{ .Values.database.host }}:5432/{{ .Values.database.name }}"
+            - { name: SENTINEL_GCP_PROJECT, value: {{ .Values.gcp.project | quote }} }
+            - { name: SENTINEL_TARGET_NAMESPACE, value: {{ .Values.targetNamespace | quote }} }
+            - { name: WATCHER_ENABLED, value: {{ ternary "1" "0" .Values.watcher.enabled | quote }} }
+            - { name: WATCHER_POLL_INTERVAL, value: {{ .Values.watcher.pollIntervalSeconds | quote }} }
+            - { name: HOME, value: /tmp }  # caches (Chroma's embedding model) go to the writable /tmp
+            - { name: PYTHONUNBUFFERED, value: "1" }
+            {{- range $name, $value := .Values.env }}
+            - { name: {{ $name }}, value: {{ $value | quote }} }
+            {{- end }}
+          startupProbe:  # migrations run before the server listens
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: data, mountPath: /app/data }  # the RAG store (Chroma) until pgvector in phase 3
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi }
+        - name: data
+          emptyDir: { sizeLimit: 1Gi }

@@ -1,0 +1,30 @@
+# Argo CD for Sentinel's GitOps deploys (P2-T7), sized for one Spot node: one replica of each part, no Dex
+# (no SSO; reach the UI with kubectl port-forward), no notifications, no ApplicationSet controller.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+configs:
+  params:
+    server.insecure: true # no TLS on the server: it is reached only through kubectl port-forward
+  cm:
+    exec.enabled: false
+    timeout.reconciliation: 120s
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+server:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+redis:
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }

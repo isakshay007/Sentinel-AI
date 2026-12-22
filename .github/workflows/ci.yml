@@ -94,6 +94,9 @@ jobs:
           helm lint deploy/helm/sentinel --set image.tag="$GITHUB_SHA"
           helm template sentinel deploy/helm/sentinel -n sentinel --set image.tag="$GITHUB_SHA" > /dev/null
           ! helm template sentinel deploy/helm/sentinel > /dev/null 2>&1  # no image tag: refuses to render
+          helm template argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+            --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/argocd/install.sh)" \
+            -f deploy/argocd/values.yaml > /dev/null
 
       - name: Shell syntax
         run: for f in infra/*/*.sh scripts/*.sh deploy/*/*.sh; do bash -n "$f"; done

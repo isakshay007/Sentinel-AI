@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write a kubeconfig that acts as Sentinel's ServiceAccount (deploy/k8s/rbac), with a short-lived token, so a
+# Write a kubeconfig that acts as Sentinel's ServiceAccount (deploy/helm/sentinel), with a short-lived token, so a
 # locally run Sentinel has only that account's rights, not yours.
 #   scripts/sentinel_kubeconfig.sh <context> [hours, default 10]
 #   export SENTINEL_KUBECONFIG=~/.config/sentinel/kubeconfig   (docker compose mounts that folder)

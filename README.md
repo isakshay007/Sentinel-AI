@@ -105,7 +105,7 @@ SentinelAI uses **4 MCP servers** exposing **17 tools** that the agents call ove
 |--------|-------|---------|
 | **LogsMCP** | `search_logs`, `get_recent_errors` | Log search by keyword and minimum severity in Cloud Logging |
 | **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `get_recent_errors` | Metrics and threshold anomaly checks via PromQL on Managed Service for Prometheus |
-| **KubernetesMCP** | `get_workload_status`, `get_rollout_history`, `get_pod_logs`, `get_events`, `delete_pod`, `restart_workload`, `scale_workload`, `rollback_workload` | Reads and acts on the demo's Deployments through the Kubernetes API, as a ServiceAccount limited to the demo namespace ([RBAC](deploy/k8s/rbac/sentinel-rbac.yaml)) |
+| **KubernetesMCP** | `get_workload_status`, `get_rollout_history`, `get_pod_logs`, `get_events`, `delete_pod`, `restart_workload`, `scale_workload`, `rollback_workload` | Reads and acts on the demo's Deployments through the Kubernetes API, as a ServiceAccount limited to the demo namespace ([RBAC](deploy/helm/sentinel/templates/rbac.yaml)) |
 | **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Simulated alerting (Slack/Email/PagerDuty) and tickets — nothing is sent externally yet; Slack is planned for v2 |
 
 ### Risk Classification

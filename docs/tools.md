@@ -108,7 +108,7 @@ Thresholds: CPU 80 %, memory 85 %, error rate 10 %, p95 latency 500 ms (the S2 S
 
 ## KubernetesMCP Server (mcp_servers/k8s_server.py)
 
-Acts through the `sentinel` ServiceAccount ([deploy/k8s/rbac](../deploy/k8s/rbac/sentinel-rbac.yaml)): get/list
+Acts through the `sentinel` ServiceAccount ([its Role](../deploy/helm/sentinel/templates/rbac.yaml)): get/list
 on pods, logs, events and ReplicaSets, patch on Deployments, delete on pods, in the demo namespace only. Locally it
 uses `SENTINEL_KUBECONFIG` (`scripts/sentinel_kubeconfig.sh`); in a pod, the mounted token. Every action waits
 up to `SENTINEL_ROLLOUT_WAIT` seconds (default 120) for the rollout and reports `success` or `in_progress`.

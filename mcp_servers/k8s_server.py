@@ -2,7 +2,7 @@
 SentinelAI — Kubernetes MCP server.
 
 Reads and changes the demo's Deployments through the Kubernetes API (ADR-0005). It works only in the target
-namespace, and its ServiceAccount can do nothing else (deploy/k8s/rbac).
+namespace, and its ServiceAccount can do nothing else (deploy/helm/sentinel/templates/rbac.yaml).
 
 Tools and risk tiers (docs/v2/ARCHITECTURE.md):
   get_workload_status, get_rollout_history, get_pod_logs, get_events   safe (read-only)

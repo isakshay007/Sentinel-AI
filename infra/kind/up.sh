@@ -17,6 +17,8 @@ fi
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/kind"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=5m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" kind
-kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/rbac" # Sentinel's ServiceAccount and Role
+# Sentinel's ServiceAccount and Role from its chart (no Argo CD on kind; the backend runs on the laptop)
+helm template sentinel "$ROOT/deploy/helm/sentinel" -n sentinel --set image.tag=local \
+  --show-only templates/serviceaccount.yaml --show-only templates/rbac.yaml | kubectl --context "$CTX" apply -f -
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
 echo "kind cluster ready. Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"

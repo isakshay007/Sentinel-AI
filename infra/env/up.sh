@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Open a GKE work window: create the cluster (one Spot node, ADR-0004); deploy Postgres and the OTel Demo.
+# Open a GKE work window: create the cluster (one Spot node, ADR-0004); deploy Postgres, the OTel Demo,
+# Chaos Mesh and Argo CD, which deploys Sentinel from main (P2-T7).
 # Every window costs credit (ADR-0003). Close it with infra/env/down.sh as soon as you are done.
 #
 #   GCP_OWNER=<project owner's Google login> infra/env/up.sh
@@ -30,8 +31,10 @@ gcloud secrets versions access latest --secret=db-password |
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/gke"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=15m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
-kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/rbac" # Sentinel's ServiceAccount and Role
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
+# Argo CD deploys Sentinel (deploy/helm/sentinel: backend, ServiceAccount, Role) from main; after the demo, whose
+# namespace holds the Role.
+"$ROOT/deploy/argocd/install.sh" "$CTX"
 
 # SLOs and burn-rate alerts (infra/env/observability.tf): Cloud Monitoring accepts an SLO only once the demo's
 # span metrics exist in Managed Prometheus, a minute or two after the collector starts exporting.

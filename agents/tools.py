@@ -27,7 +27,7 @@ _METRICS = "mcp_servers.metrics_server"
 _LOGS = "mcp_servers.logs_server"
 
 TOOLS: dict[str, Tool] = {
-    # Kubernetes (deploy/k8s/rbac limits what these can touch)
+    # Kubernetes (deploy/helm/sentinel/templates/rbac.yaml limits what these can touch)
     "get_workload_status": Tool(_K8S, SAFE),
     "get_rollout_history": Tool(_K8S, SAFE),
     "get_pod_logs": Tool(_K8S, SAFE),

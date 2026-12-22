@@ -5,6 +5,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: sentinel-backend
+  namespace: {{ .Release.Namespace }}
   labels: {{- include "sentinel.labels" . | nindent 4 }}
 spec:
   replicas: 1  # the Watcher loop runs in the process: two replicas would open every incident twice

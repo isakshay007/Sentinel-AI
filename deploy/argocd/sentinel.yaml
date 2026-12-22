@@ -1,0 +1,27 @@
+# Sentinel's backend, deployed from git (P2-T7). Argo CD renders deploy/helm/sentinel at the commit it syncs on
+# main and sets image.tag to that commit, so the pod runs the image CI built from it (.github/workflows/ci.yml,
+# publish). Until CI has pushed that image the pod waits in ImagePullBackOff and starts once it lands.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sentinel
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/isakshay007/Sentinel-AI.git
+    targetRevision: main
+    path: deploy/helm/sentinel
+    helm:
+      parameters:
+        - name: image.tag
+          value: $ARGOCD_APP_REVISION
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sentinel
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

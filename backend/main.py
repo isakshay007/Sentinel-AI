@@ -53,6 +53,18 @@ async def _expire_approvals_forever(commander: Commander) -> None:
             log.exception("Approval sweep failed")
 
 
+async def _seed_memory() -> None:
+    """Add the synthetic past incidents to an empty memory (agents/memory.py)."""
+    from agents.memory import seed
+
+    try:
+        added = await seed()
+        if added:
+            log.info("Seeded incident memory with %d past incidents", added)
+    except Exception:
+        log.warning("Seeding incident memory failed", exc_info=True)
+
+
 async def _stop(task: asyncio.Task[None] | None) -> None:
     if task is not None:
         task.cancel()
@@ -83,6 +95,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             if resumed:
                 log.info("Resumed %d incident(s) interrupted by the last restart", len(resumed))
             sweeper = spawn(_expire_approvals_forever(commander))
+            spawn(_seed_memory())
             if os.getenv("WATCHER_ENABLED", "1") == "1":
                 watcher_task = spawn(_run_watcher_forever(commander))
             else:

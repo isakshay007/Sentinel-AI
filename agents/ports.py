@@ -80,7 +80,7 @@ async def _call_mcp(server: str, tool: str, args: dict[str, Any]) -> dict[str, A
 
 
 class NoMemory:
-    """Memory before P3-T4: remembers nothing."""
+    """Remembers nothing: for runs without a database."""
 
     async def search(self, text: str, k: int = 3, kind: str | None = None) -> list[dict[str, Any]]:
         return []
@@ -108,6 +108,12 @@ class SystemClock:
         await asyncio.sleep(seconds)
 
 
+def _pg_memory() -> Memory:
+    from agents.memory import PgMemory
+
+    return PgMemory()
+
+
 def _llm(temperature: float = 0.1) -> Runnable[Any, BaseMessage]:
     from backend.llm import get_llm
 
@@ -117,7 +123,7 @@ def _llm(temperature: float = 0.1) -> Runnable[Any, BaseMessage]:
 @dataclass
 class Ports:
     tools: Tools = field(default_factory=McpTools)
-    memory: Memory = field(default_factory=NoMemory)
+    memory: Memory = field(default_factory=lambda: _pg_memory())
     notifier: Notifier = field(default_factory=EventNotifier)
     clock: Clock = field(default_factory=SystemClock)
     llm: LLMFactory | None = _llm  # None: rules only

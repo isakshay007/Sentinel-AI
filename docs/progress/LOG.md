@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T4 Memory on pgvector
+- Done: `agents/memory.py` stores postmortems and outcomes in a `memories` table (`vector(768)`, HNSW cosine)
+  with `gemini-embedding-001` embeddings via `backend/llm.py`; word-match fallback without embeddings; the
+  synthetic history moved to `agents/past_incidents.json` and is seeded on startup; tests and compose use the
+  pgvector image. ChromaDB goes with the v1 Diagnostician in T5.
+- Verified: memory tests on a real pgvector; migrations match the models; ruff, mypy clean.
+- Next: P3-T3 Triage.
+
 ## 2026-12-22 — P3-T2 Telemetry MCP server
 - Done: `mcp_servers/telemetry_server.py` (metrics, anomalies, history, logs, recent errors, service graph; async
   tools) replaces `metrics_server` and `logs_server`; the OTel collector gains the `servicegraph` connector and

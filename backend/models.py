@@ -9,8 +9,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, String, Text
+from sqlalchemy import JSON, DateTime, Float, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from backend.database import Base
 
@@ -124,3 +125,37 @@ class ExecutedAction(Base):
     result: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Vector(UserDefinedType[list[float]]):
+    """pgvector's ``vector(n)``. Values are written and read as text (``[0.1,0.2,...]``) by agents/memory.py,
+    which casts in SQL, so no pgvector client library is needed."""
+
+    cache_ok = True
+
+    def __init__(self, dim: int) -> None:
+        self.dim = dim
+
+    def get_col_spec(self, **kw: Any) -> str:
+        return f"vector({self.dim})"
+
+
+class Memory(Base):
+    """What Sentinel remembers: postmortems and outcomes of past incidents, searched by meaning (P3-T4)."""
+
+    __tablename__ = "memories"
+    __table_args__ = (
+        Index(
+            "ix_memories_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    kind: Mapped[str] = mapped_column(String, nullable=False, index=True)  # postmortem, outcome
+    service: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(768), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)

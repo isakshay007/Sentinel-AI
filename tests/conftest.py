@@ -1,6 +1,6 @@
 """Shared pytest fixtures.
 
-Database tests run against a real Postgres 16 started with Testcontainers and migrated with Alembic, so they
+Database tests run against a real Postgres 16 with pgvector, started with Testcontainers and migrated with Alembic, so they
 exercise the same schema as production. Set ``TEST_DATABASE_URL`` to reuse an existing database instead
 (it is migrated and its tables are truncated between tests, so never point it at real data).
 
@@ -31,7 +31,7 @@ def pg_url() -> Iterator[str]:
         return
     from testcontainers.community.postgres import PostgresContainer
 
-    with PostgresContainer("postgres:16-alpine", username="sentinel", password="sentinel", dbname="sentinel") as pg:
+    with PostgresContainer("pgvector/pgvector:pg16", username="sentinel", password="sentinel", dbname="sentinel") as pg:
         yield pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
 
 

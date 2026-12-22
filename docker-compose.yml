@@ -11,7 +11,7 @@
 # and set SENTINEL_GCP_PROJECT in .env. Without them the console still runs; the Watcher reports errors.
 services:
   postgres:
-    image: postgres:16
+    image: pgvector/pgvector:pg16 # Postgres 16 with pgvector (incident memory, P3-T4)
     container_name: sentinel-postgres
     environment:
       POSTGRES_USER: sentinel

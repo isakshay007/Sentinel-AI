@@ -1,5 +1,6 @@
 """The Alembic migrations and the ORM models must describe the same schema."""
 
+import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import Engine
@@ -11,6 +12,7 @@ def include_name(name: str | None, type_: str, parent_names: object) -> bool:
     return not (type_ == "table" and name is not None and name.startswith("checkpoint"))  # LangGraph's own
 
 
+@pytest.mark.filterwarnings("ignore:Did not recognize type 'vector'")  # pgvector's type; models.Vector declares it
 def test_models_match_migrations(pg_engine: Engine) -> None:
     import backend.models  # noqa: F401 - registers every table on Base.metadata
 

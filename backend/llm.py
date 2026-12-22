@@ -39,6 +39,12 @@ RETRIES = 1  # per model; then the fallback
 BUDGET_PER_INCIDENT_USD = float(os.getenv("SENTINEL_LLM_BUDGET_INCIDENT_USD", "0.05"))
 BUDGET_PER_DAY_USD = float(os.getenv("SENTINEL_LLM_BUDGET_DAY_USD", "1.00"))
 
+# Embeddings for incident memory (agents/memory.py): 768 dimensions, enough for short incident texts and a quarter
+# of the model's default size in pgvector.
+EMBED_MODEL = os.getenv("SENTINEL_EMBED_MODEL", "gemini-embedding-001")
+EMBED_LOCATION = os.getenv("SENTINEL_EMBED_LOCATION", "us-central1")
+EMBED_DIM = 768
+
 # USD per million tokens (input, output including thinking), Vertex AI standard pricing as of 2026-12-21.
 # A model missing here is still called; its cost is recorded as unknown and does not count against budgets.
 PRICES_PER_M: dict[str, tuple[float, float]] = {
@@ -189,3 +195,23 @@ def quick_prompt(prompt: str, system: str | None = None, model: str | None = Non
         messages.append(SystemMessage(content=system))
     messages.append(HumanMessage(content=prompt))
     return llm.invoke(messages).text
+
+
+async def embed(texts: list[str], query: bool = False) -> list[list[float]]:
+    """Embeddings of ``texts`` from Vertex AI (``EMBED_MODEL``), ``EMBED_DIM`` long. ``query`` marks a search
+    text rather than a stored document. Counted against the daily budget check like a chat call."""
+    if not telemetry.PROJECT:
+        raise RuntimeError("SENTINEL_GCP_PROJECT is not set: embeddings come from Vertex AI in that project")
+    _check_budget()
+    from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+    model = GoogleGenerativeAIEmbeddings(
+        model=EMBED_MODEL,
+        vertexai=True,
+        project=telemetry.PROJECT,
+        location=EMBED_LOCATION,
+        credentials=telemetry.credentials(),
+        output_dimensionality=EMBED_DIM,
+    )
+    task = "RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
+    return await model.aembed_documents(texts, task_type=task, output_dimensionality=EMBED_DIM)

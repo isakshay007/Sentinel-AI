@@ -1,0 +1,661 @@
+"""Incident Commander: runs every incident through the state machine of docs/v2/ARCHITECTURE.md.
+
+One LangGraph ``StateGraph`` whose nodes are the states. Each node calls one agent with the incident's state and
+the ``Ports`` (agents/ports.py), records what it decided, moves the incident's status and picks the next node.
+
+- **Checkpoints.** The LangGraph Postgres checkpointer stores the state after every node, under ``thread_id`` =
+  incident id. After a crash ``recover()`` continues each unfinished incident from its last node; the Executor's
+  idempotency keys make sure no action runs twice (situation 15).
+- **Pauses.** Waiting for an approval, for a service lock or for a human after an escalation is ``interrupt()``:
+  the graph stops and its state stays in Postgres until ``resume()`` brings the answer, whenever that is.
+- **Locks.** Before acting, the incident takes the lock of every service its plan changes; if another incident
+  holds one it waits in ``queued`` and is woken when the lock is released (situation 9).
+
+Nodes that have side effects and then wait are split in two (``request_approval`` / ``await_approval``,
+``escalate`` / ``await_human``, ``queue`` / ``wait_lock``): a resumed node runs again from its start, so only the
+waiting half may be re-entered.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import uuid
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, TypedDict
+
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import START, StateGraph
+from langgraph.types import Command, interrupt
+
+from agents import executor, locks, policy, rules, scribe, triage, verifier
+from agents.ports import Ports, production
+from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
+from backend.database import SessionLocal
+from backend.incident_service import ACTIVE_STATES, emit_incident_event, transition_incident_status
+from backend.models import AgentDecision, Approval, Incident
+
+logger = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 3  # Verifying → Investigating at most this many times, then Escalated
+MIN_CONFIDENCE = 0.5  # below this the Diagnostician's best guess is handed to a human
+REOPEN_MINUTES = 30  # Resolved → Triaged when the symptom returns within this window
+APPROVAL_TIMEOUT = timedelta(minutes=15)
+
+Node = Literal[
+    "triage",
+    "investigate",
+    "plan",
+    "policy_check",
+    "queue",
+    "wait_lock",
+    "request_approval",
+    "await_approval",
+    "execute",
+    "verify",
+    "resolve",
+    "postmortem",
+    "escalate",
+    "await_human",
+    "dismiss",
+    "group",
+]
+
+
+class IncidentState(TypedDict, total=False):
+    incident_id: str
+    signal: dict[str, Any]
+    run: int  # 0, then one more on every reopen
+    triage: dict[str, Any]
+    context: dict[str, Any]  # what the Diagnostician read: workload, rollout history, recent change
+    diagnosis: dict[str, Any]
+    failed: list[str]  # hypothesis categories a fix already disproved
+    plans: list[dict[str, Any]]
+    plan_index: int
+    rejected: list[int]  # plans a human refused (or let time out)
+    human_plan: bool  # the current plan was picked or approved by a human
+    decision: dict[str, Any]
+    waiting_for: str
+    approval_id: str
+    attempts: int
+    results: list[dict[str, Any]]
+    verification: dict[str, Any]
+    escalation: str
+    outcome: str
+
+
+def _config(incident_id: str) -> RunnableConfig:
+    return {"configurable": {"thread_id": incident_id}}
+
+
+# --- persistence helpers (sync SQLAlchemy, run in a thread) -------------------------------------------------
+
+
+def _create_incident(signal: Signal) -> str:
+    db = SessionLocal()
+    try:
+        inc = Incident(
+            id=str(uuid.uuid4()),
+            title=f"{signal.severity.capitalize()} anomaly on {signal.service}"
+            if signal.source != "missing_telemetry"
+            else f"Observability degraded: no telemetry from {signal.service}",
+            severity=signal.severity,
+            status="detected",
+            metadata_={"service": signal.service, "source": signal.source, "signal": signal.model_dump(mode="json")},
+        )
+        db.add(inc)
+        db.commit()
+        return inc.id
+    finally:
+        db.close()
+
+
+def _update_incident(incident_id: str, **fields: Any) -> None:
+    """Set columns (``severity``, ``root_cause``, ``title``) and merge the rest into ``metadata``."""
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        if inc is None:
+            return
+        for col in ("severity", "root_cause", "title"):
+            if col in fields:
+                setattr(inc, col, fields.pop(col))
+        if fields:
+            inc.metadata_ = {**(inc.metadata_ or {}), **fields}  # reassign: JSON columns do not track mutation
+        db.commit()
+    finally:
+        db.close()
+
+
+KINDS = {
+    "triage": "triage",
+    "diagnostician": "diagnose",
+    "strategist": "plan",
+    "policy_guard": "policy",
+    "executor": "execute",
+    "verifier": "verify",
+}
+
+
+def _decision(incident_id: str, agent: str, reasoning: Any, confidence: float | None = None) -> None:
+    kind = KINDS.get(agent, agent)
+    db = SessionLocal()
+    try:
+        db.add(
+            AgentDecision(
+                incident_id=incident_id,
+                agent_name=agent,
+                decision_type=kind,
+                reasoning=json.dumps(reasoning, default=str),
+                confidence=confidence,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def _request_approval(approval_id: str, incident_id: str, plan: Plan) -> None:
+    from backend.approval import add_approval_request
+
+    first = plan.actions[0]
+    add_approval_request(
+        incident_id=incident_id,
+        agent_name="strategist",
+        action=plan.title,
+        tool=first.tool,
+        tool_args={**first.args, "plan": plan.model_dump(mode="json")},
+        risk_level=plan.tier,
+        service=str(first.args.get("service", "")),
+        id=approval_id,
+    )
+
+
+def _overdue_approvals(now: datetime, timeout: timedelta) -> list[tuple[str, str]]:
+    db = SessionLocal()
+    try:
+        rows = db.query(Approval).filter(Approval.status == "pending").all()
+        out = []
+        for r in rows:
+            requested = r.requested_at.replace(tzinfo=UTC) if r.requested_at.tzinfo is None else r.requested_at
+            if now - requested >= timeout and r.incident_id:
+                r.status, r.decided_at, r.decided_by, r.reason = "expired", now, "system", "approval timed out"
+                out.append((r.id, r.incident_id))
+        db.commit()
+        return out
+    finally:
+        db.close()
+
+
+def _active_incidents() -> list[str]:
+    db = SessionLocal()
+    try:
+        return [i.id for i in db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).all()]
+    finally:
+        db.close()
+
+
+def _add_usage(incident_id: str, usage: dict[str, Any]) -> None:
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        if inc is None:
+            return
+        old = (inc.metadata_ or {}).get("llm") or {}
+        merged = {k: (old.get(k) or 0) + (usage.get(k) or 0) for k in ("calls", "input_tokens", "output_tokens")}
+        cost_old, cost_new = old.get("cost_usd", 0.0), usage.get("cost_usd")
+        merged["cost_usd"] = None if cost_old is None or cost_new is None else round(cost_old + cost_new, 6)
+        models = dict(old.get("models") or {})
+        for m, n in (usage.get("models") or {}).items():
+            models[m] = models.get(m, 0) + n
+        merged["models"] = models
+        inc.metadata_ = {**(inc.metadata_ or {}), "llm": merged}
+        db.commit()
+    finally:
+        db.close()
+
+
+async def _db(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+# --- the Commander ------------------------------------------------------------------------------------------
+
+
+class Commander:
+    def __init__(self, checkpointer: BaseCheckpointSaver[Any], ports: Ports | None = None) -> None:
+        self.ports = ports or production()
+        self.graph = self._build().compile(checkpointer=checkpointer)
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._running: dict[str, asyncio.Lock] = {}
+        self._waking: set[str] = set()
+
+    @classmethod
+    @asynccontextmanager
+    async def open(cls, database_url: str, ports: Ports | None = None) -> AsyncIterator[Commander]:
+        """A Commander whose checkpoints live in ``database_url`` (the app's own Postgres)."""
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        from psycopg.rows import dict_row
+        from psycopg_pool import AsyncConnectionPool
+
+        conninfo = database_url.replace("postgresql+psycopg2://", "postgresql://").replace(
+            "postgresql+psycopg://", "postgresql://"
+        )
+        kwargs = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
+        async with AsyncConnectionPool(conninfo, kwargs=kwargs, max_size=5, open=False) as pool:
+            saver = AsyncPostgresSaver(pool)  # type: ignore[arg-type]  # the pool yields dict-row connections
+            await saver.setup()
+            commander = cls(saver, ports)
+            try:
+                yield commander
+            finally:
+                await commander.idle()
+
+    # --- public API ---------------------------------------------------------------------------------------
+
+    async def start(self, signal: Signal) -> str:
+        """Open an incident for the signal and run it until it ends or waits."""
+        incident_id = await _db(_create_incident, signal)
+        logger.info("[COMMANDER] incident %s opened for %s (%s)", incident_id[:8], signal.service, signal.source)
+        await self._run(
+            incident_id,
+            {"incident_id": incident_id, "signal": signal.model_dump(mode="json"), "run": 0, "attempts": 0},
+        )
+        return incident_id
+
+    async def resume(self, incident_id: str, value: Any) -> bool:
+        """Answer the incident's pending pause (approval, lock, human). False if it is not waiting."""
+        if await self.waiting_on(incident_id) is None:
+            logger.warning("[COMMANDER] incident %s is not waiting; resume ignored", incident_id[:8])
+            return False
+        await self._run(incident_id, Command(resume=value))
+        return True
+
+    async def reopen(self, incident_id: str, signal: Signal) -> None:
+        """The symptom came back within REOPEN_MINUTES of resolution: triage again, the last fix marked ineffective
+        (situation 11)."""
+        state = (await self.graph.aget_state(_config(incident_id))).values
+        plans, idx = state.get("plans") or [], state.get("plan_index", 0)
+        last = plans[idx] if idx < len(plans) else None
+        failed = list(state.get("failed") or [])
+        diagnosis = state.get("diagnosis") or {}
+        hyps = diagnosis.get("hypotheses") or []
+        if last and last.get("hypothesis", 0) < len(hyps):
+            failed.append(hyps[last["hypothesis"]]["category"])
+        note = {"plan": last.get("title") if last else None, "reopened_at": self.ports.clock.now().isoformat()}
+        meta = (await _db(_get_meta, incident_id)) or {}
+        await _db(_update_incident, incident_id, ineffective_fixes=[*(meta.get("ineffective_fixes") or []), note])
+        await _db(emit_incident_event, incident_id, "reopened", {**note, "signal": signal.summary})
+        if last:
+            await self.ports.memory.add(
+                "outcome",
+                f"{last.get('title')} did not hold: {signal.service} {signal.summary}".strip(),
+                {"incident_id": incident_id, "service": signal.service, "effective": False},
+            )
+        await self._run(
+            incident_id,
+            {
+                "signal": signal.model_dump(mode="json"),
+                "run": int(state.get("run", 0)) + 1,
+                "attempts": 0,
+                "failed": failed,
+                "plan_index": 0,
+                "rejected": [],
+                "human_plan": False,
+                "results": [],
+                "verification": {},
+                "escalation": "",
+            },
+        )
+
+    async def waiting_on(self, incident_id: str) -> dict[str, Any] | None:
+        """The payload of the incident's pending interrupt, or None."""
+        snap = await self.graph.aget_state(_config(incident_id))
+        for intr in snap.interrupts:
+            return dict(intr.value) if isinstance(intr.value, dict) else {"value": intr.value}
+        return None
+
+    async def state(self, incident_id: str) -> dict[str, Any]:
+        return dict((await self.graph.aget_state(_config(incident_id))).values)
+
+    async def recover(self) -> list[str]:
+        """Continue every incident a crash left between two nodes (not those waiting for an answer)."""
+        resumed = []
+        for incident_id in await _db(_active_incidents):
+            snap = await self.graph.aget_state(_config(incident_id))
+            if snap.next and not snap.interrupts:
+                logger.info("[COMMANDER] recovering incident %s at %s", incident_id[:8], snap.next)
+                resumed.append(incident_id)
+                self.spawn(self._run(incident_id, None))
+        return resumed
+
+    async def expire_approvals(self, after: timedelta = APPROVAL_TIMEOUT) -> list[str]:
+        """Answer every approval older than ``after`` as timed out (situation 10)."""
+        overdue = await _db(_overdue_approvals, self.ports.clock.now(), after)
+        for approval_id, incident_id in overdue:
+            logger.info("[COMMANDER] approval %s timed out", approval_id[:8])
+            await self.resume(incident_id, {"approved": False, "timeout": True, "by": "system"})
+        return [a for a, _ in overdue]
+
+    def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def idle(self) -> None:
+        """Wait until every incident this Commander started or woke has stopped."""
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
+    # --- running -----------------------------------------------------------------------------------------
+
+    async def _run(self, incident_id: str, value: Any) -> None:
+        from backend import llm
+
+        lock = self._running.setdefault(incident_id, asyncio.Lock())
+        async with lock:
+            with llm.track() as usage:
+                try:
+                    await self.graph.ainvoke(value, _config(incident_id))
+                except Exception as exc:
+                    # The checkpoint keeps the last node; recover() or the next resume continues from there.
+                    logger.exception("[COMMANDER] incident %s stopped on an error", incident_id[:8])
+                    await _db(emit_incident_event, incident_id, "commander_error", {"error": str(exc)[:500]})
+            if usage.calls:
+                await _db(_add_usage, incident_id, usage.as_dict())
+        await self._wake()
+
+    async def _wake(self) -> None:
+        """Resume the oldest incident queued on each service whose lock is free."""
+        seen: set[str] = set()
+        for incident_id, service in await _db(locks.waiters):
+            if service in seen or incident_id in self._waking:
+                continue
+            seen.add(service)
+            if await _db(locks.holder, service) is None:
+                self._waking.add(incident_id)
+
+                async def wake(iid: str = incident_id, svc: str = service) -> None:
+                    try:
+                        await self.resume(iid, {"lock": "released", "service": svc})
+                    finally:
+                        self._waking.discard(iid)
+
+                self.spawn(wake())
+
+    async def _status(self, incident_id: str, status: str, reason: str | None = None) -> None:
+        await _db(transition_incident_status, incident_id, status, reason)
+
+    # --- graph -------------------------------------------------------------------------------------------
+
+    def _build(self) -> StateGraph[IncidentState]:
+        g: StateGraph[IncidentState] = StateGraph(IncidentState)
+
+        def add(name: Node, fn: Any, *destinations: Node) -> None:
+            g.add_node(name, fn, destinations=destinations or None)  # nodes return a Command or a state update
+
+        add("triage", self._triage, "investigate", "dismiss", "escalate", "group")
+        add("investigate", self._investigate, "plan", "escalate")
+        add("plan", self._plan, "policy_check", "escalate")
+        add("policy_check", self._policy_check, "execute", "request_approval", "queue", "escalate")
+        add("queue", self._queue, "wait_lock")
+        add("wait_lock", self._wait_lock, "policy_check")
+        add("request_approval", self._request_approval, "await_approval")
+        add("await_approval", self._await_approval, "execute", "policy_check", "escalate")
+        add("execute", self._execute, "verify", "escalate")
+        add("verify", self._verify, "resolve", "investigate", "escalate")
+        add("resolve", self._resolve, "postmortem")
+        add("postmortem", self._postmortem)
+        add("escalate", self._escalate, "await_human")
+        add("await_human", self._await_human, "policy_check", "resolve", "await_human")
+        add("dismiss", self._dismiss)
+        add("group", self._group)
+        g.add_edge(START, "triage")
+        return g
+
+    def _signal(self, s: IncidentState) -> Signal:
+        return Signal.model_validate(s["signal"])
+
+    def _root(self, s: IncidentState) -> str:
+        return str((s.get("triage") or {}).get("root_service") or s["signal"]["service"])
+
+    async def _triage(self, s: IncidentState) -> Command[Node]:
+        iid, signal = s["incident_id"], self._signal(s)
+        result = await triage.triage(signal, self.ports)
+        await self._status(iid, "triaged", result.reason)
+        await _db(_decision, iid, "triage", result.model_dump(mode="json"))
+        update: dict[str, Any] = {"triage": result.model_dump(mode="json")}
+        if result.root_service != signal.service or result.severity != signal.severity:
+            await _db(_update_incident, iid, severity=result.severity, root_service=result.root_service)
+        if result.parent_incident_id:
+            return Command(update=update, goto="group")
+        if not result.real or result.maintenance:
+            return Command(update=update, goto="dismiss")
+        if signal.source == "missing_telemetry":
+            reason = f"Observability degraded: {signal.summary or 'no telemetry from ' + signal.service}"
+            return Command(update={**update, "escalation": reason}, goto="escalate")
+        return Command(update=update, goto="investigate")
+
+    async def _gather(self, service: str, s: IncidentState) -> dict[str, Any]:
+        workload, history = await asyncio.gather(
+            self.ports.tools.call("get_workload_status", {"service": service}),
+            self.ports.tools.call("get_rollout_history", {"service": service}),
+        )
+        return {
+            "workload": workload,
+            "history": history,
+            "recent_change": (s.get("triage") or {}).get("recent_change"),
+        }
+
+    async def _investigate(self, s: IncidentState) -> Command[Node]:
+        iid, signal, root = s["incident_id"], self._signal(s), self._root(s)
+        await self._status(iid, "investigating")
+        context = await self._gather(root, s)
+        diagnosis = rules.diagnose(signal.model_copy(update={"service": root}), context, ruled_out=s.get("failed"))
+        await self._status(iid, "diagnosed")
+        top = diagnosis.top
+        await _db(_decision, iid, "diagnostician", diagnosis.model_dump(mode="json"), top.confidence if top else 0.0)
+        if top:
+            await _db(_update_incident, iid, root_cause=top.cause)
+        update = {"diagnosis": diagnosis.model_dump(mode="json"), "context": context}
+        if diagnosis.missing_data or top is None or top.confidence < MIN_CONFIDENCE:
+            ranked = "; ".join(f"{h.cause} ({h.confidence:.0%})" for h in diagnosis.hypotheses) or "none"
+            why = "missing data" if diagnosis.missing_data else "low confidence" if top else "no hypothesis left"
+            return Command(update={**update, "escalation": f"{why}; ranked hypotheses: {ranked}"}, goto="escalate")
+        return Command(update=update, goto="plan")
+
+    async def _plan(self, s: IncidentState) -> Command[Node]:
+        iid, root = s["incident_id"], self._root(s)
+        diagnosis = Diagnosis.model_validate(s["diagnosis"])
+        plans: list[Plan] = []
+        for i, h in enumerate(diagnosis.hypotheses):
+            plans += rules.plans_for(h, i, root, s.get("context"))
+            if len(plans) >= 2:
+                break
+        plans = plans[:3]
+        await _db(_decision, iid, "strategist", [p.model_dump(mode="json") for p in plans])
+        if not plans:
+            return Command(update={"plans": [], "escalation": "no plan fits the diagnosis"}, goto="escalate")
+        await self._status(iid, "planned")
+        return Command(
+            update={"plans": [p.model_dump(mode="json") for p in plans], "plan_index": 0, "rejected": []},
+            goto="policy_check",
+        )
+
+    async def _policy_check(self, s: IncidentState) -> Command[Node]:
+        iid = s["incident_id"]
+        await self._status(iid, "policy_check")
+        plan = Plan.model_validate(s["plans"][s.get("plan_index", 0)])
+        decision = policy.decide(plan, human_approved=bool(s.get("human_plan")))
+        waiting_for = ""
+        if decision.verdict in ("allow", "approve"):
+            targets = sorted({str(a.args["service"]) for a in plan.actions if a.args.get("service")})
+            busy = await _db(locks.acquire, targets, iid)
+            if busy:
+                owner = await _db(locks.holder, busy)
+                reason = f"{busy} is locked by incident {(owner or '?')[:8]}"
+                decision = PolicyDecision(verdict="queue", reasons=[reason], tier=plan.tier)
+                waiting_for = busy
+        await _db(_decision, iid, "policy_guard", decision.model_dump(mode="json"))
+        update: dict[str, Any] = {"decision": decision.model_dump(mode="json"), "waiting_for": waiting_for}
+        goto: Node = {"allow": "execute", "approve": "request_approval", "queue": "queue", "block": "escalate"}[
+            decision.verdict
+        ]  # type: ignore[assignment]  # every verdict is mapped
+        if decision.verdict == "block":
+            update["escalation"] = "Policy Guard blocked the plan: " + "; ".join(decision.reasons)
+        return Command(update=update, goto=goto)
+
+    async def _queue(self, s: IncidentState) -> Command[Node]:
+        iid, service = s["incident_id"], s.get("waiting_for", "")
+        await self._status(iid, "queued", f"waiting for the lock on {service}")
+        await _db(_update_incident, iid, waiting_for=service)
+        return Command(goto="wait_lock")
+
+    async def _wait_lock(self, s: IncidentState) -> Command[Node]:
+        interrupt({"type": "lock", "service": s.get("waiting_for", "")})
+        return Command(goto="policy_check")
+
+    async def _request_approval(self, s: IncidentState) -> Command[Node]:
+        iid = s["incident_id"]
+        idx = s.get("plan_index", 0)
+        plan = Plan.model_validate(s["plans"][idx])
+        approval_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}"))
+        await _db(_request_approval, approval_id, iid, plan)
+        await self._status(iid, "awaiting_approval", plan.title)
+        await scribe.announce(self.ports, iid, "approval", f"Approval needed ({plan.tier}): {plan.title}", plan=plan)
+        return Command(update={"approval_id": approval_id}, goto="await_approval")
+
+    async def _await_approval(self, s: IncidentState) -> Command[Node]:
+        answer = interrupt({"type": "approval", "approval_id": s.get("approval_id")})
+        answer = answer if isinstance(answer, dict) else {"approved": bool(answer)}
+        if answer.get("approved"):
+            return Command(update={"human_plan": True}, goto="execute")
+        rejected = [*(s.get("rejected") or []), s.get("plan_index", 0)]
+        remaining = [i for i in range(len(s.get("plans") or [])) if i not in rejected]
+        if remaining:
+            return Command(
+                update={"rejected": rejected, "plan_index": remaining[0], "human_plan": False}, goto="policy_check"
+            )
+        how = "timed out" if answer.get("timeout") else f"rejected by {answer.get('by', 'a human')}"
+        oncall = await self.ports.tools.call("get_on_call_engineer", {})
+        who = oncall.get("name") or oncall.get("on_call") or "the on-call engineer"
+        return Command(
+            update={"rejected": rejected, "escalation": f"Approval {how}; no other plan. Paging {who}."},
+            goto="escalate",
+        )
+
+    async def _execute(self, s: IncidentState) -> Command[Node]:
+        iid, idx = s["incident_id"], s.get("plan_index", 0)
+        await self._status(iid, "executing")
+        plan = Plan.model_validate(s["plans"][idx])
+        attempts = int(s.get("attempts", 0)) + 1
+        results = []
+        for i, action in enumerate(plan.actions):
+            key = f"{iid}/{s.get('run', 0)}/{attempts}/{idx}/{i}"
+            r = await executor.run(action, key, iid, self.ports)
+            results.append(r.model_dump(mode="json"))
+            if not r.ok:
+                break
+        await _db(_decision, iid, "executor", results, 1.0 if all(r["ok"] for r in results) else 0.0)
+        update = {"attempts": attempts, "results": results, "human_plan": False}
+        bad = next((r for r in results if not r["ok"]), None)
+        if bad:
+            err = str(bad["output"].get("error") or bad["output"])[:200]
+            return Command(update={**update, "escalation": f"{bad['tool']} failed: {err}"}, goto="escalate")
+        return Command(update=update, goto="verify")
+
+    async def _verify(self, s: IncidentState) -> Command[Node]:
+        iid, root, idx = s["incident_id"], self._root(s), s.get("plan_index", 0)
+        await self._status(iid, "verifying")
+        plan = Plan.model_validate(s["plans"][idx])
+        v = await verifier.verify(plan, self._signal(s), root, self.ports)
+        await _db(_decision, iid, "verifier", v.model_dump(mode="json"), 1.0 if v.recovered else 0.0)
+        update: dict[str, Any] = {"verification": v.model_dump(mode="json")}
+        if v.recovered:
+            return Command(update={**update, "outcome": f"{plan.title}: {v.reason}"}, goto="resolve")
+        if v.worse and plan.rollback:
+            key = f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}/undo"
+            undo = await executor.run(plan.rollback, key, iid, self.ports)
+            await _db(emit_incident_event, iid, "undo", undo.model_dump(mode="json"))
+        diagnosis = Diagnosis.model_validate(s["diagnosis"])
+        h = diagnosis.hypotheses[plan.hypothesis] if plan.hypothesis < len(diagnosis.hypotheses) else None
+        update["failed"] = [*(s.get("failed") or []), *([h.category] if h else [])]
+        if int(s.get("attempts", 0)) >= MAX_ATTEMPTS:
+            update["escalation"] = f"{MAX_ATTEMPTS} fixes tried, none worked; last: {v.reason}"
+            return Command(update=update, goto="escalate")
+        return Command(update=update, goto="investigate")
+
+    async def _resolve(self, s: IncidentState) -> Command[Node]:
+        iid = s["incident_id"]
+        await self._status(iid, "resolved", s.get("outcome"))
+        await _db(locks.release, iid)
+        await scribe.announce(self.ports, iid, "resolved", f"Resolved: {s.get('outcome') or 'fixed'}")
+        return Command(goto="postmortem")
+
+    async def _postmortem(self, s: IncidentState) -> dict[str, Any]:
+        await scribe.postmortem(self.ports, dict(s))
+        return {}
+
+    async def _escalate(self, s: IncidentState) -> Command[Node]:
+        iid = s["incident_id"]
+        reason = s.get("escalation") or "needs a human"
+        await self._status(iid, "escalated", reason)
+        await _db(locks.release, iid)
+        await _db(_update_incident, iid, escalation=reason)
+        await scribe.announce(self.ports, iid, "escalation", f"Escalated: {reason}", plans=s.get("plans") or [])
+        return Command(goto="await_human")
+
+    async def _await_human(self, s: IncidentState) -> Command[Node]:
+        answer = interrupt({"type": "escalation", "reason": s.get("escalation"), "plans": len(s.get("plans") or [])})
+        answer = answer if isinstance(answer, dict) else {}
+        action = answer.get("action")
+        if action == "plan" and isinstance(answer.get("plan"), int) and 0 <= answer["plan"] < len(s.get("plans") or []):
+            return Command(update={"plan_index": answer["plan"], "human_plan": True}, goto="policy_check")
+        if action in ("resolved", "fixed"):
+            note = answer.get("note") or f"fixed by {answer.get('by', 'a human')}"
+            return Command(update={"outcome": note}, goto="resolve")
+        return Command(goto="await_human")
+
+    async def _dismiss(self, s: IncidentState) -> dict[str, Any]:
+        iid = s["incident_id"]
+        t = TriageResult.model_validate(s["triage"])
+        await self._status(iid, "dismissed", t.reason)
+        # The label goes back to the detector (phase 4 trains on these).
+        label = "maintenance" if t.maintenance else "false_positive"
+        await _db(emit_incident_event, iid, "detector_label", {"service": s["signal"]["service"], "label": label})
+        return {"outcome": f"dismissed: {t.reason}"}
+
+    async def _group(self, s: IncidentState) -> dict[str, Any]:
+        iid = s["incident_id"]
+        parent = s["triage"]["parent_incident_id"]
+        await self._status(iid, "grouped", f"part of incident {parent[:8]}")
+        await _db(_update_incident, iid, parent_incident_id=parent)
+        return {"outcome": f"grouped under {parent}"}
+
+
+def _get_meta(incident_id: str) -> dict[str, Any] | None:
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        return dict(inc.metadata_ or {}) if inc else None
+    finally:
+        db.close()
+
+
+# --- the process-wide Commander (the backend app opens it on startup) ---------------------------------------
+
+_current: Commander | None = None
+
+
+def current() -> Commander | None:
+    return _current
+
+
+def install(commander: Commander | None) -> None:
+    global _current
+    _current = commander

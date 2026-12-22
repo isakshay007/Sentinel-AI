@@ -19,9 +19,10 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.database import SessionLocal
+from backend.incident_service import ACTIVE_STATES
 from backend.models import AgentDecision, Approval, AuditLog, Incident
 
-OPEN_STATUSES = ("open", "investigating")
+OPEN_STATUSES = ACTIVE_STATES
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EVAL_DIR = PROJECT_ROOT / "evaluation" / "results"
 

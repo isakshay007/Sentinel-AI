@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T1 Incident Commander
+- Done: `agents/commander.py` runs every incident through the ARCHITECTURE.md state machine (one LangGraph
+  graph, Postgres checkpointer, `interrupt` for approvals, locks and escalations); `service_locks` and
+  `executed_actions` (idempotency keys claimed before a tool runs); Watcher loop, approval API and app startup
+  now go through it (crash recovery on start, overdue approvals swept).
+- Verified: situations 1, 2, 9 and 15 end to end on Postgres with fake ports; 443 tests, ruff, mypy clean.
+- Next: P3-T2 Telemetry MCP server.
+
 ## 2026-12-22 — P3 start
 - Done: branch `v2/phase-3-agents`; `docs/v2/phases/phase-3.md` (one Commander graph, ports faked in tests,
   Postgres checkpointer, locks and idempotency keys, task order T1, T2, T4, T3, T5–T12).

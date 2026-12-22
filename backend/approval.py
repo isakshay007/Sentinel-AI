@@ -1,13 +1,13 @@
 """
-SentinelAI — Human-in-the-Loop Approval API
-FastAPI endpoints for approving/rejecting risky and dangerous actions.
-Approving triggers Executor to run the action, persist audit logs, and update incident status.
-Approvals persisted in PostgreSQL (#5, #11).
+SentinelAI — Human-in-the-loop API.
+
+A risky or dangerous plan pauses its incident's graph (LangGraph ``interrupt``) and leaves a row in
+``approvals``. Approving or rejecting records the decision once (a conditional update, so two clicks cannot
+both win) and resumes the graph with it; the Executor and Verifier then run inside the graph. Escalated
+incidents take a human's decision the same way.
 """
 
-import json
 import logging
-import threading
 import uuid
 from datetime import UTC, datetime
 
@@ -20,17 +20,6 @@ from backend.models import Approval as ApprovalModel
 
 router = APIRouter(prefix="/api", tags=["approvals"])
 logger = logging.getLogger(__name__)
-
-# Concurrency control (#13): per-action_id lock
-_approval_locks: dict[str, threading.Lock] = {}
-_lock_factory = threading.Lock()
-
-
-def _get_action_lock(action_id: str) -> threading.Lock:
-    with _lock_factory:
-        if action_id not in _approval_locks:
-            _approval_locks[action_id] = threading.Lock()
-        return _approval_locks[action_id]
 
 
 class ApprovalRequest(BaseModel):
@@ -191,138 +180,63 @@ def list_pending_approvals():
     }
 
 
-@router.post("/approve/{action_id}")
-@limiter.limit("30/minute")
-def approve_action(request: Request, action_id: str, decision: ApprovalDecision | None = Body(default=None)):
-    """Approve a pending action. Triggers Executor, persists audit logs, updates incident status.
-    Concurrency control (#13): per-action lock prevents double approval."""
-    logger.info("[APPROVAL] Approving action: id=%s", action_id)
+def _decide_once(action_id: str, status: str, decided_by: str, reason: str | None) -> bool:
+    """Move a pending approval to ``status``; False if it was no longer pending (someone else decided)."""
+    db = SessionLocal()
+    try:
+        n = (
+            db.query(ApprovalModel)
+            .filter(ApprovalModel.id == action_id, ApprovalModel.status == "pending")
+            .update(
+                {"status": status, "decided_at": datetime.now(UTC), "decided_by": decided_by, "reason": reason},
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+        return n == 1
+    finally:
+        db.close()
+
+
+def _commander():
+    from agents.commander import current
+
+    c = current()
+    if c is None:
+        raise HTTPException(status_code=503, detail="The Incident Commander is not running")
+    return c
+
+
+async def decide(action_id: str, approved: bool, decided_by: str, reason: str | None) -> ApprovalRequest:
+    """Record a human's answer and hand it to the waiting incident (console and Slack both come here)."""
+    commander = _commander()
     req = get_by_id(action_id)
     if not req:
         raise HTTPException(status_code=404, detail=f"Approval {action_id} not found")
-    if req.status != "pending":
-        raise HTTPException(status_code=400, detail=f"Action already {req.status}")
-
-    lock = _get_action_lock(action_id)
-    with lock:
-        req = get_by_id(action_id)
-        if not req or req.status != "pending":
-            raise HTTPException(status_code=400, detail=f"Action already {req.status if req else 'not found'}")
-
-        from agents.executor import execute_single_tool
-        from backend.database import SessionLocal
-        from backend.incident_service import (
-            emit_incident_event,
-            is_last_pending_for_incident,
-            transition_incident_status,
-        )
-        from backend.models import AgentDecision, AuditLog, Incident
-
-        incident_id = req.incident_id or ""
-
-        # Fix 11: reject execution if incident is already resolved
-        if incident_id:
-            db_check = SessionLocal()
-            try:
-                inc = db_check.query(Incident).filter(Incident.id == incident_id).first()
-                if inc and inc.status == "resolved":
-                    update_approval_status(action_id, "cancelled", "system", "Incident already resolved")
-                    return {
-                        "status": "cancelled",
-                        "action_id": action_id,
-                        "message": "Incident already resolved — action not executed",
-                        "incident_id": incident_id,
-                    }
-            finally:
-                db_check.close()
-        logger.info("[APPROVAL] Approving action: id=%s tool=%s", action_id[:12], req.tool)
-
-        # Check BEFORE changing status
-        will_resolve = incident_id and is_last_pending_for_incident(incident_id, action_id)
-
-        decided_by = decision.decided_by if decision else "human_operator"
-        reason_val = decision.reason if decision else None
-
-        # Persist status to DB
-        update_approval_status(action_id, "approved", decided_by, reason_val)
-
-    # Execute outside lock (potentially slow)
-    execution_result = None
-    incident_resolved = False
+    status = "approved" if approved else "rejected"
+    if not _decide_once(action_id, status, decided_by, reason):
+        raise HTTPException(status_code=400, detail=f"Action already {(get_by_id(action_id) or req).status}")
+    from backend import incident_service
 
     try:
-        exec_out = execute_single_tool(req.tool, req.tool_args)
-        execution_result = exec_out
-
-        result_summary = str(exec_out)[:200]
-
-        # Persist audit log
-        db = SessionLocal()
-        try:
-            from agents import tools
-
-            mcp_server = (tools.server(req.tool) or "unknown").rsplit(".", 1)[-1]
-
-            audit = AuditLog(
-                incident_id=incident_id or None,
-                agent_name="executor",
-                action="mcp_tool_call",
-                mcp_server=mcp_server,
-                tool_name=req.tool,
-                input_data=req.tool_args,
-                output_data={"summary": result_summary},
-                timestamp=datetime.now(UTC),
-            )
-            db.add(audit)
-
-            # Persist executor as AgentDecision so Agent terminal shows it (#2)
-            tool_calls_list = [{"tool": req.tool, "args": req.tool_args, "result_summary": result_summary}]
-            exec_decision = AgentDecision(
-                incident_id=incident_id or None,
-                agent_name="executor",
-                decision_type="execute",
-                reasoning=json.dumps(
-                    {
-                        "action": req.action,
-                        "tool": req.tool,
-                        "status": exec_out.get("status", "unknown"),
-                        "decided_by": decided_by,
-                    }
-                ),
-                confidence=1.0 if exec_out.get("status") == "completed" else 0.0,
-                tool_calls=tool_calls_list,
-                created_at=datetime.now(UTC),
-            )
-            db.add(exec_decision)
-
-            db.commit()
-        finally:
-            db.close()
-
-        # Resolve incident only if:
-        # - This was the last pending approval
-        # - Tool execution succeeded
-        if will_resolve and incident_id and exec_out.get("status") == "completed":
-            incident_resolved = transition_incident_status(incident_id, "resolved")
-        emit_incident_event(
-            incident_id or None, "approval", {"action_id": action_id, "status": "approved", "tool": req.tool}
+        incident_service.emit_incident_event(
+            req.incident_id, "approval", {"action_id": action_id, "status": status, "by": decided_by, "reason": reason}
         )
+    except Exception:  # the decision is recorded on the approval row; the event is the timeline's copy
+        logger.warning("Could not emit the approval event for %s", action_id, exc_info=True)
+    logger.info("[APPROVAL] %s %s by %s", action_id[:12], status, decided_by)
+    if req.incident_id:
+        answer = {"approved": approved, "by": decided_by, "reason": reason, "approval_id": action_id}
+        commander.spawn(commander.resume(req.incident_id, answer))
+    return get_by_id(action_id) or req
 
-        logger.info("[APPROVAL] Execution result: tool=%s success=%s", req.tool, exec_out.get("status", "unknown"))
-        logger.info(
-            "[DEMO] Executor ran | tool=%s | status=%s | incident_resolved=%s",
-            req.tool,
-            exec_out.get("status", "unknown"),
-            will_resolve and incident_resolved,
-        )
-        if will_resolve and incident_id and exec_out.get("status") == "completed":
-            logger.info("[APPROVAL] All approvals done for incident=%s, marking resolved", incident_id[:12])
-            logger.info("[DEMO] Incident resolved | incident_id=%s", incident_id[:12])
 
-    except Exception as e:
-        execution_result = {"error": str(e), "status": "failed"}
-        logger.exception("[APPROVAL] Execution failed: %s", e)
-
+@router.post("/approve/{action_id}")
+@limiter.limit("30/minute")
+async def approve_action(request: Request, action_id: str, decision: ApprovalDecision | None = Body(default=None)):
+    """Approve a pending plan. The incident's graph resumes and runs it (Executor, then Verifier)."""
+    decided_by = decision.decided_by if decision else "human_operator"
+    req = await decide(action_id, True, decided_by, decision.reason if decision else None)
     return {
         "status": "approved",
         "action_id": action_id,
@@ -330,48 +244,48 @@ def approve_action(request: Request, action_id: str, decision: ApprovalDecision 
         "tool": req.tool,
         "risk_level": req.risk_level,
         "decided_by": decided_by,
-        "message": ("Action approved and executed." if execution_result else "Action approved. Execution failed."),
-        "execution_result": execution_result,
-        "incident_resolved": incident_resolved,
-        "incident_id": incident_id,
+        "message": "Approved; the Incident Commander is running the plan.",
+        "incident_id": req.incident_id or "",
     }
 
 
 @router.post("/reject/{action_id}")
 @limiter.limit("30/minute")
-def reject_action(request: Request, action_id: str, decision: ApprovalDecision | None = Body(default=None)):
-    """Reject a pending action. Concurrency control (#13): per-action lock."""
-    req = get_by_id(action_id)
-    if not req:
-        raise HTTPException(status_code=404, detail=f"Approval {action_id} not found")
-    if req.status != "pending":
-        raise HTTPException(status_code=400, detail=f"Action already {req.status}")
+async def reject_action(request: Request, action_id: str, decision: ApprovalDecision | None = Body(default=None)):
+    """Reject a pending plan. The incident tries its next plan, or escalates and pages the on-call engineer."""
+    decided_by = decision.decided_by if decision else "human_operator"
+    reason_val = (decision.reason if decision else None) or "Rejected by operator"
+    req = await decide(action_id, False, decided_by, reason_val)
+    return {"status": "rejected", "action_id": action_id, "action": req.action, "reason": reason_val}
 
-    lock = _get_action_lock(action_id)
-    with lock:
-        req = get_by_id(action_id)
-        if not req or req.status != "pending":
-            raise HTTPException(status_code=400, detail=f"Action already {req.status if req else 'not found'}")
 
-        decided_by = decision.decided_by if decision else "human_operator"
-        reason_val = decision.reason if decision else "Rejected by operator"
-        update_approval_status(action_id, "rejected", decided_by, reason_val)
+class HumanDecision(BaseModel):
+    action: str  # "plan": run plans[plan]; "resolved": a human fixed it
+    plan: int | None = None
+    decided_by: str = "human_operator"
+    note: str | None = None
 
-        try:
-            from backend.incident_service import emit_incident_event
 
-            emit_incident_event(
-                req.incident_id, "approval", {"action_id": action_id, "status": "rejected", "reason": reason_val}
-            )
-        except Exception:
-            logger.warning("Could not emit rejection event for approval %s", action_id, exc_info=True)
+@router.get("/incidents/{incident_id}/waiting")
+async def incident_waiting(incident_id: str):
+    """What the incident waits for: an approval, a service lock, a human after escalation; or null."""
+    return {"incident_id": incident_id, "waiting": await _commander().waiting_on(incident_id)}
 
-    return {
-        "status": "rejected",
-        "action_id": action_id,
-        "action": req.action,
-        "reason": reason_val,
-    }
+
+@router.post("/incidents/{incident_id}/decide")
+@limiter.limit("30/minute")
+async def decide_escalation(request: Request, incident_id: str, decision: HumanDecision):
+    """A human's answer to an escalated incident: run one of its plans, or mark it fixed."""
+    commander = _commander()
+    waiting = await commander.waiting_on(incident_id)
+    if not waiting or waiting.get("type") != "escalation":
+        raise HTTPException(status_code=409, detail="The incident is not waiting for a human decision")
+    from backend.incident_service import emit_incident_event
+
+    answer = {"action": decision.action, "plan": decision.plan, "by": decision.decided_by, "note": decision.note}
+    emit_incident_event(incident_id, "human_decision", answer)
+    commander.spawn(commander.resume(incident_id, answer))
+    return {"status": "accepted", "incident_id": incident_id, **answer}
 
 
 @router.get("/approvals/history")

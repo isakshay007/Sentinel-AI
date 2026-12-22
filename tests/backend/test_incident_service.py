@@ -17,12 +17,17 @@ def make_incident(status: str = "open") -> str:
 @pytest.mark.parametrize(
     ("current", "new", "ok"),
     [
-        ("open", "investigating", True),
-        ("open", "resolved", True),
-        ("investigating", "resolved", True),
-        ("investigating", "open", False),
-        ("resolved", "open", False),
+        ("detected", "triaged", True),
+        ("detected", "resolved", False),
+        ("triaged", "dismissed", True),
+        ("policy_check", "awaiting_approval", True),
+        ("awaiting_approval", "executing", True),
+        ("verifying", "investigating", True),
+        ("resolved", "triaged", True),  # reopened
         ("resolved", "investigating", False),
+        ("dismissed", "triaged", False),
+        ("escalated", "policy_check", True),
+        ("open", "resolved", True),  # v1 rows
         ("bogus", "resolved", False),
     ],
 )
@@ -62,18 +67,20 @@ def test_resolving_cancels_pending_approvals(db) -> None:
     assert (row.status, row.decided_by) == ("cancelled", "system")
 
 
-def test_mark_investigating_only_from_open(db) -> None:
-    iid = make_incident("resolved")
-    assert svc.mark_investigating_if_open(iid) is False
+def test_reopening_clears_resolved_at(db) -> None:
+    iid = make_incident("verifying")
+    assert svc.transition_incident_status(iid, "resolved")
+    assert svc.transition_incident_status(iid, "triaged", "recurred")
+    with SessionLocal() as s:
+        inc = s.get(Incident, iid)
+        ev = s.query(IncidentEvent).order_by(IncidentEvent.created_at.desc()).first()
+    assert inc.resolved_at is None
+    assert ev.payload == {"from": "resolved", "to": "triaged", "reason": "recurred"}
 
 
-def test_last_pending_detection(db) -> None:
-    iid = make_incident()
-    a = add_approval_request(iid, "strategist", "a", "restart_service", {}, "risky", "s")
-    assert svc.is_last_pending_for_incident(iid, a.id) is True
-    b = add_approval_request(iid, "strategist", "b", "scale_service", {}, "risky", "s")
-    assert svc.is_last_pending_for_incident(iid, a.id) is False
-    assert svc.is_last_pending_for_incident(iid, b.id) is False
+def test_active_states_exclude_done_ones() -> None:
+    assert "escalated" in svc.ACTIVE_STATES and "queued" in svc.ACTIVE_STATES
+    assert not set(svc.DONE_STATES) & set(svc.ACTIVE_STATES)
 
 
 def test_emit_incident_event(db) -> None:

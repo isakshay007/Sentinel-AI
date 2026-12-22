@@ -28,7 +28,8 @@ class Incident(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     title: Mapped[str] = mapped_column(String, nullable=False)
     severity: Mapped[str | None] = mapped_column(String, nullable=True)  # low, medium, high, critical
-    status: Mapped[str] = mapped_column(String, nullable=True, default="open")  # open, investigating, resolved
+    # The states of docs/v2/ARCHITECTURE.md; backend/incident_service.py holds the transitions
+    status: Mapped[str] = mapped_column(String, nullable=True, default="detected", index=True)
     detected_at: Mapped[datetime] = mapped_column(DateTime, nullable=True, default=_now)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -99,3 +100,27 @@ class AuditLog(Base):
     input_data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True, default=dict)
     output_data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True, default=dict)
     timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=True, default=_now)
+
+
+class ServiceLock(Base):
+    """One incident at a time may act on a service (ARCHITECTURE.md, situation 9). A row is the lock."""
+
+    __tablename__ = "service_locks"
+    service: Mapped[str] = mapped_column(String, primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+
+
+class ExecutedAction(Base):
+    """Every write action, under an idempotency key, recorded before it runs: a resumed incident never runs an
+    action whose key is here again (situation 15)."""
+
+    __tablename__ = "executed_actions"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    tool: Mapped[str] = mapped_column(String, nullable=False)
+    args: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="started")  # started, done, failed
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -25,6 +25,8 @@ dependencies = [
     "google-auth>=2.40",
     "kubernetes>=33",
     "langchain-google-genai>=4",  # Gemini on Vertex AI for the agents (ADR-0006, ADR-0007)
+    "langgraph-checkpoint-postgres>=3",
+    "psycopg[binary,pool]>=3.2",
 ]
 
 [dependency-groups]

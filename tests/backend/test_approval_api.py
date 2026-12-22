@@ -1,16 +1,41 @@
-"""Human-in-the-loop approvals: the gate between a risky plan and the cluster."""
+"""Human-in-the-loop API: approvals and escalations resume the incident's graph with the human's answer."""
 
 import threading
-import time
+from typing import Any
 
 import pytest
 
+from agents import commander as commander_mod
 from backend.approval import add_approval_request, clear_approval_store, get_all, get_pending
 from backend.database import SessionLocal
-from backend.models import AgentDecision, Approval, AuditLog, Incident
+from backend.models import Approval, Incident, IncidentEvent
 
 
-def incident(status: str = "investigating") -> str:
+class FakeCommander:
+    """Records what the API hands to the graph."""
+
+    def __init__(self) -> None:
+        self.resumed: list[tuple[str, Any]] = []
+        self.waiting: dict[str, Any] | None = None
+
+    def resume(self, incident_id: str, value: Any) -> None:  # the real one is a coroutine, spawned
+        self.resumed.append((incident_id, value))
+
+    def spawn(self, _: Any) -> None:
+        pass
+
+    async def waiting_on(self, incident_id: str) -> dict[str, Any] | None:
+        return self.waiting
+
+
+@pytest.fixture
+def graph(client) -> FakeCommander:
+    fake = FakeCommander()
+    commander_mod.install(fake)  # type: ignore[arg-type]  # duck-typed stand-in
+    return fake
+
+
+def incident(status: str = "awaiting_approval") -> str:
     with SessionLocal() as s:
         inc = Incident(title="memory leak", severity="high", status=status)
         s.add(inc)
@@ -38,90 +63,51 @@ def test_list_pending(client) -> None:
     assert body["approvals"][0]["status"] == "pending"
 
 
-def test_approve_runs_executor_audits_and_resolves_incident(client, executor) -> None:
+def test_approve_records_the_decision_and_resumes_the_incident(client, graph) -> None:
     iid = incident()
     a = approval(iid)
     body = client.post(f"/api/approve/{a.id}", json={"decided_by": "akshay", "reason": "looks right"}).json()
 
-    assert body["status"] == "approved"
-    assert body["incident_resolved"] is True
-    assert executor["calls"] == [("restart_workload", {"service": "checkout"})]
+    assert body["status"] == "approved" and body["incident_id"] == iid
+    assert graph.resumed == [(iid, {"approved": True, "by": "akshay", "reason": "looks right", "approval_id": a.id})]
     with SessionLocal() as s:
         row = s.get(Approval, a.id)
         assert (row.status, row.decided_by, row.reason) == ("approved", "akshay", "looks right")
-        assert s.get(Incident, iid).status == "resolved"
-        audit = s.query(AuditLog).one()
-        assert (audit.tool_name, audit.mcp_server) == ("restart_workload", "k8s_server")
-        assert s.query(AgentDecision).one().confidence == 1.0
+        event = s.query(IncidentEvent).filter(IncidentEvent.event_type == "approval").one()
+        assert event.payload["status"] == "approved"
 
 
-def test_incident_stays_open_while_other_approvals_pend(client, executor) -> None:
-    iid = incident()
-    first, _second = approval(iid), approval(iid, tool="scale_workload")
-    body = client.post(f"/api/approve/{first.id}").json()
-    assert body["incident_resolved"] is False
-    with SessionLocal() as s:
-        assert s.get(Incident, iid).status == "investigating"
-
-
-def test_failed_execution_does_not_resolve(client, executor) -> None:
-    executor["result"] = {"status": "failed", "error": "container not found"}
+def test_reject_resumes_with_approved_false(client, graph) -> None:
     iid = incident()
     a = approval(iid)
-    body = client.post(f"/api/approve/{a.id}").json()
-    assert body["incident_resolved"] is False
-    with SessionLocal() as s:
-        assert s.get(Incident, iid).status == "investigating"
-        assert s.query(AgentDecision).one().confidence == 0.0
+    assert client.post(f"/api/reject/{a.id}", json={"reason": "too risky"}).json()["reason"] == "too risky"
+    assert graph.resumed[0][1]["approved"] is False
 
 
-def test_executor_exception_is_reported(client, executor) -> None:
-    executor["error"] = RuntimeError("mcp crashed")
+def test_without_a_commander_nothing_is_decided(client) -> None:
+    commander_mod.install(None)
     a = approval(incident())
-    body = client.post(f"/api/approve/{a.id}").json()
-    assert body["execution_result"] == {"error": "mcp crashed", "status": "failed"}
-
-
-def test_alert_tools_are_audited_against_alert_server(client, executor) -> None:
-    a = approval(None, tool="send_notification")
-    client.post(f"/api/approve/{a.id}")
-    with SessionLocal() as s:
-        assert s.query(AuditLog).one().mcp_server == "alert_server"
-
-
-def test_approval_for_resolved_incident_is_cancelled_not_executed(client, executor) -> None:
-    a = approval(incident(status="resolved"))
-    body = client.post(f"/api/approve/{a.id}").json()
-    assert body["status"] == "cancelled"
-    assert executor["calls"] == []
+    assert client.post(f"/api/approve/{a.id}").status_code == 503
+    assert get_pending()[0].id == a.id
 
 
 @pytest.mark.parametrize("verb", ["approve", "reject"])
-def test_unknown_action_is_404(client, verb) -> None:
+def test_unknown_action_is_404(client, graph, verb) -> None:
     assert client.post(f"/api/{verb}/nope").status_code == 404
 
 
 @pytest.mark.parametrize("verb", ["approve", "reject"])
-def test_decided_action_cannot_be_decided_again(client, executor, verb) -> None:
-    a = approval(None)
+def test_decided_action_cannot_be_decided_again(client, graph, verb) -> None:
+    a = approval(incident())
     client.post(f"/api/reject/{a.id}")
     resp = client.post(f"/api/{verb}/{a.id}")
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Action already rejected"
-    assert executor["calls"] == []
+    assert len(graph.resumed) == 1
 
 
-def test_concurrent_approvals_execute_once(client, executor, monkeypatch) -> None:
-    """Two operators click Approve at once: the per-action lock lets exactly one through."""
-    import backend.incident_service as svc
-
-    real = svc.is_last_pending_for_incident
-
-    def slow_check(iid, aid):
-        time.sleep(0.2)  # widen the window between the status check and the status update
-        return real(iid, aid)
-
-    monkeypatch.setattr(svc, "is_last_pending_for_incident", slow_check)
+def test_concurrent_approvals_resume_once(client, graph) -> None:
+    """Two operators click Approve at once: the conditional update lets exactly one through."""
     a = approval(incident())
     start = threading.Barrier(2)
     codes: list[int] = []
@@ -137,16 +123,16 @@ def test_concurrent_approvals_execute_once(client, executor, monkeypatch) -> Non
         t.join()
 
     assert sorted(codes) == [200, 400]
-    assert len(executor["calls"]) == 1
+    assert len(graph.resumed) == 1
 
 
-def test_reject_records_reason_and_default(client) -> None:
-    a, b = approval(None), approval(None)
-    assert client.post(f"/api/reject/{a.id}", json={"reason": "too risky"}).json()["reason"] == "too risky"
-    assert client.post(f"/api/reject/{b.id}").json()["reason"] == "Rejected by operator"
+def test_reject_default_reason(client, graph) -> None:
+    a = approval(None)
+    assert client.post(f"/api/reject/{a.id}").json()["reason"] == "Rejected by operator"
+    assert graph.resumed == []  # no incident to resume
 
 
-def test_reject_survives_event_store_failure(client, monkeypatch) -> None:
+def test_reject_survives_event_store_failure(client, graph, monkeypatch) -> None:
     def boom(*_):
         raise RuntimeError("event store down")
 
@@ -155,12 +141,26 @@ def test_reject_survives_event_store_failure(client, monkeypatch) -> None:
     assert client.post(f"/api/reject/{a.id}").json()["status"] == "rejected"
 
 
-def test_history_counts(client, executor) -> None:
+def test_history_counts(client, graph) -> None:
     a, b, _c = approval(None), approval(None), approval(None)
     client.post(f"/api/approve/{a.id}")
     client.post(f"/api/reject/{b.id}")
     body = client.get("/api/approvals/history").json()
     assert (body["total"], body["pending"], body["approved"], body["rejected"]) == (3, 1, 1, 1)
+
+
+def test_escalated_incident_takes_a_human_decision(client, graph) -> None:
+    iid = incident("escalated")
+    graph.waiting = {"type": "escalation", "reason": "low confidence"}
+    assert client.get(f"/api/incidents/{iid}/waiting").json()["waiting"]["type"] == "escalation"
+    body = client.post(f"/api/incidents/{iid}/decide", json={"action": "plan", "plan": 1, "decided_by": "akshay"})
+    assert body.json()["status"] == "accepted"
+    assert graph.resumed == [(iid, {"action": "plan", "plan": 1, "by": "akshay", "note": None})]
+
+
+def test_decision_for_an_incident_not_waiting_is_409(client, graph) -> None:
+    graph.waiting = {"type": "approval"}
+    assert client.post("/api/incidents/x/decide", json={"action": "resolved"}).status_code == 409
 
 
 def test_clear_store_pending_only_or_all(db) -> None:
@@ -181,7 +181,7 @@ def test_update_unknown_approval(db) -> None:
     assert update_approval_status("missing", "approved", "x") is False
 
 
-def test_approve_endpoint_is_rate_limited(client, executor) -> None:
+def test_approve_endpoint_is_rate_limited(client, graph) -> None:
     codes = [client.post("/api/approve/does-not-exist").status_code for _ in range(31)]
     assert codes[:30] == [404] * 30
     assert codes[30] == 429

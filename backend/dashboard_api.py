@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from backend.database import SessionLocal
+from backend.incident_service import ACTIVE_STATES
 from backend.models import AgentDecision, Approval, AuditLog, Incident, IncidentEvent
 from backend.telemetry import get_all_services_health
 
@@ -28,8 +29,8 @@ EVAL_DIR = _PROJECT_ROOT / "evaluation" / "results"
 # DASHBOARD STATS
 # =============================================================================
 
-# Status semantics: "open" = not yet resolved (includes open + investigating)
-OPEN_STATUSES = ("open", "investigating")
+# "open" in the console = every state that is not done (backend/incident_service.py)
+OPEN_STATUSES = ACTIVE_STATES
 
 
 @router.get("/dashboard/stats")

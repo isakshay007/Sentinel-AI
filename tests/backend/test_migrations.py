@@ -7,11 +7,16 @@ from sqlalchemy import Engine
 from backend.database import Base
 
 
+def include_name(name: str | None, type_: str, parent_names: object) -> bool:
+    return not (type_ == "table" and name is not None and name.startswith("checkpoint"))  # LangGraph's own
+
+
 def test_models_match_migrations(pg_engine: Engine) -> None:
     import backend.models  # noqa: F401 - registers every table on Base.metadata
 
     with pg_engine.connect() as conn:
-        diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+        ctx = MigrationContext.configure(conn, opts={"include_name": include_name})
+        diff = compare_metadata(ctx, Base.metadata)
     assert diff == [], f"models and migrations differ; add a migration: {diff}"
 
 

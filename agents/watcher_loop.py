@@ -1,417 +1,231 @@
 """
-SentinelAI — Watcher Loop
+SentinelAI — Watcher loop: the detector in front of the Incident Commander.
 
-Always-on monitoring loop. Every poll it checks each demo service: first liveness from the Kubernetes API
-(a Deployment with no available replica), then error rate, p95 latency, CPU and memory from Google Cloud
-(backend.telemetry). A confirmed anomaly runs the Watcher → Diagnostician → Strategist pipeline and registers
-any approvals. Liveness failures skip the consecutive-anomaly threshold; a service whose dependency already
-has an incident or a running pipeline is treated as a cascade.
+Every poll it checks each demo service: liveness from the Kubernetes API first (a Deployment with no available
+replica is down at once), then error rate, p95 latency, CPU, memory and restarts from Google Cloud
+(backend.telemetry). An anomaly seen on CONSECUTIVE_THRESHOLD polls in a row, a down service, or a running
+service whose telemetry has vanished for MISSING_THRESHOLD polls becomes a ``Signal``; the Commander
+(agents/commander.py) takes it from there.
+
+A service that already has an active incident raises no second one; one resolved less than REOPEN_MINUTES ago
+is reopened instead (situation 11). Which of several anomalous services is the cause is Triage's call: each
+signal lists the other services anomalous in the same poll.
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
 import os
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from backend.background import spawn
+from agents.commander import REOPEN_MINUTES, Commander
+from agents.schemas import Signal
 from backend.database import SessionLocal
+from backend.incident_service import ACTIVE_STATES
 from backend.models import Incident
-from backend.telemetry import SERVICES, check_anomalies
+from backend.telemetry import SERVICES, check_anomalies, get_all_services_health
 
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL = int(os.getenv("WATCHER_POLL_INTERVAL", "15"))  # seconds
 INITIAL_DELAY = 15  # brief wait after startup before the first poll
-STARTUP_GRACE_SECONDS = int(
-    os.getenv("WATCHER_STARTUP_GRACE", "90")
-)  # ignore liveness failures for N sec after loop start
-CONSECUTIVE_THRESHOLD = 2  # require N consecutive anomalous checks before alerting
-VERIFICATION_CHECKS = 3
-HEALTHY_RESOLVE_STREAK = 3  # consecutive healthy polls before auto-resolving
+STARTUP_GRACE_SECONDS = int(os.getenv("WATCHER_STARTUP_GRACE", "90"))  # ignore liveness for N s after start
+CONSECUTIVE_THRESHOLD = 2  # anomalous polls in a row before a signal
+MISSING_THRESHOLD = 4  # polls with no telemetry from a running service before "observability degraded"
 
 _anomaly_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
-_healthy_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
-_cooldown: dict[str, int] = {}  # service → remaining cooldown cycles
-_pipeline_running: set[str] = set()
+_missing_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
+_starting: set[str] = set()  # services whose signal is being handed to the Commander
 _last_check: str | None = None
 
-# What each demo service calls (OpenTelemetry Demo architecture). When a service it depends on already has an
-# incident or a running pipeline, its own symptoms are treated as a cascade and not investigated twice.
-DEPENDENCIES: dict[str, list[str]] = {
-    "frontend-proxy": ["frontend"],
-    "frontend": ["ad", "cart", "checkout", "currency", "product-catalog", "recommendation", "shipping"],
-    "checkout": ["cart", "currency", "email", "payment", "product-catalog", "shipping"],
-    "cart": ["valkey-cart"],
-    "recommendation": ["product-catalog"],
-    "shipping": ["quote"],
-}
-
 
 # =============================================================================
-# LIVENESS CHECKS
+# LIVENESS
 # =============================================================================
 
 
-def _down(service: str) -> dict:
+def _down(service: str) -> dict[str, Any]:
     return {
         "service": service,
-        "anomalies": [
-            {"metric": "up", "value": 0, "threshold": 1, "severity": "critical"},
-        ],
+        "anomalies": [{"metric": "up", "value": 0, "threshold": 1, "severity": "critical"}],
         "worst_severity": "critical",
         "detection_metrics": {"status": "down", "up": 0},
     }
 
 
-async def _check_service_liveness(service: str) -> dict | None:
-    """Liveness from the Kubernetes API: the Deployment has no available replica.
-
-    Metrics reach Managed Prometheus a minute or two late, and a service with no pods emits no spans, so the
-    API is the fast and direct signal. Returns an anomaly dict if the service is down, None if it is up or
-    the API cannot be read (the metric checks still run).
-    """
+async def _replicas(service: str) -> tuple[int, int] | None:
     from mcp_servers.k8s_server import replica_counts
 
     try:
-        available, _desired = await asyncio.to_thread(replica_counts, service)
+        return await asyncio.to_thread(replica_counts, service)
     except Exception as exc:
         logger.debug("[WATCHER_LOOP] %s liveness unavailable: %s", service, exc)
         return None
-    return _down(service) if available == 0 else None
+
+
+async def _check_service_liveness(service: str) -> dict[str, Any] | None:
+    """Liveness from the Kubernetes API: the Deployment wants replicas and has none available.
+
+    Metrics reach Managed Prometheus a minute or two late, and a service with no pods emits no spans, so the
+    API is the fast and direct signal. None if it is up or the API cannot be read (the metric checks still run).
+    """
+    counts = await _replicas(service)
+    return _down(service) if counts is not None and counts[0] == 0 and counts[1] > 0 else None
 
 
 # =============================================================================
-# PIPELINE RUNNER
+# INCIDENT LOOKUPS
 # =============================================================================
-
-
-async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
-    """
-    Run full pipeline (Watcher → Diagnostician → Strategist) for a service,
-    then persist results and register approvals. This mirrors the previous
-    /api/run-scenario implementation but triggered automatically.
-    """
-    from agents.diagnostician_db import persist_diagnostician_result
-    from agents.strategist import full_pipeline
-    from agents.strategist_db import persist_strategist_result
-    from agents.watcher_db import persist_watcher_result
-    from backend import llm
-    from backend.approval import add_approval_request
-    from backend.database import SessionLocal
-    from backend.incident_service import (
-        mark_investigating_if_open,
-        record_llm_usage,
-        transition_incident_status,
-    )
-    from backend.models import Incident
-
-    logger.info("WatcherLoop: starting full pipeline for service=%s", service)
-    logger.info("[DEMO] Pipeline started | service=%s | reason=%s", service, anomaly.get("worst_severity", "anomaly"))
-
-    with llm.track() as usage:
-        result = await full_pipeline(service, None, detection_context=anomaly)
-    watcher = result.get("watcher", {}) or {}
-    diag = result.get("diagnostician")
-    strat = result.get("strategist")
-
-    # Persist watcher (incident + decision + audits)
-    try:
-        persist_watcher_result(watcher, service, None)
-    except Exception as e:
-        logger.exception("WatcherLoop: failed to persist watcher result: %s", e)
-        return
-
-    incident_id_for_log = watcher.get("incident_id") or (strat.get("incident_id") if strat else None)
-    if incident_id_for_log:
-        logger.info(
-            "[DEMO] Watcher | incident_id=%s | severity=%s", incident_id_for_log[:8], watcher.get("severity", "?")
-        )
-
-    # Persist diagnostician if we got a diagnosis
-    if diag:
-        try:
-            persist_diagnostician_result(diag)
-        except Exception:
-            logger.exception("WatcherLoop: failed to persist diagnostician result")
-
-    # Persist strategist and register pending actions for approval UI
-    incident_id = watcher.get("incident_id") or (strat.get("incident_id") if strat else None)
-    if incident_id:
-        record_llm_usage(incident_id, usage.as_dict())
-        logger.info("[DEMO] LLM usage | incident_id=%s | %s", incident_id[:8], usage.as_dict())
-    pending_count = 0
-    if strat:
-        try:
-            persist_strategist_result(strat)
-        except Exception:
-            logger.exception("WatcherLoop: failed to persist strategist result")
-
-        if incident_id:
-            pending_count = len(strat.get("pending_actions", []))
-            if pending_count == 0:
-                transition_incident_status(incident_id, "resolved")
-            else:
-                mark_investigating_if_open(incident_id)
-
-        for action in strat.get("pending_actions", []):
-            add_approval_request(
-                incident_id=incident_id or "",
-                agent_name="strategist",
-                action=action.get("action", ""),
-                tool=action.get("tool", ""),
-                tool_args=action.get("tool_args", {}),
-                risk_level=action.get("risk_level", "risky"),
-                service=action.get("tool_args", {}).get("service", service),
-                id=action.get("approval_id"),
-            )
-
-    # Structured log
-    final_status = "N/A"
-    if incident_id_for_log:
-        db = SessionLocal()
-        try:
-            inc = db.query(Incident).filter(Incident.id == incident_id_for_log).first()
-            final_status = inc.status if inc else "N/A"
-        except Exception:
-            logger.exception("WatcherLoop: failed to read incident status for log")
-        finally:
-            db.close()
-
-    logger.info(
-        "WatcherLoop pipeline complete: incident_id=%s final_status=%s pending_approvals=%s",
-        incident_id_for_log,
-        final_status,
-        pending_count,
-    )
-    short_id = (incident_id_for_log or "")[:8]
-    logger.info(
-        "[DEMO] Pipeline done | incident_id=%s | status=%s | pending_approvals=%s",
-        short_id,
-        final_status,
-        pending_count,
-    )
 
 
 def get_open_incident_for_service(service: str) -> Incident | None:
-    """Return the first open/investigating incident for a given service, if any."""
+    """The newest active incident (any state that is not done) for the service."""
     db = SessionLocal()
     try:
-        rows = (
-            db.query(Incident)
-            .filter(Incident.status.in_(("open", "investigating")))
-            .order_by(Incident.detected_at.desc())
-            .all()
-        )
+        rows = db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).order_by(Incident.detected_at.desc()).all()
         for inc in rows:
             meta = inc.metadata_ or {}
-            if str(meta.get("service")) == service:
+            if service in (meta.get("service"), meta.get("root_service")):
+                db.expunge(inc)
                 return inc
     finally:
         db.close()
     return None
 
 
-async def verify_remediation(service: str, incident_id: str) -> bool:
-    """
-    Monitor a service after remediation: verified when it is healthy for VERIFICATION_CHECKS consecutive
-    polls. Replica counts are left as the approved action set them (P3's Verifier decides on scaling back).
-    """
-    healthy_count = 0
-    for _ in range(VERIFICATION_CHECKS * 2):
-        await asyncio.sleep(POLL_INTERVAL)
-        anomaly = await check_anomalies(service)
-        if anomaly is None:
-            healthy_count += 1
-            if healthy_count >= VERIFICATION_CHECKS:
-                logger.info("Remediation verified for %s incident=%s", service, incident_id)
-                return True
-        else:
-            healthy_count = 0
+def recently_resolved(service: str, now: datetime | None = None) -> Incident | None:
+    """An incident for the service resolved less than REOPEN_MINUTES ago."""
+    now = now or datetime.now(UTC)
+    since = (now - timedelta(minutes=REOPEN_MINUTES)).replace(tzinfo=None)
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(Incident)
+            .filter(Incident.status == "resolved", Incident.resolved_at.isnot(None), Incident.resolved_at >= since)
+            .order_by(Incident.resolved_at.desc())
+            .all()
+        )
+        for inc in rows:
+            if (inc.metadata_ or {}).get("service") == service:
+                db.expunge(inc)
+                return inc
+    finally:
+        db.close()
+    return None
 
-    logger.warning("%s still anomalous after remediation for incident %s", service, incident_id)
-    return False
+
+def to_signal(anomaly: dict[str, Any], related: list[str], source: str = "metrics") -> Signal:
+    worst = anomaly.get("worst_severity", "warning")
+    return Signal(
+        service=anomaly["service"],
+        source=source,  # type: ignore[arg-type]  # one of the Signal sources by construction
+        severity="critical" if worst == "critical" else "high",
+        anomalies=anomaly.get("anomalies", []),
+        metrics=anomaly.get("detection_metrics", {}),
+        summary=", ".join(f"{a['metric']}={a['value']}" for a in anomaly.get("anomalies", [])),
+        related=[s for s in related if s != anomaly["service"]],
+    )
+
+
+async def hand_over(commander: Commander, signal: Signal) -> str | None:
+    """Give the signal to the Commander unless the service already has an incident. Returns the incident id."""
+    service = signal.service
+    if service in _starting:
+        return None
+    active = await asyncio.to_thread(get_open_incident_for_service, service)
+    if active is not None:
+        return None
+    _starting.add(service)
+    try:
+        earlier = await asyncio.to_thread(recently_resolved, service)
+        if earlier is not None:
+            logger.info(
+                "[WATCHER_LOOP] %s is back within %d min: reopening %s", service, REOPEN_MINUTES, earlier.id[:8]
+            )
+            await commander.reopen(earlier.id, signal)
+            return earlier.id
+        logger.info("[WATCHER_LOOP] signal for %s (%s): %s", service, signal.source, signal.summary)
+        return await commander.start(signal)
+    finally:
+        _starting.discard(service)
 
 
 # =============================================================================
-# MAIN LOOP
+# ONE POLL
 # =============================================================================
 
 
-async def watcher_loop() -> None:
-    """
-    Always-on loop that checks each service for anomalies and triggers
-    the full agent pipeline when anomalies persist.
-    """
+async def poll(commander: Commander, in_grace: bool = False) -> list[Signal]:
+    """Check every service once and hand each confirmed signal to the Commander (in the background)."""
     global _last_check
-    _loop_start = time.monotonic()
+    _last_check = datetime.now(UTC).isoformat()
+    confirmed: list[tuple[dict[str, Any], str]] = []
+    try:
+        health = {h["service"]: h for h in await get_all_services_health()}
+    except Exception as e:
+        logger.warning("[WATCHER_LOOP] telemetry unavailable: %s", e)
+        health = {}
 
+    for service in SERVICES:
+        down = await _check_service_liveness(service)
+        if down is not None:
+            if not in_grace:
+                confirmed.append((down, "liveness"))
+            _anomaly_streak[service] = 0
+            continue
+        h = health.get(service)
+        if h is not None and h.get("status") == "unknown":
+            counts = await _replicas(service)
+            _missing_streak[service] = _missing_streak.get(service, 0) + 1 if counts and counts[0] > 0 else 0
+            if _missing_streak[service] >= MISSING_THRESHOLD:
+                confirmed.append(
+                    (
+                        {
+                            "service": service,
+                            "anomalies": [],
+                            "worst_severity": "warning",
+                            "detection_metrics": h,
+                        },
+                        "missing_telemetry",
+                    )
+                )
+            continue
+        _missing_streak[service] = 0
+        try:
+            anomaly = await check_anomalies(service)
+        except Exception as e:
+            logger.warning("[WATCHER_LOOP] check_anomalies failed for %s: %s", service, e)
+            _anomaly_streak[service] = 0
+            continue
+        if anomaly is None:
+            _anomaly_streak[service] = 0
+            continue
+        _anomaly_streak[service] = _anomaly_streak.get(service, 0) + 1
+        if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD:
+            confirmed.append((anomaly, "metrics"))
+
+    related = [a["service"] for a, _ in confirmed]
+    signals = [to_signal(a, related, source) for a, source in confirmed]
+    for sig in signals:
+        if sig.source == "missing_telemetry":
+            sig.summary = f"{sig.service} is running but has sent no metrics for {MISSING_THRESHOLD} polls"
+        commander.spawn(hand_over(commander, sig))
+    return signals
+
+
+async def watcher_loop(commander: Commander) -> None:
+    """Poll forever."""
+    started = time.monotonic()
     logger.info(
         "WatcherLoop starting with POLL_INTERVAL=%ss, services=%s, startup_grace=%ss",
         POLL_INTERVAL,
         ", ".join(SERVICES),
         STARTUP_GRACE_SECONDS,
     )
-
     await asyncio.sleep(INITIAL_DELAY)
-
     while True:
-        _last_check = datetime.now(UTC).isoformat()
-
-        for service in SERVICES:
-            # Post-pipeline cooldown — skip 1 cycle after completion
-            if _cooldown.get(service, 0) > 0:
-                _cooldown[service] -= 1
-                continue
-
-            # ------------------------------------------------------------------
-            # Liveness first: a Deployment with no available replica emits no
-            # spans, so the metric checks alone would see it late or not at all
-            # ------------------------------------------------------------------
-            liveness_fail = await _check_service_liveness(service)
-            if liveness_fail is not None:
-                # During startup grace, do not trigger pipeline (services may not be ready yet)
-                if (time.monotonic() - _loop_start) < STARTUP_GRACE_SECONDS:
-                    logger.debug(
-                        "[WATCHER_LOOP] %s health check failed — inside startup grace, skipping",
-                        service,
-                    )
-                    continue
-                logger.warning(
-                    "[WATCHER_LOOP] %s FAILED health check — treating as critical",
-                    service,
-                )
-                _healthy_streak[service] = 0
-                _anomaly_streak[service] = 0
-
-                # Still respect dedup: skip if open incident exists
-                try:
-                    if get_open_incident_for_service(service):
-                        continue
-                except Exception as e:
-                    logger.warning("[WATCHER_LOOP] DB dedup check failed for %s: %s", service, e)
-                    continue
-
-                if service not in _pipeline_running:
-                    logger.info(
-                        "[WATCHER_LOOP] TRIGGERING PIPELINE for DOWN service=%s",
-                        service,
-                    )
-                    _pipeline_running.add(service)
-
-                    # Use default args to capture current values (closure fix)
-                    async def _runner_down(svc=service, a=liveness_fail):
-                        try:
-                            await _run_full_pipeline_for_service(svc, a)
-                            logger.info("[WATCHER_LOOP] Pipeline completed for DOWN service=%s", svc)
-                        except Exception as exc:
-                            logger.error("[WATCHER_LOOP] Pipeline FAILED for %s: %s", svc, exc)
-                        finally:
-                            _pipeline_running.discard(svc)
-                            _anomaly_streak[svc] = 0
-                            _cooldown[svc] = 1
-
-                    spawn(_runner_down())
-                continue
-            # ------------------------------------------------------------------
-            # END liveness check
-            # ------------------------------------------------------------------
-
-            try:
-                anomaly = await check_anomalies(service)
-            except Exception as e:
-                logger.exception("WatcherLoop: check_anomalies failed for %s: %s", service, e)
-                _anomaly_streak[service] = 0
-                continue
-
-            if anomaly is None:
-                _anomaly_streak[service] = 0
-                _healthy_streak[service] = _healthy_streak.get(service, 0) + 1
-
-                # Auto-resolve when healthy for N consecutive polls
-                if _healthy_streak[service] >= HEALTHY_RESOLVE_STREAK:
-                    try:
-                        open_inc = get_open_incident_for_service(service)
-                        if open_inc:
-                            from backend.incident_service import transition_incident_status
-
-                            resolved = transition_incident_status(open_inc.id, "resolved")
-                            if resolved:
-                                logger.info(
-                                    "[WATCHER_LOOP] Auto-resolved incident %s for service=%s (healthy for %d polls)",
-                                    open_inc.id[:12],
-                                    service,
-                                    _healthy_streak[service],
-                                )
-                    except Exception as e:
-                        logger.warning("[WATCHER_LOOP] auto-resolve DB check failed for %s: %s", service, e)
-                continue
-
-            # Anomaly detected — reset healthy streak
-            _healthy_streak[service] = 0
-            _anomaly_streak[service] = _anomaly_streak.get(service, 0) + 1
-            logger.info(
-                "WatcherLoop: anomaly on %s, streak=%s, worst_severity=%s",
-                service,
-                _anomaly_streak[service],
-                anomaly.get("worst_severity"),
-            )
-
-            # Cascading failure deduplication
-            try:
-                if service in DEPENDENCIES:
-                    upstream_with_incidents = [
-                        dep
-                        for dep in DEPENDENCIES[service]
-                        if dep in _pipeline_running or get_open_incident_for_service(dep)
-                    ]
-                    if upstream_with_incidents:
-                        logger.info(
-                            "WatcherLoop: skipping %s — upstream %s has open incident(s) (cascading failure)",
-                            service,
-                            upstream_with_incidents,
-                        )
-                        _anomaly_streak[service] = 0
-                        continue
-
-                # Dedup — skip if open incident already exists for this service
-                if get_open_incident_for_service(service):
-                    continue
-            except Exception as e:
-                logger.warning("[WATCHER_LOOP] DB dedup check failed for %s: %s", service, e)
-                continue
-
-            if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD and service not in _pipeline_running:
-                logger.info(
-                    "[WATCHER_LOOP] TRIGGERING PIPELINE for service=%s streak=%d", service, _anomaly_streak[service]
-                )
-                _pipeline_running.add(service)
-
-                async def _runner(svc=service, a=anomaly):
-                    try:
-                        await _run_full_pipeline_for_service(svc, a)
-                        logger.info("[WATCHER_LOOP] Pipeline completed for service=%s", svc)
-                    except Exception as exc:
-                        logger.error("[WATCHER_LOOP] Pipeline FAILED for service=%s error=%s", svc, exc)
-                    finally:
-                        _pipeline_running.discard(svc)
-                        _anomaly_streak[svc] = 0
-                        _cooldown[svc] = 1
-
-                spawn(_runner())
-            elif service in _pipeline_running:
-                pass
-
+        await poll(commander, in_grace=(time.monotonic() - started) < STARTUP_GRACE_SECONDS)
         await asyncio.sleep(POLL_INTERVAL)
-
-
-__all__ = [
-    "INITIAL_DELAY",
-    "POLL_INTERVAL",
-    "SERVICES",
-    "_anomaly_streak",
-    "_cooldown",
-    "_healthy_streak",
-    "_last_check",
-    "watcher_loop",
-]

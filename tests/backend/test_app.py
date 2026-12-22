@@ -125,7 +125,8 @@ def test_lifespan_runs_watcher_restarts_it_after_crash_and_stops_it(db, monkeypa
 
     calls: list[str] = []
 
-    async def fake_watcher_loop() -> None:
+    async def fake_watcher_loop(commander) -> None:
+        assert commander is not None  # the lifespan opened the Incident Commander first
         calls.append("run")
         if len(calls) == 1:
             raise RuntimeError("prometheus unreachable")
@@ -137,6 +138,11 @@ def test_lifespan_runs_watcher_restarts_it_after_crash_and_stops_it(db, monkeypa
     monkeypatch.setenv("WATCHER_ENABLED", "1")
     monkeypatch.setattr("backend.startup.run_migrations", lambda: False)
     monkeypatch.setattr(agents.watcher_loop, "watcher_loop", fake_watcher_loop)
+
+    async def no_sweep(_commander) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(main, "_expire_approvals_forever", no_sweep)
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=no_wait, CancelledError=asyncio.CancelledError))
 
     with TestClient(main.app):

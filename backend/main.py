@@ -11,9 +11,11 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from agents.commander import Commander, install
 from backend.approval import router as approval_router
 from backend.background import spawn
 from backend.dashboard_api import router as dashboard_router
+from backend.database import DATABASE_URL
 from backend.dev_api import router as dev_router
 from backend.faults_api import router as faults_router
 from backend.limiter import limiter
@@ -26,22 +28,41 @@ logging.basicConfig(
 
 log = logging.getLogger(__name__)
 
+APPROVAL_SWEEP_SECONDS = 30
 
-async def _run_watcher_forever() -> None:
+
+async def _run_watcher_forever(commander: Commander) -> None:
     """Keep the watcher loop alive: restart it 10 s after any crash."""
     from agents.watcher_loop import watcher_loop
 
     while True:
         try:
-            await watcher_loop()
+            await watcher_loop(commander)
         except Exception as e:
             log.exception("WatcherLoop crashed: %s — restarting in 10s", e)
             await asyncio.sleep(10)
 
 
+async def _expire_approvals_forever(commander: Commander) -> None:
+    """Answer overdue approvals as timed out (situation 10)."""
+    while True:
+        await asyncio.sleep(APPROVAL_SWEEP_SECONDS)
+        try:
+            await commander.expire_approvals()
+        except Exception:
+            log.exception("Approval sweep failed")
+
+
+async def _stop(task: asyncio.Task[None] | None) -> None:
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Run migrations, start the background watcher if enabled, and stop it on shutdown."""
+    """Run migrations, open the Incident Commander, resume what a restart interrupted, start the watcher."""
     from backend.startup import run_migrations
 
     if run_migrations():
@@ -49,18 +70,27 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     else:
         log.warning("Migrations skipped or failed — tables may be missing")
 
-    watcher_task = None
-    if os.getenv("WATCHER_ENABLED", "1") == "1":
-        watcher_task = spawn(_run_watcher_forever())
-    else:
-        log.info("WatcherLoop disabled via WATCHER_ENABLED=0")
-
-    yield
-
-    if watcher_task is not None:
-        watcher_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await watcher_task
+    async with contextlib.AsyncExitStack() as stack:
+        commander: Commander | None = None
+        try:
+            commander = await stack.enter_async_context(Commander.open(os.environ.get("DATABASE_URL", DATABASE_URL)))
+        except Exception:
+            log.exception("Incident Commander unavailable (database?); approvals and the watcher are off")
+        install(commander)
+        watcher_task = sweeper = None
+        if commander is not None:
+            resumed = await commander.recover()
+            if resumed:
+                log.info("Resumed %d incident(s) interrupted by the last restart", len(resumed))
+            sweeper = spawn(_expire_approvals_forever(commander))
+            if os.getenv("WATCHER_ENABLED", "1") == "1":
+                watcher_task = spawn(_run_watcher_forever(commander))
+            else:
+                log.info("WatcherLoop disabled via WATCHER_ENABLED=0")
+        yield
+        await _stop(watcher_task)
+        await _stop(sweeper)
+        install(None)
 
 
 app = FastAPI(title="SentinelAI", version="0.1.0", lifespan=lifespan)

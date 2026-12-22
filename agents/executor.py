@@ -1,228 +1,103 @@
-"""
-SentinelAI — Executor (Direct MCP Calls)
-Executes remediation actions via MCP tool servers.
-No LLM needed — the executor is a simple dispatcher.
+"""Executor: applies a plan's actions, each exactly once.
 
-Receives delegated tasks from the Strategist via A2A protocol and executes
-them by calling the appropriate MCP server (KubernetesMCP for pod, restart, scale and rollback,
-AlertMCP for notifications/tickets).
+Every action gets an idempotency key from the Commander (incident, run, attempt, plan, position). The key is
+written to ``executed_actions`` *before* the tool runs and the result after, so an incident resumed after a
+crash finds the key and does not run the action again (situation 15). An action whose result never got
+written is reported as failed, not retried: the Commander escalates rather than risk running it twice.
 """
+
+from __future__ import annotations
 
 import asyncio
-import concurrent.futures
-import json
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
-from mcp import ClientSession
-from mcp.client.stdio import stdio_client
-from mcp.types import TextContent
+from sqlalchemy.exc import IntegrityError
 
-from agents import tools
+from agents import tools as registry
+from agents.ports import Ports
+from agents.schemas import Action, ActionResult
+from backend.database import SessionLocal
+from backend.models import AuditLog, ExecutedAction
 
 logger = logging.getLogger(__name__)
 
-# ─── MCP call helper ─────────────────────────────────────────────────────────
+
+def failed(out: dict[str, Any]) -> bool:
+    """MCP tools report failure as ``{"error": ...}`` or ``status: failed``; transport errors look the same."""
+    return bool(out.get("error")) or out.get("status") == "failed"
 
 
-def _call_mcp_sync(server_module: str, tool_name: str, args: dict) -> dict:
-    """Call an MCP tool synchronously by spawning the server as a subprocess."""
-
-    async def _call():
-        params = tools.server_params(server_module)
+def _claim(key: str, incident_id: str, action: Action) -> ExecutedAction | None:
+    """Record the key. Returns the earlier record if the key was already there."""
+    db = SessionLocal()
+    try:
+        existing = db.get(ExecutedAction, key)
+        if existing is not None:
+            db.expunge(existing)
+            return existing
+        db.add(ExecutedAction(key=key, incident_id=incident_id, tool=action.tool, args=action.args))
         try:
-            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(tool_name, args)
-                block = result.content[0]
-                return json.loads(block.text if isinstance(block, TextContent) else "")
-        except Exception as e:
-            return {"error": str(e), "tool": tool_name}
+            db.commit()
+        except IntegrityError:  # another runner claimed it between the read and the write
+            db.rollback()
+            row = db.get(ExecutedAction, key)
+            if row is not None:
+                db.expunge(row)
+            return row
+        return None
+    finally:
+        db.close()
 
+
+def _finish(key: str, incident_id: str, action: Action, ok: bool, out: dict[str, Any]) -> None:
+    db = SessionLocal()
     try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-
-    if loop and loop.is_running():
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(asyncio.run, _call()).result(timeout=30)
-    else:
-        return asyncio.run(_call())
-
-
-# ─── Single-tool executor (called by approve_action) ─────────────────────────
-
-
-def execute_single_tool(tool: str, tool_args: dict) -> dict:
-    """
-    Execute a single MCP tool.  Used when a human approves a pending action.
-    Returns dict with ``status`` ('completed' | 'failed') and ``result`` / ``error``.
-    """
-    logger.info("[EXECUTOR] Executing tool=%s args=%s", tool, tool_args)
-    server = tools.server(tool)
-    if not server:
-        logger.warning("[EXECUTOR] Unknown tool: %s", tool)
-        return {"error": f"Unknown tool: {tool}", "status": "failed"}
-    try:
-        result = _call_mcp_sync(server, tool, tool_args)
-
-        # The MCP helper turns transport failures into {"error": ...}, and tools report their own failures
-        # the same way (or with status=failed). Either way the action did not happen.
-        if result.get("error") or result.get("status") == "failed":
-            error = str(result.get("error") or "tool reported failure")
-            logger.error("[EXECUTOR] Tool=%s failed: %s", tool, error)
-            logger.info("[DEMO] Executor | tool=%s | status=failed | error=%s", tool, error[:80])
-            return {"status": "failed", "error": error, "result": result}
-
-        logger.info("[EXECUTOR] Tool=%s completed success=%s", tool, "completed")
-        logger.info("[DEMO] Executor | tool=%s | status=completed", tool)
-        return {"status": "completed", "result": result}
-    except Exception as e:
-        logger.error("[EXECUTOR] Tool=%s completed success=%s error=%s", tool, "failed", e)
-        logger.info("[DEMO] Executor | tool=%s | status=failed | error=%s", tool, str(e)[:80])
-        return {"error": str(e), "status": "failed"}
-
-
-# ─── Multi-action executor (for full-pipeline CLI / testing) ─────────────────
-
-
-def execute_actions(
-    service: str,
-    actions: list,
-    incident_type: str = "unknown",
-    root_cause: str = "Unknown",
-    severity: str = "high",
-) -> dict:
-    """
-    Execute a list of actions sequentially via direct MCP calls.
-    Each action dict should have ``tool`` and ``tool_args`` keys.
-
-    Returns a summary dict (used by the CLI and ``full_pipeline_with_execution``).
-    """
-    results = []
-    for action in actions:
-        tool = action.get("tool", "")
-        tool_args = action.get("tool_args", {})
-        out = execute_single_tool(tool, tool_args)
-        results.append({"tool": tool, **out})
-
-    return {
-        "status": "completed",
-        "incident_type": incident_type,
-        "service": service,
-        "tasks_executed": len(actions),
-        "results": results,
-        "timestamp": datetime.now(UTC).isoformat(),
-    }
-
-
-# ─── Full pipeline (Watcher → Diagnostician → Strategist → Executor) ─────────
-
-
-async def full_pipeline_with_execution(service: str, scenario: str | None = None) -> dict:
-    """Run the complete incident response pipeline including execution."""
-    from agents.strategist import full_pipeline
-
-    print("\n  Phases 1-3: Watcher → Diagnostician → Strategist...")
-    pipeline_result = await full_pipeline(service, scenario)
-
-    watcher = pipeline_result.get("watcher", {})
-    diag = pipeline_result.get("diagnostician")
-    strat = pipeline_result.get("strategist")
-
-    if not strat:
-        print("  No strategy produced. Stopping.")
-        return pipeline_result
-
-    diagnosis = diag.get("diagnosis", {}) if diag else {}
-    incident_type = diagnosis.get("root_cause_category", scenario or "unknown")
-    root_cause = diag.get("root_cause", "Unknown") if diag else "Unknown"
-    severity = watcher.get("severity", "high")
-
-    # Collect all approved (safe, auto-executed) actions
-    approved = strat.get("approved_actions", [])
-    # Pending (risky) actions would normally wait for human approval via the UI.
-    # In CLI mode we execute them directly for testing.
-    pending = strat.get("pending_actions", [])
-    all_actions = approved + pending
-
-    print(f"\n  Phase 4: Executing {len(all_actions)} actions via MCP...")
-    print(f"  Incident type: {incident_type}")
-    print(f"  Root cause: {root_cause[:80]}")
-
-    exec_result = execute_actions(
-        service=service,
-        actions=all_actions,
-        incident_type=incident_type,
-        root_cause=root_cause,
-        severity=severity,
-    )
-
-    return {
-        "watcher": watcher,
-        "diagnostician": diag,
-        "strategist": strat,
-        "executor": exec_result,
-    }
-
-
-# ─── CLI ──────────────────────────────────────────────────────────────────────
-
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="SentinelAI Executor")
-    parser.add_argument("--service", default="checkout")
-    parser.add_argument("--scenario", default="memory_leak")
-    parser.add_argument(
-        "--full-pipeline",
-        action="store_true",
-        help="Run complete Watcher → Diagnostician → Strategist → Executor",
-    )
-    args = parser.parse_args()
-
-    print(f"\n{'=' * 60}")
-    print("  SentinelAI Executor (Direct MCP)")
-    print(f"  Service: {args.service}")
-    print(f"  Scenario: {args.scenario}")
-    print(f"{'=' * 60}")
-
-    if args.full_pipeline:
-        result = asyncio.run(full_pipeline_with_execution(args.service, args.scenario))
-        exec_result = result.get("executor", {})
-    else:
-        print(f"\n  Running executor standalone for: {args.scenario}")
-        exec_result = execute_actions(
-            service=args.service,
-            actions=[
-                {
-                    "tool": "send_notification",
-                    "tool_args": {
-                        "channel": "all",
-                        "message": f"Test: {args.scenario} on {args.service}",
-                        "severity": "critical",
-                        "service": args.service,
-                    },
-                },
-                {
-                    "tool": "restart_workload",
-                    "tool_args": {
-                        "service": args.service,
-                        "reason": f"Test: remediate {args.scenario}",
-                    },
-                },
-            ],
-            incident_type=args.scenario,
-            root_cause=f"Test: simulated {args.scenario} on {args.service}",
-            severity="critical",
+        row = db.get(ExecutedAction, key)
+        if row is not None:
+            row.status = "done" if ok else "failed"
+            row.result = out
+            row.finished_at = datetime.now(UTC)
+        server = (registry.server(action.tool) or "unknown").rsplit(".", 1)[-1]
+        db.add(
+            AuditLog(
+                incident_id=incident_id,
+                agent_name="executor",
+                action="mcp_tool_call",
+                mcp_server=server,
+                tool_name=action.tool,
+                input_data={**action.args, "idempotency_key": key},
+                output_data={"ok": ok, "summary": str(out)[:500]},
+            )
         )
+        db.commit()
+    finally:
+        db.close()
 
-    print(f"\n{'─' * 60}")
-    print("  EXECUTION RESULT")
-    print(f"{'─' * 60}")
-    print(f"  Status:         {exec_result.get('status', 'N/A')}")
-    print(f"  Tasks Executed: {exec_result.get('tasks_executed', 0)}")
-    for r in exec_result.get("results", []):
-        print(f"    - {r.get('tool', '?')}: {r.get('status', '?')}")
-    print()
+
+async def run(action: Action, key: str, incident_id: str, ports: Ports) -> ActionResult:
+    """Run one action under its idempotency key."""
+    earlier = await asyncio.to_thread(_claim, key, incident_id, action)
+    if earlier is not None:
+        if earlier.status == "started":
+            lost = {"error": "interrupted before its result was recorded; not run again", "key": key}
+            logger.warning("[EXECUTOR] %s %s has no recorded result; not running it twice", action.tool, key)
+            return ActionResult(tool=action.tool, args=action.args, ok=False, output=lost, key=key, replayed=True)
+        logger.info("[EXECUTOR] %s %s already ran; reusing its result", action.tool, key)
+        return ActionResult(
+            tool=action.tool,
+            args=action.args,
+            ok=earlier.status == "done",
+            output=earlier.result or {},
+            key=key,
+            replayed=True,
+        )
+    if registry.tier(action.tool) is None:
+        out: dict[str, Any] = {"error": f"{action.tool} is not in the tool registry; refused"}
+    else:
+        out = await ports.tools.call(action.tool, action.args)
+    ok = not failed(out)
+    await asyncio.to_thread(_finish, key, incident_id, action, ok, out)
+    logger.info("[EXECUTOR] %s %s ok=%s", action.tool, action.args.get("service", ""), ok)
+    return ActionResult(tool=action.tool, args=action.args, ok=ok, output=out, key=key)

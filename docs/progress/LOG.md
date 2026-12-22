@@ -2,6 +2,11 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3 start
+- Done: branch `v2/phase-3-agents`; `docs/v2/phases/phase-3.md` (one Commander graph, ports faked in tests,
+  Postgres checkpointer, locks and idempotency keys, task order T1, T2, T4, T3, T5–T12).
+- Next: P3-T1 Incident Commander.
+
 ## 2026-12-22 — P2-T9 Rebuild runbook; Phase 2 closed
 - Done: `docs/runbooks/rebuild.md`; Argo CD tracks branch `deploy`, which CI moves only after publishing the
   images; AppProject `sentinel` (two namespaces, no cluster-scoped kinds, the chart's kinds only); unused

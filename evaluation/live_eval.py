@@ -13,7 +13,7 @@ Flow:
   5. Poll for resolution
   6. Recover the fault + wait for stabilisation
   7. Collect timing metrics
-  8. Generate Groq LLM markdown report
+  8. Generate the markdown report with the agents' LLM
   9. Save latest_eval.json + latest_report.md
 
 The fault runs with your kube context, never Sentinel's ServiceAccount (which cannot create chaos experiments
@@ -105,11 +105,14 @@ for _s in LIVE_SCENARIOS:
     _s["target"] = catalog.get(_s["fault"]).target
 
 # --- Timeouts & polling ------------------------------------------------------
-DETECTION_TIMEOUT = 300  # seconds to wait for incident detection (flag and rollout faults take minutes)
+DETECTION_TIMEOUT = 420  # seconds: Google Cloud metrics arrive about once a minute and lag 1-2 more; the
+# Watcher wants 2 bad polls 30 s apart; flag and rollout faults take a minute or two to apply
 DIAGNOSIS_TIMEOUT = 120  # seconds to wait for diagnosis decision
 RESOLUTION_TIMEOUT = 180  # seconds to wait for incident resolution
 APPROVAL_POLL_INTERVAL = 5  # seconds between approval checks
 STABILISE_WAIT = 45  # seconds to wait between scenarios
+QUIET_TIMEOUT = 600  # seconds to wait for every incident to close and every service to be healthy before the
+# next fault: an incident still open upstream makes the Watcher treat the next fault's symptoms as a cascade
 POLL_INTERVAL = 5  # general polling interval
 
 
@@ -188,6 +191,15 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
 
     t_start = time.time()
 
+    # Incidents open before the fault (an earlier scenario's cascade, say) must not count as detecting it
+    known = _existing_incidents()
+    if known is None:
+        result["errors"].append("Backend did not list its incidents before the fault")
+        logger.error("[%s] Cannot read existing incidents; not injecting", name)
+        return result
+    before = known
+    injected_at = datetime.now(UTC).replace(tzinfo=None)  # the backend stores naive UTC
+
     # -- Step 1: Inject fault -------------------------------------------------
     logger.info("[%s] Injecting %s (%s) on %s", name, fault.id, fault.mechanism, target)
     try:
@@ -209,7 +221,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         incidents = api_get("/api/incidents")
         for inc in incidents.get("incidents", []):
             meta = inc.get("metadata") or {}
-            if meta.get("service") in scenario["services"]:
+            if inc["id"] not in before and meta.get("service") in scenario["services"] and _after(inc, injected_at):
                 incident_id = inc["id"]
                 break
         if incident_id:
@@ -382,10 +394,60 @@ def _recover(fault: catalog.Fault, kubectl: runner.Kubectl, scenario_name: str) 
         logger.warning("[%s] Recover %s failed: %s", scenario_name, fault.id, e)
 
 
-def _wait_for_stabilisation(seconds: int):
-    """Wait for services to stabilise between scenarios."""
+def _existing_incidents(attempts: int = 5) -> set[str] | None:
+    """Ids of the incidents already there; None if the backend never answers (an empty set would let an old
+    incident count as this fault's detection)."""
+    for i in range(attempts):
+        reply = api_get("/api/incidents")
+        if "error" not in reply:
+            return {inc["id"] for inc in reply.get("incidents", [])}
+        logger.warning("Listing incidents failed (%s); retrying", reply["error"])
+        time.sleep(5 * (i + 1))
+    return None
+
+
+def _after(incident: dict, moment: datetime) -> bool:
+    """Whether the incident was detected after ``moment`` (both naive UTC)."""
+    try:
+        return datetime.fromisoformat(incident["detected_at"]) >= moment
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _not_quiet() -> list[str]:
+    """Services with an open incident or not reporting healthy."""
+    incidents = api_get("/api/incidents").get("incidents", [])
+    busy = {
+        inc.get("metadata", {}).get("service", "?")
+        for inc in incidents
+        if inc.get("status") in ("open", "investigating")
+    }
+    services = api_get("/api/services/health").get("services", [])
+    busy |= {s["name"] for s in services if s.get("status") in ("warning", "critical", "down")}
+    return sorted(busy)
+
+
+def _wait_for_stabilisation(seconds: int, quiet_timeout: int = QUIET_TIMEOUT) -> bool:
+    """
+    Wait for services to stabilise between scenarios: a fixed pause, then until no incident is open and every
+    service reports healthy on two checks in a row. A fault's after-effects (a cart still failing after the
+    cache is back) would otherwise open incidents that hide the next fault as a cascade.
+    """
     logger.info("Waiting %ds for services to stabilise...", seconds)
     time.sleep(seconds)
+    deadline = time.time() + quiet_timeout
+    quiet_checks = 0
+    busy: list[str] = []
+    while quiet_checks < 2 and time.time() < deadline:
+        busy = _not_quiet()
+        quiet_checks = 0 if busy else quiet_checks + 1
+        if busy:
+            logger.info("Waiting for %s to recover", busy)
+        if quiet_checks < 2:
+            time.sleep(30)
+    if quiet_checks < 2:
+        logger.warning("Starting the next scenario with %s not recovered", busy)
+    return quiet_checks >= 2
 
 
 # =============================================================================
@@ -394,21 +456,13 @@ def _wait_for_stabilisation(seconds: int):
 
 
 def generate_llm_report(results: list[dict], overall: dict) -> str:
-    """Use Groq LLM to generate a human-readable markdown evaluation report."""
+    """Ask the agents' LLM (Gemini on Vertex AI) for a human-readable markdown evaluation report."""
     try:
         from langchain_core.messages import HumanMessage
-        from langchain_groq import ChatGroq
 
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
-            logger.warning("GROQ_API_KEY not set - generating template report instead")
-            return _template_report(results, overall)
+        from backend.llm import get_llm
 
-        llm = ChatGroq(
-            model="llama-3.1-8b-instant",
-            temperature=0.3,
-            api_key=api_key,
-        )
+        llm = get_llm(temperature=0.3)
 
         prompt = f"""You are an AI evaluation analyst for SentinelAI, a multi-agent DevOps incident response system.
 
@@ -464,11 +518,17 @@ Write the report in this format:
 """
 
         response = llm.invoke([HumanMessage(content=prompt)])
-        return response.content
+        return response.text
 
     except Exception as e:
         logger.warning("LLM report generation failed: %s - using template", e)
         return _template_report(results, overall)
+
+
+def llm_model() -> str:
+    from backend.llm import MODEL
+
+    return MODEL
 
 
 def _template_report(results: list[dict], overall: dict) -> str:
@@ -570,7 +630,9 @@ def score_scenario(result: dict) -> float:
 
 def main():
     parser = argparse.ArgumentParser(description="SentinelAI Live Evaluation Pipeline")
-    parser.add_argument("--scenario", default=None, help="Run a specific scenario (e.g. memory_leak)")
+    parser.add_argument(
+        "--scenario", default=None, help="Run some scenarios, comma-separated (e.g. memory_leak,cpu_spike)"
+    )
     parser.add_argument("--api-base", default=None, help="Backend API base URL (default: http://localhost:8000)")
     parser.add_argument(
         "--context",
@@ -588,8 +650,9 @@ def main():
 
     # Select scenarios
     if args.scenario:
-        scenarios = [s for s in LIVE_SCENARIOS if s["name"] == args.scenario]
-        if not scenarios:
+        names = args.scenario.split(",")
+        scenarios = [s for s in LIVE_SCENARIOS if s["name"] in names]
+        if len(scenarios) != len(set(names)):
             logger.error("Unknown scenario: %s (available: %s)", args.scenario, [s["name"] for s in LIVE_SCENARIOS])
             sys.exit(1)
     else:
@@ -643,7 +706,7 @@ def main():
         "timestamp": datetime.now(UTC).isoformat(),
         "scenarios_run": len(all_results),
         "overall_score": round(overall_score, 3),
-        "model": "groq/llama-3.1-8b-instant",
+        "model": f"vertex/{llm_model()}",
         "scenarios": all_results,
     }
 

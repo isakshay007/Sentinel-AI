@@ -212,7 +212,7 @@ async def test_check_anomalies_error_resets_streak(loop):
 
 async def test_pipeline_failure_still_releases_service(loop):
     loop.anomalies = lambda svc, n: ANOMALY
-    loop.pipeline_error = RuntimeError("groq down")
+    loop.pipeline_error = RuntimeError("llm down")
     await loop.run(cycles=2)
     assert len(loop.pipeline_runs) == 1
     assert watcher_loop._pipeline_running == set()

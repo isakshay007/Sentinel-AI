@@ -4,7 +4,6 @@ import json
 import uuid
 
 import pytest
-from langchain_groq import ChatGroq
 from mcp.types import ImageContent, TextContent
 
 from agents import watcher
@@ -80,22 +79,6 @@ INCIDENT_REPLY = {
 
 
 # ── LLM factory ────────────────────────────────────────────────────────────────
-
-
-def test_get_groq_llm_requires_api_key(monkeypatch):
-    monkeypatch.setattr(watcher, "load_dotenv", lambda **_: None)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="GROQ_API_KEY is not set"):
-        watcher.get_groq_llm()
-
-
-def test_get_groq_llm_builds_chatgroq_without_calling_it(monkeypatch):
-    monkeypatch.setattr(watcher, "load_dotenv", lambda **_: None)
-    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
-    llm = watcher.get_groq_llm(temperature=0.3)
-    assert isinstance(llm, ChatGroq)
-    assert llm.temperature == 0.3
-    assert llm.model_name == "llama-3.1-8b-instant"
 
 
 # ── Real MCPToolCaller with a fake transport ──────────────────────────────────
@@ -294,7 +277,7 @@ async def test_analyze_caps_logs_in_prompt_at_ten(fake_llm):
 
 @pytest.mark.parametrize(
     "reply",
-    ["I think there is an incident.", "```json\n{not json}\n```", RuntimeError("groq 503")],
+    ["I think there is an incident.", "```json\n{not json}\n```", RuntimeError("llm 503")],
     ids=["prose", "broken-json", "llm-raises"],
 )
 async def test_analyze_falls_back_to_rules_on_bad_llm_output(fake_llm, reply):

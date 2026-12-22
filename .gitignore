@@ -41,3 +41,6 @@ htmlcov/
 !*.tfvars.example
 infra/bootstrap/.build/
 infra/**/tfplan
+
+# scripts/mcp_smoke.py output
+tests/results/

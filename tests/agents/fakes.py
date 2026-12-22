@@ -1,4 +1,4 @@
-"""Scripted stand-ins for the Groq LLM and the MCP tool caller used by the agent tests."""
+"""Scripted stand-ins for the LLM and the MCP tool caller used by the agent tests."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ LLMReply = str | dict | list | BaseException
 
 
 class FakeLLM:
-    """Stands in for ChatGroq. Replies are consumed in order; the last one repeats once the script runs out.
+    """Stands in for the chat model from backend/llm.py. Replies are consumed in order; the last one repeats once the script runs out.
 
-    A ``dict``/``list`` reply is sent as JSON text, a ``str`` as-is, and an exception is raised from ``invoke``.
+    A ``dict``/``list`` reply is sent as JSON text, a ``str`` as-is, and an exception is raised from ``invoke``/``ainvoke``.
     """
 
     def __init__(self, replies: list[LLMReply]) -> None:
@@ -36,6 +36,9 @@ class FakeLLM:
         if isinstance(reply, dict | list):
             reply = json.dumps(reply)
         return AIMessage(content=reply)
+
+    async def ainvoke(self, messages: list[Any]) -> AIMessage:
+        return self.invoke(messages)
 
 
 ToolReply = dict | Callable[[dict], dict] | BaseException

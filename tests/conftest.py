@@ -18,7 +18,6 @@ import pytest
 from sqlalchemy import Engine, create_engine, text
 
 # Never call a real model or start the watcher from tests.
-os.environ.setdefault("GROQ_API_KEY", "test-key-not-used")
 os.environ["WATCHER_ENABLED"] = "0"
 
 ROOT = Path(__file__).resolve().parent.parent

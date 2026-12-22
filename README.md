@@ -4,7 +4,7 @@
 <img src="https://img.shields.io/badge/LangGraph-1.3-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white" />
 <img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
 <img src="https://img.shields.io/badge/Kubernetes-GKE-326CE5?style=for-the-badge&logo=kubernetes&logoColor=white" />
-<img src="https://img.shields.io/badge/Groq-llama3.1-03A9F4?style=for-the-badge" />
+<img src="https://img.shields.io/badge/Gemini-Vertex_AI-4285F4?style=for-the-badge" />
 </p>
 <p align="center">
   <a href="https://github.com/isakshay007/Sentinel-AI/actions/workflows/ci.yml"><img src="https://github.com/isakshay007/Sentinel-AI/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -194,7 +194,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 
 | Layer | Technologies |
 |-------|-------------|
-| **Agents** | LangGraph, LangChain Core, Groq (Llama 3.1) |
+| **Agents** | LangGraph, LangChain Core, Gemini 3.5 Flash-Lite on Vertex AI (`backend/llm.py`, ADR-0006) |
 | **Backend** | Python 3.11, uv, FastAPI, SQLAlchemy 2 (typed models), Alembic, PostgreSQL |
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
 | **RAG** | ChromaDB |
@@ -212,7 +212,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 ### Prerequisites
 
 - Docker, [uv](https://docs.astral.sh/uv/), Node.js, kubectl, Helm
-- Groq API key ([console.groq.com](https://console.groq.com))
+- A Google Cloud project with Vertex AI enabled (`infra/env` enables it) and a gcloud login; no LLM API key
 - A cluster running the demo: [kind](https://kind.sigs.k8s.io/) locally, or a GKE work window ([infra/README.md](infra/README.md))
 
 ### 1. Configure
@@ -221,7 +221,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 git clone https://github.com/isakshay007/Sentinel-AI.git
 cd Sentinel-AI
 cp .env.example .env
-# Set GROQ_API_KEY, and SENTINEL_GCP_PROJECT for telemetry on GKE
+# Set SENTINEL_GCP_PROJECT: telemetry and the agents' LLM (Gemini on Vertex AI) both use that project
 ```
 
 ### 2. Start the target system

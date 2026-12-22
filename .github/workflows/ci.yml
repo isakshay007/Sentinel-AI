@@ -101,4 +101,4 @@ jobs:
         run: docker build -f docker/Dockerfile.backend -t sentinel-backend:ci .
 
       - name: Smoke test
-        run: docker run --rm -e GROQ_API_KEY=unused sentinel-backend:ci python -c "import backend.main"
+        run: docker run --rm sentinel-backend:ci python -c "import backend.main, backend.llm"

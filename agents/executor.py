@@ -12,10 +12,9 @@ import asyncio
 import concurrent.futures
 import json
 import logging
-import sys
 from datetime import UTC, datetime
 
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
@@ -30,10 +29,7 @@ def _call_mcp_sync(server_module: str, tool_name: str, args: dict) -> dict:
     """Call an MCP tool synchronously by spawning the server as a subprocess."""
 
     async def _call():
-        params = StdioServerParameters(
-            command=sys.executable,
-            args=["-m", server_module],
-        )
+        params = tools.server_params(server_module)
         try:
             async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
                 await session.initialize()

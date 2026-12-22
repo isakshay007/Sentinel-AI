@@ -33,7 +33,6 @@ services:
     depends_on:
       - postgres
     environment:
-      GROQ_API_KEY: ${GROQ_API_KEY}
       DATABASE_URL: postgresql://sentinel:sentinel@postgres:5432/sentinelai
       GOOGLE_APPLICATION_CREDENTIALS: /run/sentinel/adc.json
       SENTINEL_KUBECONFIG: /run/sentinel/kubeconfig

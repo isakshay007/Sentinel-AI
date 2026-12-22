@@ -2,6 +2,23 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T5 Sentinel on Kubernetes
+- Done: `backend/telemetry.py` (Managed Prometheus and Cloud Logging), `mcp_servers/k8s_server.py` with a
+  ServiceAccount scoped to `otel-demo`, the agents on the Kubernetes tools, the v1 stack deleted (`services/`,
+  `monitoring/`, Docker SDK, Redis, `/chaos/*`), the console's fault dialog and the live eval on `faults/`.
+  Agents call Gemini on Vertex AI (ADR-0006): Groq retired the model they used.
+- Verified on GKE: all five v1 scenarios and a bad deploy detected (2–6 min), diagnosed correctly and
+  remediated with `evaluation/live_eval.py`; RBAC denies the token anything outside `otel-demo`; 469 tests,
+  coverage 75 %.
+- Fixed on the way: the Kubernetes MCP server had fallen back to the operator's admin kubeconfig (servers
+  started without the caller's environment); synchronous LLM calls froze the backend for 20–25 s each; CPU %
+  against a missing limit; restarts missed between 60 s samples; tokens expiring mid-run; Chaos Mesh
+  finalizers hanging recovery; an eval that counted old incidents and ran faults into each other's
+  after-effects. Details in `docs/v2/tasks/P2-T5.md`.
+- Open (Phase 3): the Strategist over-plans (scales next to rollbacks; once rolled back a probe); the cascade
+  rule can hide a real downstream fault; eval scores still use v1's 2-minute detection curve.
+- Next: P2-T6 LiteLLM with the Claude fallback.
+
 ## 2026-12-21 — Window reaper (cost guard addition)
 - Done: `infra/window_reaper/` and `infra/bootstrap/window_reaper.tf`: Cloud Scheduler ticks every 30 minutes;
   the function deletes a GKE cluster older than 10 hours, then leftover volume disks and window alert

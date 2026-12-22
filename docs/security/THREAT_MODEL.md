@@ -21,7 +21,7 @@ it protects, where the trust boundaries are, the threats at each, what exists to
 ```
  browser (console) ──HTTP──▶ FastAPI backend ──▶ Postgres (state, audit)
                                   │
-                                  ├─▶ agents (LangGraph) ──▶ LLM provider (Groq)
+                                  ├─▶ agents (LangGraph) ──▶ LLM (Gemini on Vertex AI, same project)
                                   │        │
                                   │        └─stdio─▶ MCP servers ──▶ Cloud Logging, Managed Prometheus (read)
                                   │                              └─▶ Kubernetes API as `sentinel` SA (otel-demo only)

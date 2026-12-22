@@ -5,7 +5,6 @@ import json
 import uuid
 
 import pytest
-from langchain_groq import ChatGroq
 from mcp.types import TextContent
 
 from agents import strategist
@@ -68,19 +67,6 @@ LLM_PLANS = {
     "recommended_plan": "B",
     "reasoning": "balanced",
 }
-
-
-def test_get_groq_llm_requires_api_key(monkeypatch):
-    monkeypatch.setattr(strategist, "load_dotenv", lambda **_: None)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
-        strategist.get_groq_llm()
-
-
-def test_get_groq_llm_returns_chatgroq(monkeypatch):
-    monkeypatch.setattr(strategist, "load_dotenv", lambda **_: None)
-    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
-    assert isinstance(strategist.get_groq_llm(), ChatGroq)
 
 
 async def test_mcp_tool_caller_success_and_failure(monkeypatch):
@@ -390,7 +376,7 @@ async def test_create_pending_tasks_parks_risky_actions_for_approval():
 
 
 async def test_run_strategist_never_executes_risky_actions(fake_llm, fake_mcp):
-    fake_llm(strategist, RuntimeError("groq down"))  # fallback plans
+    fake_llm(strategist, RuntimeError("llm down"))  # fallback plans
     mcp = fake_mcp(strategist, {"scale_workload": {"status": "success"}})
 
     result = await strategist.run_strategist(

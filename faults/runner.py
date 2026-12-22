@@ -47,7 +47,9 @@ def inject(fault: Fault, kubectl: Kubectl) -> None:
 
 def recover(fault: Fault, kubectl: Kubectl) -> None:
     if fault.mechanism == "chaos":
-        kubectl("delete", "-f", str(fault.manifest_path), "--ignore-not-found")
+        # Bounded: Chaos Mesh holds the experiment (finalizer) until it has restored every pod it touched, and
+        # waits forever if one was replaced meanwhile (e.g. Sentinel rolled the workload back)
+        kubectl("delete", "-f", str(fault.manifest_path), "--ignore-not-found", "--timeout=120s")
     elif fault.mechanism == "flag":
         _set_flag(kubectl, _require(fault.flag, fault), "off")
     else:

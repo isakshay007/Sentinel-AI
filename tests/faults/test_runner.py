@@ -62,7 +62,7 @@ def test_chaos_inject_and_recover() -> None:
     inject(fault, kubectl(rec))
     recover(fault, kubectl(rec))
     assert rec.calls[0][5:] == ["apply", "-f", str(fault.manifest_path)]
-    assert rec.calls[1][5:] == ["delete", "-f", str(fault.manifest_path), "--ignore-not-found"]
+    assert rec.calls[1][5:] == ["delete", "-f", str(fault.manifest_path), "--ignore-not-found", "--timeout=120s"]
 
 
 def test_flag_inject_switches_variant_without_restarting_flagd() -> None:

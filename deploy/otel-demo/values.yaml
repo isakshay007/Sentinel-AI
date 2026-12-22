@@ -53,6 +53,10 @@ components:
     resources: { requests: { cpu: 100m, memory: 200Mi }, limits: { memory: 400Mi } }
   payment:
     resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 140Mi } }
+    # The chart sets no probes. Without one, a pod whose process stops serving (payment-down swaps it for
+    # `pause`) stays Ready, and Kubernetes reports the service available. Readiness is what Sentinel's
+    # liveness check reads (available replicas).
+    readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 5, failureThreshold: 2 }
   product-catalog:
     initContainers: # copied from the chart, plus requests (Autopilot bills unset ones at 0.5 vCPU / 2 GiB)
       - name: wait-for-astronomy-db
@@ -94,6 +98,7 @@ components:
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 100Mi } }
   valkey-cart:
     resources: { requests: { cpu: 50m, memory: 20Mi }, limits: { memory: 20Mi } }
+    readinessProbe: { tcpSocket: { port: 6379 }, periodSeconds: 5, failureThreshold: 2 } # see payment
 
 jaeger: { enabled: false }
 prometheus: { enabled: false }

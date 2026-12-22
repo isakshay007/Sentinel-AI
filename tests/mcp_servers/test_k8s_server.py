@@ -211,6 +211,20 @@ def test_a_restart_after_a_bad_deploy_keeps_it_recent(cluster) -> None:
     assert out["recent_deploy"] is True
 
 
+def test_a_deploy_that_reuses_an_old_replica_set_counts_from_its_pods(cluster) -> None:
+    # The same bad spec deployed again: Kubernetes reuses its 2-hour-old ReplicaSet, the pods are new.
+    cluster.deployments["checkout"] = deployment(revision=3)
+    cluster.replica_sets = [replica_set(1, "checkout:v1", 600), replica_set(3, "checkout:v2", 120)]
+    fresh = pod("checkout-new")
+    fresh.metadata.labels = {**LABELS, "pod-template-hash": "h3"}
+    fresh.metadata.creation_timestamp = NOW - timedelta(minutes=4)
+    cluster.pods = [fresh]
+    assert call(ks.get_rollout_history, "checkout")["recent_deploy"] is True
+
+    fresh.metadata.creation_timestamp = NOW - timedelta(minutes=90)
+    assert call(ks.get_rollout_history, "checkout")["recent_deploy"] is False
+
+
 def test_rollout_history_ignores_other_owners_and_old_deploys(cluster) -> None:
     cluster.replica_sets = [replica_set(2, "checkout:v2", 120), replica_set(7, "other:v7", 1, owner="other-uid")]
     out = call(ks.get_rollout_history, "checkout")
@@ -347,3 +361,25 @@ async def test_server_registers_the_tools_with_descriptions() -> None:
     }
     assert all(t.description for t in tools.values())
     assert tools["scale_workload"].inputSchema["required"] == ["service", "replicas"]
+
+
+def test_outside_a_cluster_it_needs_sentinels_kubeconfig(monkeypatch) -> None:
+    """Never the default kubeconfig: that is usually the operator's admin context."""
+    from kubernetes import config
+
+    def not_in_cluster() -> None:
+        raise config.ConfigException("not in a cluster")
+
+    loaded: list[str] = []
+    monkeypatch.setattr(config, "load_incluster_config", not_in_cluster)
+    monkeypatch.setattr(config, "load_kube_config", lambda config_file, context: loaded.append(config_file))
+    monkeypatch.delenv("SENTINEL_KUBECONFIG", raising=False)
+    ks._apis.cache_clear()
+    with pytest.raises(RuntimeError, match="SENTINEL_KUBECONFIG"):
+        ks._apis()
+    assert loaded == []
+
+    monkeypatch.setenv("SENTINEL_KUBECONFIG", "sentinel-kubeconfig")
+    ks._apis()
+    assert loaded == ["sentinel-kubeconfig"]
+    ks._apis.cache_clear()

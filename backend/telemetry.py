@@ -11,6 +11,7 @@ Every agent tool and the console read health through this module, with the same 
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -56,7 +57,40 @@ THRESHOLDS = {
     "cpu_percent": 80.0,
     "error_rate": 0.10,
     "response_time_ms": 500.0,  # the S2 latency threshold
+    # Container restarts in the last RESTART_WINDOW. An OOM kill restarts in seconds, between the 60 s memory
+    # samples, so memory_percent alone misses it (recommendation-memory on GKE, 2026-12-21). 0.5, not 1:
+    # increase() extrapolates, so one restart can read as 0.9.
+    "restarts": 0.5,
 }
+# Long enough for a few 60 s samples, short enough that a restart the Strategist already fixed stops alarming
+# soon after: with 10m it kept reopening recommendation's incident, which hid frontend's CPU fault as a cascade.
+RESTART_WINDOW = "5m"
+# CPU usage is sampled every 60 s: a 2-minute rate has two or three samples and reached 80 % two minutes after
+# the frontend-cpu fault on GKE (2026-12-21), where a 5-minute rate took four and a half.
+CPU_WINDOW = "2m"
+
+# p95 latency per service where 500 ms does not fit, on the span histogram's bucket edges (docs/v2/slo.md).
+# From the demo's own p95 under the load generator on GKE (2026-12-21): checkout's PlaceOrder fans out to six
+# services and runs up to ~1.8 s; ad sits at ~450 ms; the other backends stay under 40 ms, where 250 ms
+# still catches a 300 ms network delay (the catalog-latency fault).
+LATENCY_MS = {
+    "checkout": 5000.0,
+    "ad": 1000.0,
+    "cart": 250.0,
+    "currency": 250.0,
+    "payment": 250.0,
+    "product-catalog": 250.0,
+    "quote": 250.0,
+    "shipping": 250.0,
+}
+
+
+def thresholds(service: str | None) -> dict[str, float]:
+    """THRESHOLDS with the service's own latency threshold."""
+    out = dict(THRESHOLDS)
+    if service in LATENCY_MS:
+        out["response_time_ms"] = LATENCY_MS[service]
+    return out
 
 
 # --- credentials -------------------------------------------------------------------------------------
@@ -73,23 +107,30 @@ class _GcloudCredentials(google.auth.credentials.Credentials):
             check=True,
         )
         self.token = out.stdout.strip()
-        self.expiry = dt.datetime.now(dt.UTC).replace(tzinfo=None) + dt.timedelta(minutes=45)
+        # gcloud hands back its cached token, which may be close to expiry; ask again every few minutes
+        self.expiry = dt.datetime.now(dt.UTC).replace(tzinfo=None) + dt.timedelta(minutes=5)
 
 
 _credentials: google.auth.credentials.Credentials | None = None
 
 
-def _token() -> str:
-    """A bearer token: Application Default Credentials (Workload Identity on GKE), else the gcloud login."""
+def credentials() -> google.auth.credentials.Credentials:
+    """Application Default Credentials (Workload Identity on GKE), else the gcloud login; shared with the LLM."""
     global _credentials
     if _credentials is None:
         try:
             _credentials, _ = google.auth.default(scopes=SCOPES)
         except google.auth.exceptions.DefaultCredentialsError:
             _credentials = _GcloudCredentials()
-    if not _credentials.valid:
-        _credentials.refresh(google.auth.transport.requests.Request())
-    return str(_credentials.token)
+    return _credentials
+
+
+def _token() -> str:
+    """A bearer token from credentials(), refreshed when it has expired."""
+    creds = credentials()
+    if not creds.valid:
+        creds.refresh(google.auth.transport.requests.Request())
+    return str(creds.token)
 
 
 def _project() -> str:
@@ -99,7 +140,35 @@ def _project() -> str:
 
 
 async def _async_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=15.0, headers={"Authorization": f"Bearer {_token()}"})
+    headers = {"Authorization": f"Bearer {_token()}"}
+    if isinstance(credentials(), _GcloudCredentials):
+        # A user login's API quota is otherwise charged to the gcloud CLI's shared project
+        headers["x-goog-user-project"] = _project()
+    return httpx.AsyncClient(timeout=15.0, headers=headers)
+
+
+RETRY_STATUS = (429, 503)
+RETRY_DELAYS_S = (1.0, 2.0, 4.0)
+
+
+async def _send(client: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
+    """One request, retried on 429 and 503 (Managed Prometheus rate-limits bursts) with backoff or Retry-After,
+    and once with a fresh token on 401 (an expired token)."""
+    for delay in (*RETRY_DELAYS_S, None):
+        resp = await client.request(method, url, **kwargs)
+        if resp.status_code == 401 and delay is not None:
+            creds = credentials()
+            await asyncio.to_thread(creds.refresh, google.auth.transport.requests.Request())
+            client.headers["Authorization"] = f"Bearer {creds.token}"
+            resp = await client.request(method, url, **kwargs)
+        if resp.status_code not in RETRY_STATUS or delay is None:
+            break
+        retry_after = resp.headers.get("retry-after", "")
+        wait = min(float(retry_after), 10.0) if retry_after.isdigit() else delay
+        logger.info("telemetry %s %s: HTTP %s, retrying in %.0f s", method, url.split("?")[0], resp.status_code, wait)
+        await asyncio.sleep(wait)
+    resp.raise_for_status()
+    return resp
 
 
 def _prom_base() -> str:
@@ -132,20 +201,20 @@ def queries(service: str) -> dict[str, str]:
     """PromQL for each health metric of one service."""
     check_service(service)
     server = f'{_job(service)},span_kind="SPAN_KIND_SERVER"'
-    cpu_used = f"sum(rate(kubernetes_io:container_cpu_core_usage_time{{{_container(service)}}}[5m]))"
-    cpu_cap = (
-        f"(sum(kubernetes_io:container_cpu_limit_cores{{{_container(service)}}})"
-        f" or sum(kubernetes_io:container_cpu_request_cores{{{_container(service)}}}))"
-    )
+    cpu_used = f"sum(rate(kubernetes_io:container_cpu_core_usage_time{{{_container(service)}}}[{CPU_WINDOW}]))"
+    # CPU counts against the limit only: requests are small (50m) and bursting past them is normal, so a
+    # percent of the request would page on idle services. No limit, no CPU percent.
+    cpu_cap = f"(sum(kubernetes_io:container_cpu_limit_cores{{{_container(service)}}}) > 0)"
     mem_used = f'sum(kubernetes_io:container_memory_used_bytes{{{_container(service)},memory_type="non-evictable"}})'
     mem_cap = (
-        f"(sum(kubernetes_io:container_memory_limit_bytes{{{_container(service)}}})"
+        f"(sum(kubernetes_io:container_memory_limit_bytes{{{_container(service)}}}) > 0"
         f" or sum(kubernetes_io:container_memory_request_bytes{{{_container(service)}}}))"
     )
     return {
         "up": f'sum(k8s_deployment_available{{k8s_namespace_name="{NAMESPACE}",k8s_deployment_name="{service}"}})',
         "cpu_percent": f"100 * {cpu_used} / {cpu_cap}",
         "memory_percent": f"100 * {mem_used} / {mem_cap}",
+        "restarts": f"sum(increase(kubernetes_io:container_restart_count{{{_container(service)}}}[{RESTART_WINDOW}]))",
         "response_time_ms": (
             "histogram_quantile(0.95, sum by (le) "
             f"(rate(traces_span_metrics_duration_milliseconds_bucket{{{server}}}[5m])))"
@@ -160,14 +229,17 @@ def queries(service: str) -> dict[str, str]:
 def batch_queries() -> dict[str, tuple[str, str]]:
     """PromQL for each health metric of every service at once: metric -> (query, label naming the service).
 
-    Five queries per poll instead of five per service; the console and the Watcher share the result.
+    Six queries per poll instead of six per service; the console and the Watcher share the result.
     """
     ns = f'namespace_name="{NAMESPACE}"'
     server = 'span_kind="SPAN_KIND_SERVER"'
 
-    def ratio(used: str, limit: str, request: str) -> str:
-        by = "sum by (container_name)"
-        return f"100 * {by} ({used}) / ({by} ({limit}) or {by} ({request}))"
+    by = "sum by (container_name)"
+
+    def ratio(used: str, limit: str, request: str | None = None) -> str:
+        # GKE reports a limit of 0 for a container without one, so only a positive limit counts.
+        cap = f"({by} ({limit}) > 0)" if request is None else f"({by} ({limit}) > 0 or {by} ({request}))"
+        return f"100 * {by} ({used}) / {cap}"
 
     return {
         "up": (
@@ -176,9 +248,8 @@ def batch_queries() -> dict[str, tuple[str, str]]:
         ),
         "cpu_percent": (
             ratio(
-                f"rate(kubernetes_io:container_cpu_core_usage_time{{{ns}}}[5m])",
+                f"rate(kubernetes_io:container_cpu_core_usage_time{{{ns}}}[{CPU_WINDOW}])",
                 f"kubernetes_io:container_cpu_limit_cores{{{ns}}}",
-                f"kubernetes_io:container_cpu_request_cores{{{ns}}}",
             ),
             "container_name",
         ),
@@ -188,6 +259,10 @@ def batch_queries() -> dict[str, tuple[str, str]]:
                 f"kubernetes_io:container_memory_limit_bytes{{{ns}}}",
                 f"kubernetes_io:container_memory_request_bytes{{{ns}}}",
             ),
+            "container_name",
+        ),
+        "restarts": (
+            f"sum by (container_name) (increase(kubernetes_io:container_restart_count{{{ns}}}[{RESTART_WINDOW}]))",
             "container_name",
         ),
         "response_time_ms": (
@@ -214,8 +289,7 @@ def _number(value: Any) -> float | None:
 async def prom_query(query: str) -> float | None:
     """Instant PromQL query; the first series' value, or None when there is no data."""
     async with await _async_client() as client:
-        resp = await client.get(f"{_prom_base()}/query", params={"query": query})
-        resp.raise_for_status()
+        resp = await _send(client, "GET", f"{_prom_base()}/query", params={"query": query})
         data = resp.json()
     result = data.get("data", {}).get("result", [])
     if data.get("status") != "success" or not result:
@@ -229,8 +303,7 @@ async def prom_vector(query: str, label: str) -> dict[str, float]:
     """Instant query returning many series: {value of `label`: value}. Span-metric jobs are reduced to the
     service name ("opentelemetry-demo/checkout" -> "checkout")."""
     async with await _async_client() as client:
-        resp = await client.get(f"{_prom_base()}/query", params={"query": query})
-        resp.raise_for_status()
+        resp = await _send(client, "GET", f"{_prom_base()}/query", params={"query": query})
         data = resp.json()
     if data.get("status") != "success":
         return {}
@@ -247,11 +320,12 @@ async def prom_range_query(query: str, minutes_back: int = 60, step: str = "60s"
     """Range PromQL query; (timestamp, value) of the first series."""
     end = time.time()
     async with await _async_client() as client:
-        resp = await client.get(
+        resp = await _send(
+            client,
+            "GET",
             f"{_prom_base()}/query_range",
             params={"query": query, "start": end - minutes_back * 60, "end": end, "step": step},
         )
-        resp.raise_for_status()
         data = resp.json()
     result = data.get("data", {}).get("result", [])
     if data.get("status") != "success" or not result:
@@ -271,7 +345,8 @@ def classify(health: dict[str, Any]) -> str:
     """healthy / warning / critical from the number of thresholds breached; critical when down."""
     if health.get("up") == 0:
         return "critical"
-    breaches = sum(1 for m, limit in THRESHOLDS.items() if health.get(m, 0.0) >= limit)
+    limits = thresholds(health.get("service"))
+    breaches = sum(1 for m, limit in limits.items() if health.get(m, 0.0) >= limit)
     return "healthy" if breaches == 0 else "warning" if breaches == 1 else "critical"
 
 
@@ -315,11 +390,11 @@ async def check_anomalies(service: str) -> dict[str, Any] | None:
     anomalies: list[dict[str, Any]] = []
     if health["up"] == 0:
         anomalies.append({"metric": "up", "value": 0, "threshold": 1, "severity": "critical"})
-    for metric, limit in THRESHOLDS.items():
+    for metric, limit in thresholds(service).items():
         value = float(health.get(metric, 0.0))
         if value >= limit:
-            # Latency over the S2 threshold is always critical: it is what users feel first.
-            critical = value >= limit * 1.2 or metric == "response_time_ms"
+            # Latency over the S2 threshold is always critical (users feel it first), and so is a restart.
+            critical = value >= limit * 1.2 or metric in ("response_time_ms", "restarts")
             anomalies.append(
                 {
                     "metric": metric,
@@ -419,7 +494,6 @@ async def search_logs(
         "pageSize": limit,
     }
     async with await _async_client() as client:
-        resp = await client.post("https://logging.googleapis.com/v2/entries:list", json=body)
-        resp.raise_for_status()
+        resp = await _send(client, "POST", "https://logging.googleapis.com/v2/entries:list", json=body)
         data = resp.json()
     return [_entry(e) for e in data.get("entries", [])]

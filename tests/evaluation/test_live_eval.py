@@ -47,3 +47,68 @@ async def test_offline_eval_scenarios_name_real_faults_services_and_tools() -> N
             + config["executor_expected_tools"]
         )
         assert {t.name for t in expected} <= served
+
+
+def test_an_incident_open_before_the_fault_does_not_count_as_detection(monkeypatch) -> None:
+    """bad_deployment once "passed" in 5 s on a checkout incident left open by an earlier scenario."""
+    old = {"id": "old", "metadata": {"service": "checkout"}, "status": "investigating"}
+    calls = {"incidents": 0}
+
+    def api_get(path: str) -> dict:
+        if path == "/api/incidents":
+            calls["incidents"] += 1
+            return {"incidents": [old]}
+        return {}
+
+    monkeypatch.setattr(live_eval, "api_get", api_get)
+    monkeypatch.setattr(live_eval, "DETECTION_TIMEOUT", 0.05)
+    monkeypatch.setattr(live_eval, "POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(live_eval.runner, "inject", lambda fault, kubectl: None)
+    monkeypatch.setattr(live_eval.runner, "recover", lambda fault, kubectl: None)
+    scenario = next(s for s in live_eval.LIVE_SCENARIOS if s["name"] == "bad_deployment")
+    result = live_eval.run_scenario(scenario, kubectl=None)  # type: ignore[arg-type]
+    assert result["incident_detected"] is False
+    assert calls["incidents"] >= 2
+
+
+def test_an_old_incident_does_not_count_even_if_the_first_listing_failed(monkeypatch) -> None:
+    """bad_deployment once "passed" in 42 s: the backend timed out listing incidents before the fault, so an
+    18-minute-old checkout incident looked new."""
+    old = {"id": "old", "metadata": {"service": "checkout"}, "status": "resolved", "detected_at": "2026-01-01T00:00:00"}
+    replies = iter([{"error": "timed out"}, {"incidents": []}])
+
+    def api_get(path: str) -> dict:
+        return next(replies, {"incidents": [old]})
+
+    monkeypatch.setattr(live_eval, "api_get", api_get)
+    monkeypatch.setattr(live_eval.time, "sleep", lambda s: None)
+    monkeypatch.setattr(live_eval, "DETECTION_TIMEOUT", 0.05)
+    monkeypatch.setattr(live_eval.runner, "inject", lambda fault, kubectl: None)
+    monkeypatch.setattr(live_eval.runner, "recover", lambda fault, kubectl: None)
+    scenario = next(s for s in live_eval.LIVE_SCENARIOS if s["name"] == "bad_deployment")
+    result = live_eval.run_scenario(scenario, kubectl=None)  # type: ignore[arg-type]
+    assert result["incident_detected"] is False
+
+
+def test_no_fault_goes_in_when_the_backend_cannot_list_incidents(monkeypatch) -> None:
+    injected: list = []
+    monkeypatch.setattr(live_eval, "api_get", lambda path: {"error": "timed out"})
+    monkeypatch.setattr(live_eval.time, "sleep", lambda s: None)
+    monkeypatch.setattr(live_eval.runner, "inject", lambda fault, kubectl: injected.append(fault))
+    scenario = next(s for s in live_eval.LIVE_SCENARIOS if s["name"] == "bad_deployment")
+    result = live_eval.run_scenario(scenario, kubectl=None)  # type: ignore[arg-type]
+    assert injected == [] and result["incident_detected"] is False
+
+
+def test_the_next_fault_waits_until_incidents_close_and_services_are_healthy(monkeypatch) -> None:
+    open_inc = {"incidents": [{"id": "a", "status": "investigating", "metadata": {"service": "cart"}}]}
+    closed = {"incidents": [{"id": "a", "status": "resolved", "metadata": {"service": "cart"}}]}
+    sick = {"services": [{"name": "cart", "status": "warning"}, {"name": "frontend", "status": "healthy"}]}
+    well = {"services": [{"name": "cart", "status": "healthy"}, {"name": "frontend", "status": "healthy"}]}
+    # incidents, health per check: open+sick, closed+sick, closed+well, closed+well
+    replies = iter([open_inc, sick, closed, sick, closed, well, closed, well])
+    sleeps: list[float] = []
+    monkeypatch.setattr(live_eval, "api_get", lambda path: next(replies))
+    monkeypatch.setattr(live_eval.time, "sleep", sleeps.append)
+    assert live_eval._wait_for_stabilisation(45) is True
+    assert sleeps == [45, 30, 30, 30]

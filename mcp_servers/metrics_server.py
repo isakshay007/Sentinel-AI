@@ -22,8 +22,8 @@ import logging
 
 from mcp.server.fastmcp import FastMCP
 
-from backend.telemetry import THRESHOLDS, get_service_health, search_logs
 from backend.telemetry import get_metric_history as read_metric_history
+from backend.telemetry import get_service_health, search_logs, thresholds
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +121,9 @@ def detect_anomaly(service: str, metric: str) -> str:
     """
     Check if a specific metric is currently anomalous for a service.
 
-    Uses threshold-based comparison against THRESHOLDS.
+    Compares against the service's thresholds (THRESHOLDS, with its own latency threshold).
     """
-    threshold = THRESHOLDS.get(metric)
+    threshold = thresholds(service).get(metric)
 
     try:
         health = _run(get_service_health(service))

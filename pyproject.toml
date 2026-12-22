@@ -19,7 +19,7 @@ dependencies = [
     # Agents
     "langgraph>=1.0.10",
     "langchain-core>=1.2.16",
-    "langchain-groq>=1.1.2",   # replaced by LiteLLM in P2-T6
+    # replaced by LiteLLM in P2-T6
     "mcp>=1.26,<2",            # 2.x renames FastMCP
     # Replaced later in v2 (see docs/v2/STACK.md)
     # K8s MCP server replaces it in P2-T5
@@ -27,6 +27,7 @@ dependencies = [
     "chromadb>=1.1.1",         # pgvector replaces it in phase 3
     "google-auth>=2.40",
     "kubernetes>=33",
+    "langchain-google-genai>=4",
 ]
 
 [dependency-groups]
@@ -45,8 +46,9 @@ eval = [
 
 [tool.uv]
 package = false
-# deepeval 3.x pulls in sentry-sdk unbounded and passes options sentry-sdk 3 removed
-constraint-dependencies = ["sentry-sdk<3"]
+# deepeval 3.x pulls in sentry-sdk unbounded and passes options sentry-sdk 3 removed;
+# chromadb 1.5 calls Tokenizer.enable_truncation, which tokenizers 1.0 removed (RAG seeding and queries fail)
+constraint-dependencies = ["sentry-sdk<3", "tokenizers<1"]
 
 [tool.ruff]
 target-version = "py311"

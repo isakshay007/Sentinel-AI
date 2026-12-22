@@ -6,7 +6,11 @@ dangerous ones wait for a human. A tool that is not listed has no tier and is ne
 
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import dataclass
+
+from mcp import StdioServerParameters
 
 SAFE, RISKY, DANGEROUS = "safe", "risky", "dangerous"
 
@@ -62,3 +66,9 @@ def tier(tool: str) -> str | None:
 def requires_approval(tool: str) -> bool:
     """True for risky, dangerous and unknown tools."""
     return tier(tool) != SAFE
+
+
+def server_params(module: str) -> StdioServerParameters:
+    """How to start one of Sentinel's own MCP servers. They get the caller's environment (Google Cloud project
+    and credentials, SENTINEL_KUBECONFIG): the MCP client's default passes only HOME, PATH and a few others."""
+    return StdioServerParameters(command=sys.executable, args=["-m", module], env=dict(os.environ))

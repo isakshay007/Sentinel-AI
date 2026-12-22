@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from langchain_groq import ChatGroq
 from mcp.types import TextContent
 
 from agents import diagnostician
@@ -117,19 +116,6 @@ DIAGNOSIS = {
     "recommended_actions": [{"action": "Restart", "risk_level": "risky", "priority": 1}],
     "prevention": "Pool max-age",
 }
-
-
-def test_get_groq_llm_requires_api_key(monkeypatch):
-    monkeypatch.setattr(diagnostician, "load_dotenv", lambda **_: None)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
-        diagnostician.get_groq_llm()
-
-
-def test_get_groq_llm_returns_chatgroq(monkeypatch):
-    monkeypatch.setattr(diagnostician, "load_dotenv", lambda **_: None)
-    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
-    assert isinstance(diagnostician.get_groq_llm(0.2), ChatGroq)
 
 
 async def test_mcp_tool_caller_success_and_failure(monkeypatch):
@@ -439,7 +425,7 @@ async def test_produce_diagnosis_missing_fields_fall_back_to_state(fake_llm):
     assert out["recommended_actions"] == []
 
 
-@pytest.mark.parametrize("reply", ["not json at all", RuntimeError("groq down"), "[1, 2]"])
+@pytest.mark.parametrize("reply", ["not json at all", RuntimeError("llm down"), "[1, 2]"])
 async def test_produce_diagnosis_fallback_recommends_restart_and_logs(fake_llm, reply):
     fake_llm(diagnostician, reply)
     state = base_state(hypothesis="leak", confidence=0.55, watcher_severity="high")
@@ -505,7 +491,7 @@ async def test_run_diagnostician_revises_until_max_iterations(fake_llm, fake_mcp
 
 async def test_run_diagnostician_all_llm_calls_fail_still_produces_diagnosis(fake_llm, fake_mcp, monkeypatch):
     monkeypatch.setattr(diagnostician, "IncidentKnowledgeBase", FakeKB([similar("Pool leak")], [similar("Pool leak")]))
-    fake_llm(diagnostician, RuntimeError("groq unavailable"))
+    fake_llm(diagnostician, RuntimeError("llm unavailable"))
     fake_mcp(diagnostician, evidence_mcp_replies({"memory_percent": "critical", "error_rate": "warning"}))
 
     result = await diagnostician.run_diagnostician("inc-1", SERVICE, "Memory high")

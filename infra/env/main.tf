@@ -3,6 +3,7 @@
 
 locals {
   services = [
+    "aiplatform.googleapis.com", # Gemini for the agents (ADR-0006); billed per token, nothing while idle
     "artifactregistry.googleapis.com",
     "compute.googleapis.com",
     "cloudtrace.googleapis.com",

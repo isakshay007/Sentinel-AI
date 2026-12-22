@@ -54,14 +54,18 @@ JSON_PATCH = "application/json-patch+json"
 
 @cache
 def _apis() -> tuple[client.AppsV1Api, client.CoreV1Api]:
-    """In the cluster: the pod's ServiceAccount. Outside: SENTINEL_KUBECONFIG (scripts/sentinel_kubeconfig.sh)."""
+    """In the cluster: the pod's ServiceAccount. Outside: SENTINEL_KUBECONFIG (scripts/sentinel_kubeconfig.sh),
+    never the default kubeconfig, which usually holds the operator's admin context."""
     try:
         config.load_incluster_config()
     except config.ConfigException:
-        config.load_kube_config(
-            config_file=os.getenv("SENTINEL_KUBECONFIG") or None,
-            context=os.getenv("SENTINEL_KUBE_CONTEXT") or None,
-        )
+        kubeconfig = os.getenv("SENTINEL_KUBECONFIG")
+        if not kubeconfig:
+            raise RuntimeError(
+                "SENTINEL_KUBECONFIG is not set: outside a cluster Sentinel acts only through its own ServiceAccount "
+                "(scripts/sentinel_kubeconfig.sh), never your kubeconfig"
+            ) from None
+        config.load_kube_config(config_file=kubeconfig, context=os.getenv("SENTINEL_KUBE_CONTEXT") or None)
     return client.AppsV1Api(), client.CoreV1Api()
 
 
@@ -134,6 +138,23 @@ def _changes(sets: list[ReplicaSet]) -> list[tuple[ReplicaSet, str]]:
             same = _pod_spec(rs.spec.template) == _pod_spec(sets[i - 1].spec.template)
             out.append((rs, "restart" if same else "deploy"))
     return out
+
+
+def _deployed_at(rs: ReplicaSet, pods: list[Pod]) -> datetime | None:
+    """
+    When a revision went live. Going back to an earlier pod spec (a rollback, or the same bad deploy again)
+    reuses that spec's old ReplicaSet and its creation time, so take its oldest pod when that is newer.
+    Replacing every pod of the revision (delete_pod on one replica) also moves this forward.
+    """
+    tmpl = rs.spec.template.metadata
+    hash_ = ((tmpl.labels if tmpl else None) or {}).get("pod-template-hash")
+    started = [
+        p.metadata.creation_timestamp
+        for p in pods
+        if hash_ and (p.metadata.labels or {}).get("pod-template-hash") == hash_ and p.metadata.creation_timestamp
+    ]
+    times = [t for t in (rs.metadata.creation_timestamp, min(started, default=None)) if t]
+    return max(times, default=None)
 
 
 def _ready(pod: Pod) -> bool:
@@ -233,7 +254,8 @@ def get_rollout_history(service: str) -> str:
     """
     The Deployment's revisions, newest first: image, creation time, change cause and what made each one
     ("deploy" when the pod spec changed, "restart" when only a restart did). `recent_deploy` is true when the
-    last deploy is less than 30 minutes old; restarts do not count.
+    last deploy went live less than 30 minutes ago (a reused ReplicaSet counts from its pods); restarts do not
+    count.
 
     Risk level: SAFE (read-only).
     """
@@ -256,8 +278,12 @@ def get_rollout_history(service: str) -> str:
         }
         for rs, change in reversed(changes)
     ]
-    deploys = [rs.metadata.creation_timestamp for rs, change in changes if change == "deploy"]
-    recent = bool(deploys and deploys[-1] and datetime.now(UTC) - deploys[-1] < timedelta(minutes=30))
+    deploys = [rs for rs, change in changes if change == "deploy"]
+    try:
+        last = _deployed_at(deploys[-1], _pods(dep)) if deploys else None
+    except Exception:
+        last = deploys[-1].metadata.creation_timestamp
+    recent = bool(last and datetime.now(UTC) - last < timedelta(minutes=30))
     return _out(
         "get_rollout_history",
         risk_level="safe",

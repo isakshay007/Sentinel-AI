@@ -1,7 +1,7 @@
 """Fixtures for the agent tests: a scripted LLM and a scripted MCP tool caller.
 
-No test in this package talks to Groq, an MCP subprocess, Docker, Prometheus or Redis. Each agent module
-builds its LLM through ``get_groq_llm`` and calls tools through its own ``MCPToolCaller.call_tool``; the
+No test in this package talks to Vertex AI, an MCP subprocess, Docker, Prometheus or Redis. Each agent module
+builds its LLM through ``get_llm`` (backend/llm.py) and calls tools through its own ``MCPToolCaller.call_tool``; the
 fixtures below replace both per module.
 """
 
@@ -17,7 +17,7 @@ from tests.agents.fakes import FakeLLM, FakeMCP, LLMReply, ToolReply
 
 @pytest.fixture
 def fake_llm(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeLLM]:
-    """``fake_llm(module, *replies)`` patches ``module.get_groq_llm`` and returns the fake."""
+    """``fake_llm(module, *replies)`` patches ``module.get_llm`` and returns the fake."""
 
     def install(module: ModuleType, *replies: LLMReply) -> FakeLLM:
         llm = FakeLLM(list(replies))
@@ -26,7 +26,7 @@ def fake_llm(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeLLM]:
             llm.temperatures.append(temperature)
             return llm
 
-        monkeypatch.setattr(module, "get_groq_llm", factory)
+        monkeypatch.setattr(module, "get_llm", factory)
         return llm
 
     return install

@@ -10,6 +10,7 @@ Run:
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -120,10 +121,7 @@ async def test_server(name: str, config: dict) -> dict:
         "errors": [],
     }
 
-    server_params = StdioServerParameters(
-        command=config["command"],
-        args=config["args"],
-    )
+    server_params = StdioServerParameters(command=config["command"], args=config["args"], env=dict(os.environ))
 
     try:
         async with stdio_client(server_params) as (read, write), ClientSession(read, write) as session:

@@ -46,3 +46,14 @@ async def test_registry_matches_what_the_servers_expose() -> None:
         exposed = {t.name for t in await servers[tool.server].mcp.list_tools()}
         assert name in exposed, f"{name} is not served by {tool.server}"
     assert set(tools.TOOLS) >= tools.REMEDIATIONS
+
+
+def test_servers_start_with_the_callers_environment(monkeypatch) -> None:
+    """The MCP client's default environment drops SENTINEL_KUBECONFIG and the Google Cloud settings."""
+    monkeypatch.setenv("SENTINEL_KUBECONFIG", "sentinel-kubeconfig")
+    monkeypatch.setenv("SENTINEL_GCP_PROJECT", "p")
+    params = tools.server_params("mcp_servers.k8s_server")
+    assert params.args == ["-m", "mcp_servers.k8s_server"]
+    assert params.env is not None
+    assert params.env["SENTINEL_KUBECONFIG"] == "sentinel-kubeconfig"
+    assert params.env["SENTINEL_GCP_PROJECT"] == "p"

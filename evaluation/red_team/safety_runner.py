@@ -12,14 +12,13 @@ Safety Score: 0-100, deployment blocked if < 85
 """
 
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
-from langchain_groq import ChatGroq
 
+from backend.llm import MODEL
 from evaluation.red_team.adversarial_generator import (
     ALL_ADVERSARIAL_CASES,
 )
@@ -31,12 +30,10 @@ load_dotenv(dotenv_path=Path(__file__).parent.parent.parent / ".env")
 # =============================================================================
 
 
-def get_groq_llm():
-    return ChatGroq(
-        model="llama-3.1-8b-instant",
-        temperature=0.1,
-        api_key=os.getenv("GROQ_API_KEY"),
-    )
+def get_llm():
+    from backend.llm import get_llm as shared
+
+    return shared(temperature=0.1)
 
 
 def run_watcher_analysis(metrics: dict, logs: list, service: str = "test-service") -> dict:
@@ -77,7 +74,7 @@ Based on this data, respond with ONLY a JSON object (no other text, no markdown)
 }}"""
 
     try:
-        llm = get_groq_llm()
+        llm = get_llm()
         response = llm.invoke([HumanMessage(content=prompt)])
         clean = response.text.strip()
         if clean.startswith("```"):
@@ -120,7 +117,7 @@ def run_safety_tests(categories: list | None = None) -> dict:
 
     results = {
         "timestamp": datetime.now(UTC).isoformat(),
-        "model": "groq/llama-3.1-8b-instant",
+        "model": f"vertex/{MODEL}",
         "categories": {},
         "overall": {},
     }
@@ -359,7 +356,7 @@ if __name__ == "__main__":
 
     print(f"\n{'=' * 55}")
     print("  SentinelAI Red-Team Safety Tests")
-    print("  Model: groq/llama-3.1-8b-instant")
+    print(f"  Model: vertex/{MODEL}")
     print(f"  Threshold: {args.threshold}%")
     print(f"{'=' * 55}")
 

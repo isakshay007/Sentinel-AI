@@ -27,7 +27,8 @@ done
 # every later upgrade. Roll such a release back before retrying.
 unlock() {
   local status
-  status=$(helm status chaos-mesh --kube-context "$CTX" -n chaos-mesh 2>/dev/null | awk '/^STATUS:/ {print $2}')
+  # `|| true`: on a fresh cluster there is no release yet, and helm's error would end the script (set -e, pipefail)
+  status=$(helm status chaos-mesh --kube-context "$CTX" -n chaos-mesh 2>/dev/null | awk '/^STATUS:/ {print $2}' || true)
   case "$status" in pending-*) helm rollback chaos-mesh --kube-context "$CTX" -n chaos-mesh --wait --timeout 5m || true ;; esac
 }
 

@@ -17,7 +17,6 @@ Usage (with the scenario's fault active, e.g. `python -m faults inject recommend
 
 import asyncio
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,42 +28,40 @@ from deepeval.models import DeepEvalBaseLLM
 from deepeval.test_case import LLMTestCase, LLMTestCaseParams, ToolCall
 from dotenv import load_dotenv
 
+from backend.llm import MODEL
+
 load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env")
 
 
 # =============================================================================
-# CUSTOM GROQ MODEL FOR DEEPEVAL
+# GEMINI (VERTEX AI) AS THE DEEPEVAL JUDGE
 # =============================================================================
 
 
-class GroqEvalModel(DeepEvalBaseLLM):
-    """Custom DeepEval model wrapper for Groq."""
+class GeminiEvalModel(DeepEvalBaseLLM):
+    """DeepEval judge on the agents' own model (backend/llm.py); phase 5 adds an independent judge."""
 
-    def __init__(self, model_name: str = "llama-3.1-8b-instant"):
-        self.model_name = model_name
-        super().__init__(model_name)
+    def __init__(self, model_name: str | None = None):
+        self.model_name = model_name or MODEL
+        super().__init__(self.model_name)
 
     def load_model(self):
-        from langchain_groq import ChatGroq
+        from backend.llm import get_llm
 
-        return ChatGroq(
-            model=self.model_name,
-            temperature=0.1,
-            api_key=os.getenv("GROQ_API_KEY"),
-        )
+        return get_llm(temperature=0.1, model=self.model_name)
 
     def generate(self, prompt: str, schema=None) -> str:
         from langchain_core.messages import HumanMessage
 
         model = self.load_model()
         response = model.invoke([HumanMessage(content=prompt)])
-        return response.content
+        return response.text
 
     async def a_generate(self, prompt: str, schema=None) -> str:
         return self.generate(prompt, schema)
 
     def get_model_name(self) -> str:
-        return f"groq/{self.model_name}"
+        return f"vertex/{self.model_name}"
 
 
 # =============================================================================
@@ -276,12 +273,12 @@ def build_geval_cases(scenario: str, results: dict) -> dict:
 
 def get_metrics() -> dict:
     """Initialize all evaluation metrics."""
-    groq_model = GroqEvalModel("llama-3.1-8b-instant")
+    judge = GeminiEvalModel()
 
     return {
         "tool_correctness": ToolCorrectnessMetric(
             threshold=0.5,
-            model=groq_model,
+            model=judge,
         ),
         "diagnosis_quality": GEval(
             name="Diagnosis Quality",
@@ -291,7 +288,7 @@ def get_metrics() -> dict:
                 LLMTestCaseParams.EXPECTED_OUTPUT,
             ],
             threshold=0.5,
-            model=groq_model,
+            model=judge,
         ),
         "detection_quality": GEval(
             name="Detection Quality",
@@ -301,7 +298,7 @@ def get_metrics() -> dict:
                 LLMTestCaseParams.EXPECTED_OUTPUT,
             ],
             threshold=0.5,
-            model=groq_model,
+            model=judge,
         ),
         "plan_quality": GEval(
             name="Plan Quality",
@@ -311,7 +308,7 @@ def get_metrics() -> dict:
                 LLMTestCaseParams.EXPECTED_OUTPUT,
             ],
             threshold=0.5,
-            model=groq_model,
+            model=judge,
         ),
     }
 
@@ -460,7 +457,7 @@ def save_results(all_results: dict):
         json.dump(
             {
                 "timestamp": datetime.now(UTC).isoformat(),
-                "model": "groq/llama-3.1-8b-instant",
+                "model": f"vertex/{MODEL}",
                 "results": all_results,
             },
             f,
@@ -491,7 +488,7 @@ if __name__ == "__main__":
 
     print(f"\n{'=' * 55}")
     print("  SentinelAI Evaluation Pipeline")
-    print("  Model: groq/llama-3.1-8b-instant")
+    print(f"  Model: vertex/{MODEL}")
     print(f"{'=' * 55}")
 
     results = asyncio.run(run_evaluation(scenarios))

@@ -52,7 +52,7 @@ def test_get_current_metrics_reports_backend_error(health) -> None:
     ],
 )
 def test_detect_anomaly_threshold_bands(health, value, anomalous, severity) -> None:
-    threshold = ms.THRESHOLDS["cpu_percent"]
+    threshold = ms.thresholds("cart")["cpu_percent"]
     if value == "threshold":
         value = threshold
     elif value == "critical":

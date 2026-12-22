@@ -11,22 +11,18 @@ Graph flow:
 import asyncio
 import json
 import logging
-import os
-import sys
 import uuid
 from datetime import UTC, datetime
 from typing import TypedDict
 
-from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
-from langchain_groq import ChatGroq
 from langgraph.graph import END, StateGraph
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
-from pydantic import SecretStr
 
 from agents import tools
+from backend.llm import get_llm
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +71,7 @@ class StrategistState(TypedDict):
 class MCPToolCaller:
     @staticmethod
     async def call_tool(server_module: str, tool_name: str, args: dict) -> dict:
-        params = StdioServerParameters(command=sys.executable, args=["-m", server_module])
+        params = tools.server_params(server_module)
         try:
             async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
                 await session.initialize()
@@ -90,24 +86,6 @@ class MCPToolCaller:
 # =============================================================================
 # LLM HELPER
 # =============================================================================
-
-
-def get_groq_llm(temperature: float = 0.1) -> ChatGroq:
-    from pathlib import Path
-
-    env_path = Path(__file__).parent.parent / ".env"
-    load_dotenv(dotenv_path=env_path)
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise RuntimeError(
-            "GROQ_API_KEY is not set. Create a .env in the repo root (copy .env.example) "
-            "or set GROQ_API_KEY in your environment / docker-compose env_file."
-        )
-    return ChatGroq(
-        model="llama-3.1-8b-instant",
-        temperature=temperature,
-        api_key=SecretStr(api_key),
-    )
 
 
 # =============================================================================
@@ -204,8 +182,8 @@ Respond with ONLY a JSON object (no other text, no markdown):
 }}"""
 
     try:
-        llm = get_groq_llm(temperature=0.2)
-        response = llm.invoke([HumanMessage(content=prompt)])
+        llm = get_llm(temperature=0.2)
+        response = await llm.ainvoke([HumanMessage(content=prompt)])
         clean = response.text.strip()
         if clean.startswith("```"):
             clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]

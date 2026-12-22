@@ -66,7 +66,61 @@ runs the live scenarios through the new Commander.
 - **Cost.** Tests use fakes; only the final GKE window spends credit (~$0.50).
 
 ## Exit checks
-- [ ] Each of the 16 situations in ARCHITECTURE.md has an automated end-to-end test
+- [x] Each of the 16 situations in ARCHITECTURE.md has an automated end-to-end test (`tests/situations/`)
 
 ## Result
-Written at /finish-phase.
+
+Closed 2026-12-22 (planned 2027-04-04), twelve tasks and a GKE live check; about $0.50 of credit (one window of
+~2.5 hours; billing lags, estimate).
+
+**What shipped**
+- Incident Commander: one LangGraph state machine per incident, checkpointed in Postgres; idempotency keys on
+  every action, per-service locks with a queue, `interrupt()` for approvals, locks and humans; crash resume.
+- Agents behind a `Ports` seam (telemetry, cluster, memory, notifier, clock, LLM, policy), so every situation runs
+  end to end against fakes and a real Postgres: Triage (grouping on the trace service graph, severity, blast
+  radius, maintenance), Diagnostician v2 (ranked hypotheses, quarantine of injected evidence, rules fallback),
+  Strategist v2 (rule catalog fitted to the cluster, model ranking, tier from the registry), Policy Guard
+  (`policy/policy.toml`), Executor (dry-run first, rollback PRs as the record, ADR-0008), Verifier (post-fix
+  window, undo, max 3), Scribe (Slack threads with buttons, postmortem into memory).
+- One telemetry MCP server on Managed Prometheus and Cloud Logging; memory on pgvector; ChromaDB, `rag/` and
+  the v1 pipeline deleted.
+- Slack interactions endpoint (signed), approval sweeper, reopen within 30 minutes without the failed plan.
+- Tool layer: timeouts, retries for reads and dry-runs, a circuit breaker per MCP server, `/api/tools/health`.
+
+**Metrics**
+- 16 of 16 situations covered by end-to-end tests; 410 tests, 94 % coverage.
+- Live check on GKE, Commander approving every plan (backend on a laptop against the cluster):
+
+| Scenario | Detected | Top hypothesis | Outcome |
+|---|---|---|---|
+| memory_leak | 66 s | crash_loop ✗ | restart, resolved after 136 s |
+| cpu_spike | 183 s | cpu_overload ✓ | scale-out, resolved after 137 s |
+| kill_service | 40 s | service_down ✓ | restart, resolved after 197 s |
+| network_latency | 106 s | latency_spike ✓ | scale-out did not help: undone, escalated (no in-cluster fix) |
+| cache_failure | 5 s | service_down ✓ | restart, resolved after 132 s |
+| bad_deployment | 172 s | dependency ✗ | restart did not help, then rollback, resolved after 410 s |
+
+**Bugs the live check found (fixed, with tests)**
+- The restart counter lags a fix: the Verifier judged a recovered service broken. It now reads a short window
+  that starts after the fix (`window_minutes`), waits 180 s, and checks pods when restarts are the only breach.
+- Triage grouped a new incident under a parent whose root had already recovered; the Watcher then opened a
+  grouped incident every poll. Grouping now needs an unhealthy root, and a grouped service counts as covered.
+- A rollback was never offered when the only earlier revision was the initial install; a failed restart ruled
+  out the whole hypothesis instead of moving to its next plan (the rollback).
+- The trace service graph named Valkey `redis` and contained services the Watcher does not watch.
+- The eval read v1 fields, never approved follow-up plans and read tool calls before any had run; dev reset left
+  locks and action keys behind.
+
+**Changes from the plan**
+- Argo CD did not install in the live-check window (TLS error, then a Helm lock), so the backend ran locally
+  against GKE with Sentinel's ServiceAccount; `down.sh` now tolerates a cluster without Argo CD.
+- Verify window 180 s instead of a fixed SLO window: Managed Prometheus lags about a minute.
+- GitOps rollback PRs are the record and the Kubernetes API applies the change (ADR-0008), because the demo is
+  installed by Helm, not Argo CD.
+
+**Lessons**
+- Unit tests with fakes proved the state machine; only real telemetry showed the timing problems (lagging
+  counters, windows that include the fault). Verification has to look only at time after the fix.
+- Undo-then-escalate is the right ending when no in-cluster action can help (network delay).
+- The fix can be right while the diagnosis label is wrong (memory_leak → crash_loop, bad deploy → dependency):
+  phase 5's labelled evals should score both.

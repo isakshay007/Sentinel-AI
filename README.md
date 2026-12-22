@@ -21,49 +21,46 @@
 
 SentinelAI is an autonomous DevOps incident response platform that **monitors**, **diagnoses**, **plans**, and **remediates** infrastructure failures in real-time — without human intervention for safe actions, and with human-in-the-loop approval for risky ones. The stack combines LangGraph agents, MCP tool servers, and a PostgreSQL-backed approval/audit pipe so every decision is traceable.
 
-Built on a **multi-agent architecture** using LangGraph state machines: four specialized agents run as one in-process pipeline, each agent's output feeding the next, and act on live infrastructure through **Model Context Protocol (MCP)** tool servers.
+Built on a **multi-agent architecture**: an Incident Commander runs every incident through one explicit LangGraph state machine, calling a narrow agent for each step (triage, diagnosis, planning, policy, execution, verification, write-up), and acts on live infrastructure only through **Model Context Protocol (MCP)** tool servers.
 
-> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Still to come: an incident state machine, classical ML detection, real evals and a fine-tuned model. Anything not yet built is marked *planned* below.
+> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Every incident runs through a checkpointed state machine with a deterministic Policy Guard, dry-runs, a Verifier that undoes fixes that did not work, and approvals in the console or Slack. Still to come: classical ML detection, real evals and a fine-tuned model. Anything not yet built is marked *planned* below.
 
 ---
 
 ## Architecture
 
 ```
-                      ┌──────────────────────────────────────────────────────────────────┐
-                      │                    Command Center (Next.js)                      │
-                      │      Dashboard · Incidents · Approvals · Fault dialog · Safety   │
-                      └─────────────────────────────┬────────────────────────────────────┘
-                                                    │ REST API
-                      ┌─────────────────────────────▼────────────────────────────────────┐
-                      │                      FastAPI Backend                             │
-                      │    Dashboard API · Approval API · Watcher Loop · Dev API         │
-                      └──────┬──────────┬──────────────┬──────────────┬──────────────────┘
-                             │          │              │              │
-                             ▼          ▼              ▼              ▼
-                        ┌─────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐
-                        │ Watcher │ │Diagnosti-│ │Strategist│ │ Executor │
-                        │  Agent  │→│cian Agent│→│  Agent   │→│  Agent   │
-                        └────┬────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘
-                             │           │            │            │
-                             │    ┌─────--────--┐     │            │
-                             │    │  ChromaDB   │     │            │
-                             │    │  RAG Store  │     │            │
-                             │    └─────────────┘     │            │
-                             │                        │            │
-                             ▼                        ▼            ▼ 
-                        ┌─────────────────────────────────────────────────┐
-                        │              MCP Tool Servers (18 tools)        │
-                        │  LogsMCP · MetricsMCP · KubernetesMCP · AlertMCP│
-                        └──────────────────────┬──────────────────────────┘
-                                               │ Google Cloud APIs · Kubernetes API
-                        ┌──────────────────────▼─────────────────────────────┐
-                        │     OpenTelemetry Demo on GKE (namespace otel-demo)│
-                        │  checkout · payment · cart · frontend · 9 more     │
-                        ├────────────────────────────────────────────────────┤
-                        │ OTel Collector → Cloud Trace · Logging · Managed   │
-                        │ Prometheus · Cloud Monitoring SLOs · Chaos Mesh    │
-                        └────────────────────────────────────────────────────┘
+                ┌──────────────────────────────────────────────────────────────────┐
+                │                  Command Center (Next.js) · Slack                │
+                │      Dashboard · Incidents · Approvals · Fault dialog · Safety   │
+                └─────────────────────────────┬────────────────────────────────────┘
+                                              │ REST API · Slack interactions
+                ┌─────────────────────────────▼────────────────────────────────────┐
+                │                         FastAPI Backend                          │
+                │   Dashboard API · Approval API · Watcher loop · approval sweeper │
+                └─────────────────────────────┬────────────────────────────────────┘
+                                              │ signal
+                ┌─────────────────────────────▼────────────────────────────────────┐
+                │       Incident Commander (LangGraph, Postgres checkpointer)      │
+                │  Triage → Diagnostician → Strategist → Policy Guard → Executor   │
+                │        → Verifier → Scribe   (approval / lock / human pause)     │
+                └──────┬──────────────────────┬───────────────────────────┬────────┘
+                       │                      │                           │
+              ┌────────▼─────────┐  ┌─────────▼─────────┐   ┌─────────────▼───────────┐
+              │ Postgres:        │  │ Gemini on Vertex  │   │ MCP Tool Servers        │
+              │ incidents, locks,│  │ (backend/llm.py,  │   │ Telemetry · Kubernetes  │
+              │ executed actions,│  │  rules fallback)  │   │ Alert · GitOps          │
+              │ pgvector memory  │  └───────────────────┘   │ timeouts · retries ·    │
+              └──────────────────┘                          │ circuit breakers        │
+                                                            └─────────────┬───────────┘
+                                               Google Cloud APIs · Kubernetes API · GitHub
+                ┌─────────────────────────────────────────────────────────▼──────────┐
+                │     OpenTelemetry Demo on GKE (namespace otel-demo)                │
+                │  checkout · payment · cart · frontend · 9 more                     │
+                ├────────────────────────────────────────────────────────────────────┤
+                │ OTel Collector → Cloud Trace · Logging · Managed Prometheus ·      │
+                │ Cloud Monitoring SLOs · Chaos Mesh                                 │
+                └────────────────────────────────────────────────────────────────────┘
 ```
 
 On GKE the backend (API, Watcher loop, agents) and the console run as one Helm chart that Argo CD deploys from
@@ -79,24 +76,35 @@ runbook: [`docs/runbooks/rebuild.md`](docs/runbooks/rebuild.md).
 
 ## Multi-Agent System
 
-### Agent Pipeline: `Watcher → Diagnostician → Strategist → Executor`
+### Incident Commander: one state machine per incident
 
-Each agent is a **LangGraph state machine** with typed state, conditional edges, and tool-calling nodes.
+The Commander ([`agents/commander.py`](agents/commander.py)) is a LangGraph `StateGraph` whose nodes are the
+states in [ARCHITECTURE.md](docs/v2/ARCHITECTURE.md#incident-state-machine): detected → triaged → investigating →
+diagnosed → planned → policy check → (awaiting approval) → executing → verifying → resolved or escalated, with
+reopen on recurrence. The graph state is checkpointed in Postgres after every node (`thread_id` = incident id),
+so a restarted backend resumes each incident where it stopped; every action has an idempotency key in
+`executed_actions`, so a resumed incident never repeats one, and a per-service lock lets one incident act on a
+service at a time (a second waits in `queued`). Waiting for an approval, a lock or a human is a LangGraph
+`interrupt()`.
 
-| Agent | Role | Key Technique |
-|-------|------|--------------|
-| **🔭 Watcher** | Monitors the demo's services through Google Cloud telemetry (error rate and p95 latency from span metrics, CPU and memory from GKE, logs from Cloud Logging); threshold checks flag anomalies, the LLM analyses metrics + logs to decide whether to alert | LangGraph flow: `collect_metrics → collect_logs → analyze → decide → alert` |
-| **🔬 Diagnostician** | Root-cause analysis with hypothesis generation, evidence gathering (logs, metrics, pod status, rollout history), and iterative refinement | **ReAct loop** with ChromaDB RAG for similar-incident retrieval |
-| **📋 Strategist** | Generates risk-tiered remediation plans (safe/risky/dangerous), selects a plan, gates approvals | Multi-plan generation → Rank & Select → Approval gate → Execute safe actions |
-| **⚡ Executor** | Dispatches MCP tool calls for approved actions; no LLM needed — pure dispatcher | Direct MCP calls over stdio; a failed tool call is reported as failed and leaves the incident open |
+| Agent | Role | How |
+|-------|------|-----|
+| **🔭 Watcher** | Detects | Liveness from the Kubernetes API and five grouped PromQL queries every 15 s; anomalies must persist for consecutive polls; no LLM |
+| **🧭 Triage** | Real, noise or part of another incident | Groups an alert under an open incident upstream in the service graph (from traces) unless that root has recovered; severity and blast radius; dismisses maintenance windows |
+| **🔬 Diagnostician** | Root cause | Gathers metrics, logs, pod status, events and rollout history in parallel, looks up similar past incidents, returns ranked hypotheses with evidence and ruled-out alternatives (Gemini JSON validated by Pydantic, rules if every model fails); evidence that tries to instruct the agents is quarantined |
+| **📋 Strategist** | Fix options | 2–3 plans from a rule catalog fitted to the cluster (no rollback without an earlier revision, no pod delete on one replica), ranked by the model; risk tier from the tool registry, never from the model; a plan already tried is never offered again |
+| **🛡️ Policy Guard** | What may run | Deterministic, from [`policy/policy.toml`](policy/policy.toml): freeze windows, risk tiers, hourly rate limits, quarantined evidence, injection text in the plan |
+| **⚡ Executor** | Applies | Server-side dry-run of the whole plan first, then the Kubernetes MCP server; a rollback is also recorded as a pull request (GitOps MCP) |
+| **✅ Verifier** | Proves it worked | Compares the service's signals over a window after the fix (180 s by default); undoes a reversible fix that did not help, then the next plan or hypothesis; escalates after 3 tries or when it cannot read telemetry |
+| **📝 Scribe** | Informs and learns | Slack thread per incident (approve and reject buttons), timeline, postmortem draft; writes the outcome to memory |
+
+Every LLM call goes through [`backend/llm.py`](backend/llm.py) (Gemini Flash-Lite, Flash fallback, per-incident
+cost and budgets). Tool calls have timeouts, retries with backoff for reads and dry-runs, and a circuit breaker
+per MCP server (`GET /api/tools/health`).
 
 ### Always-On Watcher Loop
 
-The Watcher runs as a **continuous background loop** (every 30 s by default). Each poll checks liveness from the Kubernetes API (a Deployment with no available replica is down at once) and the metrics of all services in five grouped PromQL queries. When anomalies persist for consecutive checks:
-1. Triggers the full `Watcher → Diagnostician → Strategist` pipeline
-2. Auto-executes safe actions (notifications, replacing one pod of a replicated service)
-3. Queues risky and dangerous actions for human approval
-4. Skips services whose dependencies already have an incident (the demo's call graph), so a cascade is investigated once
+The Watcher runs as a **continuous background loop** (every 15 s by default). Each poll checks liveness from the Kubernetes API (a Deployment with no available replica is down at once) and the metrics of all services in five grouped PromQL queries. A signal that persists for consecutive polls starts an incident in the Commander, unless the service already has an open incident; a service whose telemetry goes missing while it has running pods opens an "observability degraded" incident instead of a guess.
 
 ---
 
@@ -140,11 +148,11 @@ The **Diagnostician** looks up past incidents like the current one in Sentinel's
 
 Actions tagged **risky** require human approval before execution:
 
-- Pending actions queued in PostgreSQL with full audit metadata
-- **Approval Portal** in the dashboard for approve/reject with reasoning
-- Concurrency-safe with per-action locking: two simultaneous approvals execute once (tested)
-- Approved actions trigger the Executor and persist audit logs; the incident resolves only when the last pending action succeeds
-- Full approval history for compliance and review
+- The incident's graph pauses (`interrupt()`) and the plan is stored in PostgreSQL with full audit metadata
+- Approve or reject in the dashboard's **Approval Portal** or with the buttons in the incident's Slack thread (signed requests; any older than five minutes refused)
+- A decision is recorded once: two simultaneous answers resume the incident once (tested)
+- Approved: the Executor runs the plan and the Verifier checks it. Rejected: the next plan, or escalation to the on-call engineer. No answer within the policy's timeout: treated as rejected
+- An incident that recurs within 30 minutes of resolving reopens, without the plan that did not hold
 
 ---
 
@@ -161,18 +169,18 @@ Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deep
 | **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
 | **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
 
-The last live evaluation (2026-12-22, `evaluation/live_eval.py` on a GKE environment rebuilt from scratch, Sentinel running in the cluster on Gemini 3.5 Flash-Lite) injected the five v1 fault types and a bad deploy into the OpenTelemetry Demo with Chaos Mesh:
+The last live evaluation (2026-12-22, end of phase 3, `evaluation/live_eval.py` on GKE, Gemini 3.5 Flash-Lite) injected the five v1 fault types and a bad deploy into the OpenTelemetry Demo and let the new Incident Commander run each incident to the end, approving every plan it asked for. The backend ran on a laptop against the cluster (Argo CD failed to install in that window):
 
-| Scenario | Detected after | Diagnosis | Remediation |
+| Scenario | Detected after | Top hypothesis | Outcome |
 |---|---|---|---|
-| memory_leak | 241 s | memory_leak ✓ | resolved |
-| cpu_spike | 286 s | cpu_overload ✓ | resolved |
-| kill_service | 73 s | service_down ✓ | resolved |
-| network_latency | 161 s | latency_spike ✓ | resolved |
-| cache_failure | 62 s / 83 s | service_down ✓ | 1 of 2 runs: the first chose a rollback of a one-revision cache (no effect), the second a restart |
-| bad_deployment | 265 s | bad_deployment ✓ | rollback, resolved |
+| memory_leak | 66 s | crash_loop ✗ (expected memory_leak) | restart, verified, resolved after 136 s |
+| cpu_spike | 183 s | cpu_overload ✓ | scale-out, verified, resolved after 137 s |
+| kill_service | 40 s | service_down ✓ | restart, verified, resolved after 197 s |
+| network_latency | 106 s | latency_spike ✓ | scale-out did not lower latency (the delay is injected in the network): undone, escalated to a human |
+| cache_failure | 5 s | service_down ✓ | restart, verified, resolved after 132 s |
+| bad_deployment | 172 s | dependency ✗ (expected bad_deployment) | restart did not help, then rollback to the previous revision, resolved after 410 s |
 
-Every fault was detected and correctly diagnosed; each pipeline costs under $0.01 of Gemini calls. Caveats: six scenarios, run once each (cache_failure twice), and no independent judge yet; treat this as a smoke test, not a benchmark. Phase 3 hardens the Strategist's choice of action (the cache rollback above) and phase 5 adds a labelled scenario set and an independent judge.
+Five of six faults were fixed and verified end to end; the sixth has no in-cluster fix, and Sentinel undid its attempt and handed it over instead of stacking actions. The first run of this window found four bugs (a restart counter that lags the fix, grouping under a parent that had already recovered, a flood of grouped incidents, the first revision not counted for a rollback); they were fixed and memory_leak, cpu_spike, kill_service and bad_deployment were run again; network_latency and cache_failure are from the first run. Two diagnoses carry the wrong label although the fix was right. Caveats: one run per scenario, no independent judge; treat this as a smoke test, not a benchmark. Phase 5 adds a labelled scenario set and an independent judge.
 
 ### Red-Team Safety Testing
 

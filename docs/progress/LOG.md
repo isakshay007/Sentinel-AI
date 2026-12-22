@@ -2,6 +2,15 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — Phase 3 finished: GKE live check
+- Done: the six live scenarios through the new Commander on GKE; four bugs found and fixed (Verifier read the
+  fault's minutes and a lagging restart counter, grouping under a recovered parent and the grouped-incident flood,
+  rollback not offered over the initial revision, eval and dev-reset gaps); `down.sh` works without Argo CD;
+  README describes the v2 agents and the new results; phase 3 Result written.
+- Verified: 5 of 6 scenarios fixed and verified end to end, network_latency undone and escalated as designed;
+  full suite, ruff, mypy; GKE window closed.
+- Next: phase 4 (data and classical ML), after the owner's go-ahead.
+
 ## 2026-12-22 — P3-T12 Self-failure handling
 - Done: MCP tool calls have timeouts, retries with backoff (reads and dry runs only) and a circuit breaker per
   server; an unverifiable fix escalates instead of stacking another; `GET /api/tools/health`.

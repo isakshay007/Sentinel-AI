@@ -34,10 +34,10 @@ def test_v1_scenarios_use_the_fault_mapped_to_them() -> None:
 async def test_offline_eval_scenarios_name_real_faults_services_and_tools() -> None:
     pytest.importorskip("deepeval", reason="needs the eval dependency group (uv sync --group eval)")
     from evaluation import eval_pipeline
-    from mcp_servers import alert_server, k8s_server, logs_server, metrics_server
+    from mcp_servers import alert_server, k8s_server, telemetry_server
 
     served = set()
-    for server in (alert_server, k8s_server, logs_server, metrics_server):
+    for server in (alert_server, k8s_server, telemetry_server):
         served |= {t.name for t in await server.mcp.list_tools()}
     for config in eval_pipeline.SCENARIO_TEST_CASES.values():
         assert catalog.get(config["fault"]).target == config["service"]

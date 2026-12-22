@@ -19,9 +19,9 @@ from mcp.client.stdio import stdio_client
 
 # Server configurations
 SERVERS = {
-    "LogsMCP": {
+    "TelemetryMCP": {
         "command": sys.executable,
-        "args": ["-m", "mcp_servers.logs_server"],
+        "args": ["-m", "mcp_servers.telemetry_server"],
         "test_calls": [
             {
                 "tool": "search_logs",
@@ -33,12 +33,7 @@ SERVERS = {
                 "args": {"minutes": 60, "service": "checkout", "include_warnings": True},
                 "description": "Get recent errors and warnings",
             },
-        ],
-    },
-    "MetricsMCP": {
-        "command": sys.executable,
-        "args": ["-m", "mcp_servers.metrics_server"],
-        "test_calls": [
+            {"tool": "get_service_graph", "args": {}, "description": "Dependency graph"},
             {
                 "tool": "get_current_metrics",
                 "args": {"service": "checkout"},

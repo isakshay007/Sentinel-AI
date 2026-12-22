@@ -122,7 +122,7 @@ async def test_mcp_tool_caller_success_and_failure(monkeypatch):
     ok = FakeStdio(content=[TextContent(type="text", text='{"total_matches": 3}')])
     monkeypatch.setattr(diagnostician, "stdio_client", ok.stdio_client)
     monkeypatch.setattr(diagnostician, "ClientSession", ok.client_session)
-    assert await diagnostician.MCPToolCaller.call_tool("mcp_servers.logs_server", "search_logs", {}) == {
+    assert await diagnostician.MCPToolCaller.call_tool("mcp_servers.telemetry_server", "search_logs", {}) == {
         "total_matches": 3
     }
 
@@ -241,7 +241,7 @@ async def test_gather_evidence_picks_log_search_term_from_hypothesis(fake_mcp, h
     mcp = fake_mcp(diagnostician, evidence_mcp_replies())
     await diagnostician.gather_evidence(base_state(hypothesis=hypothesis))
     ((server, _tool, args),) = mcp.calls_to("search_logs")
-    assert server == "mcp_servers.logs_server"
+    assert server == "mcp_servers.telemetry_server"
     assert args["query"] == term
     assert args["service"] == SERVICE
 

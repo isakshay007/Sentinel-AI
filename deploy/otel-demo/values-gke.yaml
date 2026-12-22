@@ -9,6 +9,12 @@ opentelemetry-collector:
   # Telemetry to Google Cloud (P2-T4). Identity: the otel-collector Kubernetes service account, granted
   # writer roles through Workload Identity in infra/env/observability.tf; no key.
   config:
+    connectors:
+      # Who calls whom, from the traces (P3-T3): traces_service_graph_request_total{client, server}. A few
+      # series per edge; Triage reads it through the telemetry MCP server's get_service_graph.
+      servicegraph:
+        latency_histogram_buckets: [100ms, 1s]
+        store: { ttl: 10s, max_items: 1000 }
     exporters:
       googlecloud:
         log: { default_log_name: otel-demo }
@@ -28,13 +34,13 @@ opentelemetry-collector:
         error_mode: ignore
         metrics:
           metric:
-            - 'not (IsMatch(name, "^traces\\.span\\.metrics\\.") or IsMatch(name, "^k8s\\."))'
+            - 'not (IsMatch(name, "^traces\\.span\\.metrics\\.") or IsMatch(name, "^traces[._]service[._]graph[._]request[._]total$") or IsMatch(name, "^k8s\\."))'
     service:
       pipelines:
         traces:
-          exporters: [googlecloud, span_metrics]
+          exporters: [googlecloud, span_metrics, servicegraph]
         metrics:
-          receivers: [otlp, span_metrics, k8s_cluster]
+          receivers: [otlp, span_metrics, servicegraph, k8s_cluster]
           processors: [k8s_attributes, memory_limiter, filter/gcp_metrics, resource_detection, resource, batch]
           exporters: [googlemanagedprometheus]
         logs:

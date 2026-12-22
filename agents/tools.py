@@ -23,8 +23,7 @@ class Tool:
 
 _K8S = "mcp_servers.k8s_server"
 _ALERT = "mcp_servers.alert_server"
-_METRICS = "mcp_servers.metrics_server"
-_LOGS = "mcp_servers.logs_server"
+_TELEMETRY = "mcp_servers.telemetry_server"
 
 TOOLS: dict[str, Tool] = {
     # Kubernetes (deploy/helm/sentinel/templates/rbac.yaml limits what these can touch)
@@ -40,11 +39,13 @@ TOOLS: dict[str, Tool] = {
     "send_notification": Tool(_ALERT, SAFE),
     "create_incident_ticket": Tool(_ALERT, SAFE),
     "get_on_call_engineer": Tool(_ALERT, SAFE),
-    # Telemetry
-    "get_current_metrics": Tool(_METRICS, SAFE),
-    "get_metric_history": Tool(_METRICS, SAFE),
-    "detect_anomaly": Tool(_METRICS, SAFE),
-    "search_logs": Tool(_LOGS, SAFE),
+    # Telemetry (metrics, logs, service graph)
+    "get_current_metrics": Tool(_TELEMETRY, SAFE),
+    "get_metric_history": Tool(_TELEMETRY, SAFE),
+    "detect_anomaly": Tool(_TELEMETRY, SAFE),
+    "search_logs": Tool(_TELEMETRY, SAFE),
+    "get_recent_errors": Tool(_TELEMETRY, SAFE),
+    "get_service_graph": Tool(_TELEMETRY, SAFE),
 }
 
 # Actions that change the target system (as opposed to reading it or telling people).

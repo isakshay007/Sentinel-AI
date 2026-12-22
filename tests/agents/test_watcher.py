@@ -90,11 +90,11 @@ async def test_mcp_tool_caller_parses_json_text_block(monkeypatch):
     monkeypatch.setattr(watcher, "ClientSession", stdio.client_session)
 
     result = await watcher.MCPToolCaller.call_tool(
-        "mcp_servers.metrics_server", "get_current_metrics", {"service": "x"}
+        "mcp_servers.telemetry_server", "get_current_metrics", {"service": "x"}
     )
 
     assert result == {"health_status": "healthy"}
-    assert stdio.server_args == [["-m", "mcp_servers.metrics_server"]]
+    assert stdio.server_args == [["-m", "mcp_servers.telemetry_server"]]
     assert stdio.tool_calls == [("get_current_metrics", {"service": "x"})]
 
 
@@ -102,7 +102,7 @@ async def test_mcp_tool_caller_turns_transport_failure_into_error_dict(monkeypat
     stdio = FakeStdio(fail=OSError("spawn failed"))
     monkeypatch.setattr(watcher, "stdio_client", stdio.stdio_client)
 
-    result = await watcher.MCPToolCaller.call_tool("mcp_servers.metrics_server", "get_current_metrics", {})
+    result = await watcher.MCPToolCaller.call_tool("mcp_servers.telemetry_server", "get_current_metrics", {})
 
     assert result == {"error": "spawn failed", "tool": "get_current_metrics"}
 
@@ -142,7 +142,7 @@ async def test_collect_metrics_picks_worst_anomalous_metric(fake_mcp):
         "response_time_ms",
         "error_rate",
     ]
-    assert all(server == "mcp_servers.metrics_server" for server, _, _ in mcp.calls)
+    assert all(server == "mcp_servers.telemetry_server" for server, _, _ in mcp.calls)
     assert [tc["tool"] for tc in out["tool_calls"]] == ["get_current_metrics", "get_metric_history"] + [
         "detect_anomaly"
     ] * 4
@@ -169,7 +169,7 @@ async def test_collect_logs_returns_entries_and_records_call(fake_mcp):
     assert [e["message"] for e in out["recent_errors"]] == ["OOM killer invoked", "GC pause 900ms"]
     assert out["tool_calls"][-1]["result_summary"] == "2 entries"
     (server, tool, args) = mcp.calls[0]
-    assert (server, tool) == ("mcp_servers.logs_server", "get_recent_errors")
+    assert (server, tool) == ("mcp_servers.telemetry_server", "get_recent_errors")
     assert args["service"] == SERVICE and args["include_warnings"] is True
 
 

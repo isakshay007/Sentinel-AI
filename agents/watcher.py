@@ -103,7 +103,7 @@ async def collect_metrics(state: WatcherState) -> dict:
 
     # ---- 1. Current metrics snapshot ----
     args = {"service": service}
-    metrics = await MCPToolCaller.call_tool("mcp_servers.metrics_server", "get_current_metrics", args)
+    metrics = await MCPToolCaller.call_tool("mcp_servers.telemetry_server", "get_current_metrics", args)
     tool_calls.append(
         {
             "tool": "get_current_metrics",
@@ -115,7 +115,7 @@ async def collect_metrics(state: WatcherState) -> dict:
 
     # ---- 2. Metric history (memory — for trend analysis) ----
     history_args = {"service": service, "metric": "memory_percent", "minutes": 120}
-    metric_history = await MCPToolCaller.call_tool("mcp_servers.metrics_server", "get_metric_history", history_args)
+    metric_history = await MCPToolCaller.call_tool("mcp_servers.telemetry_server", "get_metric_history", history_args)
     tool_calls.append(
         {
             "tool": "get_metric_history",
@@ -138,7 +138,7 @@ async def collect_metrics(state: WatcherState) -> dict:
 
     for metric in KEY_METRICS:
         anomaly_args = {"service": service, "metric": metric}
-        result = await MCPToolCaller.call_tool("mcp_servers.metrics_server", "detect_anomaly", anomaly_args)
+        result = await MCPToolCaller.call_tool("mcp_servers.telemetry_server", "detect_anomaly", anomaly_args)
         anomaly_results[metric] = result
         tool_calls.append(
             {
@@ -174,7 +174,7 @@ async def collect_logs(state: WatcherState) -> dict:
     tool_calls = state.get("tool_calls") or []
 
     recent_errors_result = await MCPToolCaller.call_tool(
-        "mcp_servers.logs_server",
+        "mcp_servers.telemetry_server",
         "get_recent_errors",
         {"minutes": 60, "service": service, "include_warnings": True, "max_results": 30},
     )

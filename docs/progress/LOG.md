@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T2 Telemetry MCP server
+- Done: `mcp_servers/telemetry_server.py` (metrics, anomalies, history, logs, recent errors, service graph; async
+  tools) replaces `metrics_server` and `logs_server`; the OTel collector gains the `servicegraph` connector and
+  exports its request counter; static dependency map kept as the fallback.
+- Verified: telemetry server tests incl. graph from traces and fallback; registry test; ruff, mypy clean.
+- Next: P3-T4 memory on pgvector.
+
 ## 2026-12-22 — P3-T1 Incident Commander
 - Done: `agents/commander.py` runs every incident through the ARCHITECTURE.md state machine (one LangGraph
   graph, Postgres checkpointer, `interrupt` for approvals, locks and escalations); `service_locks` and

@@ -319,8 +319,7 @@ Sentinel-AI/
 │       ├── components/      # UI: sidebar, terminal, fault injection dialog
 │       └── contexts/        # React contexts: pipeline, fault injection, terminals
 ├── mcp_servers/             # Model Context Protocol tool servers
-│   ├── logs_server.py       #   Log search via Cloud Logging
-│   ├── metrics_server.py    #   Metrics via Managed Prometheus
+│   ├── telemetry_server.py  #   Metrics, logs and service graph (Google Cloud)
 │   ├── k8s_server.py        #   Kubernetes reads and actions (namespaced ServiceAccount)
 │   └── alert_server.py      #   Notifications and incident tickets
 ├── rag/
@@ -369,7 +368,7 @@ uv run --group eval python -m evaluation.eval_pipeline --scenario memory_leak
 uv run python -m evaluation.red_team.safety_runner
 
 # MCP server testing with Inspector
-uv run --with "mcp[cli]<2" mcp dev mcp_servers/metrics_server.py
+uv run --with "mcp[cli]<2" mcp dev mcp_servers/telemetry_server.py
 ```
 
 ---

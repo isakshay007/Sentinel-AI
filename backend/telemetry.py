@@ -85,6 +85,18 @@ LATENCY_MS = {
 }
 
 
+# What each demo service calls (OpenTelemetry Demo architecture): the dependency graph when the traces' service
+# graph has no data yet (servicegraph connector, deploy/otel-demo/values-gke.yaml).
+DEPENDENCIES: dict[str, list[str]] = {
+    "frontend-proxy": ["frontend"],
+    "frontend": ["ad", "cart", "checkout", "currency", "product-catalog", "recommendation", "shipping"],
+    "checkout": ["cart", "currency", "email", "payment", "product-catalog", "shipping"],
+    "cart": ["valkey-cart"],
+    "recommendation": ["product-catalog"],
+    "shipping": ["quote"],
+}
+
+
 def thresholds(service: str | None) -> dict[str, float]:
     """THRESHOLDS with the service's own latency threshold."""
     out = dict(THRESHOLDS)
@@ -497,3 +509,28 @@ async def search_logs(
         resp = await _send(client, "POST", "https://logging.googleapis.com/v2/entries:list", json=body)
         data = resp.json()
     return [_entry(e) for e in data.get("entries", [])]
+
+
+# --- dependency graph ----------------------------------------------------------------------------------
+
+
+SERVICE_GRAPH_QUERY = "sum by (client, server) (rate(traces_service_graph_request_total[15m])) > 0"
+
+
+async def service_graph() -> tuple[dict[str, list[str]], str]:
+    """Who calls whom: ``({caller: [callees]}, source)``. From the traces' service graph (edges seen in the last
+    15 minutes) when it has data, else the static DEPENDENCIES."""
+    edges: dict[str, set[str]] = {}
+    try:
+        async with await _async_client() as client:
+            r = await _send(client, "GET", f"{_prom_base()}/query", params={"query": SERVICE_GRAPH_QUERY})
+            for row in r.json().get("data", {}).get("result", []):
+                labels = row.get("metric", {})
+                caller, callee = labels.get("client"), labels.get("server")
+                if caller and callee and caller != callee:
+                    edges.setdefault(caller, set()).add(callee)
+    except Exception as exc:
+        logger.debug("service graph unavailable: %s", exc)
+    if edges:
+        return {k: sorted(v) for k, v in edges.items()}, "traces"
+    return {k: list(v) for k, v in DEPENDENCIES.items()}, "static"

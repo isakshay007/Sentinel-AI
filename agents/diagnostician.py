@@ -267,7 +267,7 @@ async def gather_evidence(state: DiagnosticianState) -> dict:
         search_term = "connection"
 
     log_result = await MCPToolCaller.call_tool(
-        "mcp_servers.logs_server",
+        "mcp_servers.telemetry_server",
         "search_logs",
         {"query": search_term, "service": service, "minutes_ago": 120, "max_results": 15},
     )
@@ -291,7 +291,7 @@ async def gather_evidence(state: DiagnosticianState) -> dict:
     # Evidence 2: Check multiple metrics
     for metric in ["memory_percent", "error_rate", "response_time_ms", "cpu_percent"]:
         metric_args = {"service": service, "metric": metric}
-        anomaly_result = await MCPToolCaller.call_tool("mcp_servers.metrics_server", "detect_anomaly", metric_args)
+        anomaly_result = await MCPToolCaller.call_tool("mcp_servers.telemetry_server", "detect_anomaly", metric_args)
         tool_calls.append(
             {
                 "tool": "detect_anomaly",

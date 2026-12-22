@@ -2,22 +2,23 @@
 
 ## Overview
 
-SentinelAI uses 4 MCP servers exposing 17 tools (16 distinct names; `get_recent_errors` exists on both Logs and
-Metrics) that agents call over the Model Context Protocol. Each server runs as a stdio subprocess.
+SentinelAI uses 3 MCP servers exposing 17 tools that agents call over the Model Context Protocol. Each server runs
+as a stdio subprocess of the backend (ADR-0002). P3-T8 adds the GitOps server.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                    Agent (MCP Client)                   │
-│     Strategist / Executor route via agents/tools.py     │
-└────┬──────────┬──────────────┬──────────────┬───────────┘
-     │          │              │              │
-     ▼          ▼              ▼              ▼
-┌─────────┐ ┌──────────┐ ┌──────────────┐ ┌──────────┐
-│ LogsMCP │ │MetricsMCP│ │KubernetesMCP │ │ AlertMCP │
-│ 2 tools │ │ 4 tools  │ │   8 tools    │ │ 3 tools  │
-└─────────┘ └──────────┘ └──────────────┘ └──────────┘
-   Cloud       Managed      Kubernetes API   simulated
-  Logging    Prometheus     (sentinel SA)
+│              Incident Commander's agents                │
+│        route every call through agents/tools.py         │
+└──────────┬───────────────────┬──────────────┬───────────┘
+           │                   │              │
+           ▼                   ▼              ▼
+   ┌──────────────┐    ┌──────────────┐ ┌──────────┐
+   │ TelemetryMCP │    │KubernetesMCP │ │ AlertMCP │
+   │   6 tools    │    │   8 tools    │ │ 3 tools  │
+   └──────────────┘    └──────────────┘ └──────────┘
+   Managed Prometheus,  Kubernetes API   simulated
+   Cloud Logging,       (sentinel SA)
+   traces' service graph
 ```
 
 `agents/tools.py` is the single table of tool → server and tool → risk tier. Every `service` argument must be a
@@ -25,84 +26,69 @@ Kubernetes name (`[a-z0-9-]`, at most 63 characters) before it reaches PromQL, a
 
 ---
 
-## LogsMCP Server (mcp_servers/logs_server.py)
+## TelemetryMCP Server (mcp_servers/telemetry_server.py)
 
-Reads Cloud Logging: entries from the service's containers in the demo namespace (`resource.type="k8s_container"`).
-GKE marks stderr ERROR and stdout INFO unless the line is JSON with its own severity.
+Everything the agents read about the demo's behaviour, read-only, from Google Cloud (`backend/telemetry.py`,
+ADR-0005). Metrics are PromQL on Managed Service for Prometheus: error rate and p95 latency from the collector's
+span metrics (server spans), CPU and memory from GKE's container metrics as a percentage of the container's limit
+(or request when it has none), restarts and availability from cluster metrics. Logs are Cloud Logging entries
+from the service's containers (`resource.type="k8s_container"`); GKE marks stderr ERROR and stdout INFO unless the
+line is JSON with its own severity. The service graph is the collector's `servicegraph` connector
+(`traces_service_graph_request_total{client, server}`).
 
 | Tool | Risk | Description |
 |------|------|-------------|
-| `search_logs` | safe | Search a service's logs by keyword, minimum severity and time range |
-| `get_recent_errors` | safe | Recent ERROR (and optionally WARNING) entries, counted by level |
+| `get_current_metrics` | safe | Latest CPU %, memory %, p95 latency, error rate, restarts, up, health status |
+| `get_metric_history` | safe | A metric over time with trend and statistics |
+| `detect_anomaly` | safe | Threshold check for one metric (critical at 1.2× the threshold) |
+| `search_logs` | safe | A service's logs by keyword, minimum severity and time range |
+| `get_recent_errors` | safe | Recent ERROR (and by default WARNING) entries, counted by level |
+| `get_service_graph` | safe | Who calls whom: from traces, else the demo's known architecture |
+
+### get_current_metrics
+```
+Args:    service: str
+Returns: { service, health_status, up, metrics: { cpu_percent, memory_percent, response_time_ms, error_rate,
+           restarts }, thresholds: {...} }
+```
+
+### get_metric_history
+```
+Args:    service: str, metric: cpu_percent | memory_percent | response_time_ms | error_rate | restarts,
+         minutes: int = 60
+Returns: { data_points, trend, values: [[timestamp, value]...], min, max, avg, statistics: {...} }
+```
+
+### detect_anomaly
+```
+Args:    service: str, metric: str
+Returns: { is_anomalous, severity: "normal"|"warning"|"critical", evidence: { current_value, threshold } }
+No telemetry, or telemetry that cannot be read, counts as a critical anomaly.
+```
 
 ### search_logs
 ```
-Args:
-  query: str          — Search term (quoted; matches any field)
-  severity: str?      — Minimum severity: DEBUG, INFO, NOTICE, WARNING (or WARN), ERROR, CRITICAL, ...
-  service: str        — Service name (required)
-  minutes_ago: int    — Time window (default: 60)
-  max_results: int    — Max entries (default: 20)
-
+Args:    query: str (matches any field; empty for all), service: str, severity: str? (minimum),
+         minutes_ago: int = 60, max_results: int = 20
 Returns: { results: [{timestamp, message, level}], total_matches, filters: {...} }
 ```
 
 ### get_recent_errors
 ```
-Args:
-  minutes: int           — Time window (default: 30)
-  service: str           — Service name (required)
-  include_warnings: bool — WARNING and above instead of ERROR and above (default: true)
-  max_results: int       — Max entries (default: 50)
-
-Returns: { results: [...], summary: { total_entries, by_service: { <service>: { <level>: count } } } }
+Args:    service: str, minutes: int = 30, include_warnings: bool = true, max_results: int = 50
+Returns: { results: [...], summary: { total_entries, by_level: { <level>: count } } }
 ```
 
----
-
-## MetricsMCP Server (mcp_servers/metrics_server.py)
-
-PromQL on Managed Service for Prometheus (`backend/telemetry.py`). Error rate and p95 latency come from the
-collector's span metrics (server spans), CPU and memory from GKE's container metrics as a percentage of the
-container's limit (or request when it has none).
-
-| Tool | Risk | Description |
-|------|------|-------------|
-| `get_current_metrics` | safe | Latest CPU %, memory %, p95 latency (ms) and error rate for a service |
-| `get_metric_history` | safe | A metric over time with trend and statistics |
-| `detect_anomaly` | safe | Threshold check for one metric (critical at 1.2× the threshold) |
-| `get_recent_errors` | safe | ERROR-and-above log entries for a service |
-
-### get_current_metrics
+### get_service_graph
 ```
-Args:
-  service: str — Service name
-
-Returns: { service, health_status, metrics: { cpu_percent, memory_percent, response_time_ms, error_rate } }
+Args:    none
+Returns: { source: "traces" | "static", graph: { <caller>: [<callee>, ...] } }
+Edges seen in the last 15 minutes. "static" is the OpenTelemetry Demo's architecture, used until traces have
+produced a graph (or when Managed Prometheus cannot be read).
 ```
 
-### get_metric_history
-```
-Args:
-  service: str    — Service name
-  metric: str     — cpu_percent | memory_percent | response_time_ms | error_rate
-  minutes: int    — Time window (default: 60)
-
-Returns: { data_points, trend, values: [[timestamp, value]...], min, max, avg,
-           statistics: { trend, change_percent, min, max, latest } }
-```
-
-### detect_anomaly
-```
-Args:
-  service: str    — Service name
-  metric: str     — Metric to check
-
-Returns: { is_anomalous, severity: "normal"|"warning"|"critical", evidence: { current_value, threshold } }
-Unknown or unreachable health counts as a critical anomaly.
-```
-
-Thresholds: CPU 80 %, memory 85 %, error rate 10 %, p95 latency 500 ms (the S2 SLO threshold).
+Thresholds: CPU 80 %, memory 85 %, error rate 10 %, p95 latency 500 ms (per-service where the demo's normal
+latency differs, `backend/telemetry.py`), restarts 0.5 in 5 minutes.
 
 ---
 

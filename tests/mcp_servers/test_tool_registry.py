@@ -3,11 +3,17 @@
 import pytest
 
 from agents import tools
-from mcp_servers import alert_server, k8s_server, logs_server, metrics_server
+from mcp_servers import alert_server, k8s_server, telemetry_server
 
 EXPECTED = {
-    metrics_server: {"get_current_metrics", "get_metric_history", "detect_anomaly", "get_recent_errors"},
-    logs_server: {"search_logs", "get_recent_errors"},
+    telemetry_server: {
+        "get_current_metrics",
+        "get_metric_history",
+        "detect_anomaly",
+        "search_logs",
+        "get_recent_errors",
+        "get_service_graph",
+    },
     k8s_server: {
         "get_workload_status",
         "get_rollout_history",

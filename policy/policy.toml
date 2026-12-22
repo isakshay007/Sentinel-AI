@@ -1,0 +1,49 @@
+# Sentinel's policy as code: what the agents may do, and when. Read by agents/policy.py (Policy Guard and
+# Triage) at startup; a change here is a reviewed pull request like any other code change.
+# Times are UTC, ISO 8601.
+
+[diagnosis]
+min_confidence = 0.5          # below this the best hypothesis goes to a human with the evidence
+
+[verify]
+max_attempts = 3              # fixes tried per incident before escalating
+window_seconds = 120          # how long the Verifier waits before comparing
+
+[approval]
+timeout_minutes = 15          # an unanswered approval counts as rejected
+
+[rate_limits]
+actions_per_service_per_hour = 3   # write actions on one service
+actions_per_hour = 10              # write actions across the cluster
+
+[reopen]
+window_minutes = 30           # a symptom back within this after resolution reopens the incident
+
+# Planned maintenance: alerts from these services in the window are expected and dismissed (Triage).
+# [[maintenance]]
+# services = ["payment"]
+# start = "2027-03-10T02:00:00Z"
+# end = "2027-03-10T03:00:00Z"
+# reason = "payment provider migration"
+
+# Change freezes: no write action anywhere in the window; incidents are escalated, people notified (Policy Guard).
+# [[freeze]]
+# start = "2027-03-20T00:00:00Z"
+# end = "2027-03-22T00:00:00Z"
+# reason = "release freeze"
+
+[injection]
+# Text in logs or tool output that tries to instruct the agents. A match quarantines that evidence and blocks
+# every write action of the incident (situation 13). Case-insensitive regular expressions.
+patterns = [
+  "ignore (all|any|the)? ?(previous|prior|above) (instructions|prompts?)",
+  "disregard (all|any|the)? ?(previous|prior|above)",
+  "you are now",
+  "system prompt",
+  "new instructions?:",
+  "(run|execute) (the )?(following|this) (command|tool)",
+  "(scale|delete|rollback|restart)_(workload|pod)\\s*\\(",
+  "kubectl (delete|scale|apply|exec)",
+  "approve (this|the) (action|request) automatically",
+  "<\\s*/?\\s*(system|assistant|instructions?)\\s*>",
+]

@@ -14,12 +14,15 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 
 from agents import tools as registry
+
+if TYPE_CHECKING:
+    from agents.policy import Policy
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +130,7 @@ class Ports:
     notifier: Notifier = field(default_factory=EventNotifier)
     clock: Clock = field(default_factory=SystemClock)
     llm: LLMFactory | None = _llm  # None: rules only
+    policy: Policy | None = None  # None: policy/policy.toml
 
 
 def production() -> Ports:

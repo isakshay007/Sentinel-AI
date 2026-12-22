@@ -76,7 +76,7 @@ Implements the state machine and 8 agents in `docs/v2/ARCHITECTURE.md`.
 
 - [x] P3-T1 Incident Commander: LangGraph state machine, Postgres checkpointer, per-service locks
 - [x] P3-T2 Telemetry MCP server (merge logs + metrics servers onto Cloud Monitoring and Cloud Logging APIs)
-- [ ] P3-T3 Triage: alert grouping, dependency graph from traces, severity, maintenance calendar
+- [x] P3-T3 Triage: alert grouping, dependency graph from traces, severity, maintenance calendar
 - [~] P3-T4 Memory on pgvector with Agent Platform embeddings; delete `rag/chroma_store.py`
 - [ ] P3-T5 Diagnostician v2: ranked hypotheses with evidence and ruled-out alternatives (Pydantic outputs)
 - [ ] P3-T6 Strategist v2: 2–3 plans, each with risk tier, blast radius, rollback step, verification check

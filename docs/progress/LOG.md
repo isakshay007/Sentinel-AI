@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T3 Triage
+- Done: `agents/triage.py` (maintenance windows and transient signals dismissed with a label for the detector;
+  root = anomalous service with no anomalous dependency on the traces' graph; downstream alerts grouped under
+  the open incident; recent rollout attached; blast radius and severity); `policy/policy.toml` and its loader.
+- Verified: situations 4 and 8 end to end; Triage unit tests; ruff, mypy clean.
+- Next: P3-T5 Diagnostician v2.
+
 ## 2026-12-22 — P3-T4 Memory on pgvector
 - Done: `agents/memory.py` stores postmortems and outcomes in a `memories` table (`vector(768)`, HNSW cosine)
   with `gemini-embedding-001` embeddings via `backend/llm.py`; word-match fallback without embeddings; the

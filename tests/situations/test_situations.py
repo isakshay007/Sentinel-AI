@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from agents.commander import Commander
-from tests.situations.helpers import actions, approvals, incident, signal, statuses
-from tests.situations.ports import FakeTools, fake_ports, metrics
+from tests.situations.helpers import actions, approvals, events, incident, signal, statuses
+from tests.situations.ports import BROKEN, FakeClock, FakeTools, fake_ports, metrics
 
 pytestmark = pytest.mark.anyio
 
@@ -55,6 +55,78 @@ async def test_2_risky_fix_waits_for_approval_then_resolves(commander: Commander
     ]
 
 
+# 4 ─ false positive or noise ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_4_transient_signal_is_dismissed_and_labelled_for_the_detector(
+    commander: Commander, tools: FakeTools
+) -> None:
+    tools.replies["get_current_metrics"] = metrics()  # already back to normal when triaged
+    iid = await commander.start(signal("cart", cpu_percent=92.0))
+
+    assert statuses(iid) == ["detected", "triaged", "dismissed"]
+    assert events(iid, "detector_label") == [{"service": "cart", "label": "false_positive"}]
+    assert tools.writes() == []
+
+
+async def test_4_maintenance_window_dismisses_as_expected(open_commander: Any) -> None:
+    from datetime import timedelta
+
+    from agents.policy import Policy, Window
+
+    clock = FakeClock()
+    window = Window(clock.now() - timedelta(minutes=5), clock.now() + timedelta(hours=1), "db migration", ("cart",))
+    ports = fake_ports(FakeTools(), clock=clock)
+    ports.policy = Policy(maintenance=(window,))
+    async with open_commander(ports) as c:
+        iid = await c.start(signal("cart", up=0))
+        other = await c.start(signal("checkout", up=0))
+
+    assert incident(iid).status == "dismissed"
+    assert events(iid, "detector_label")[0]["label"] == "maintenance"
+    assert incident(other).status != "dismissed"  # the window names cart only
+
+
+# 8 ─ cascading failure ─────────────────────────────────────────────────────────────────────────────────────
+
+
+async def test_8_cascade_is_fixed_at_the_upstream_service(commander: Commander, tools: FakeTools) -> None:
+    tools.replies["get_workload_status"] = {"replicas": {"desired": 2}}
+    first = signal("frontend", error_rate=0.4)
+    first.related = ["checkout", "cart"]  # anomalous in the same poll
+    iid = await commander.start(first)
+
+    inc = incident(iid)
+    assert inc.metadata_["root_service"] == "cart"
+    assert inc.status == "resolved"
+    assert tools.called("delete_pod")[0]["service"] == "cart"  # the upstream cause, not frontend
+    triage = commander_state_triage(inc)
+    assert triage["blast_radius"] == ["checkout", "frontend", "frontend-proxy"]
+    assert triage["severity"] == "critical"
+
+
+async def test_8_alert_downstream_of_an_open_incident_is_grouped_under_it(
+    commander: Commander, tools: FakeTools
+) -> None:
+    parent = await commander.start(signal("cart", cpu_percent=97.0))  # waits for approval on cart
+    child = await commander.start(signal("checkout", error_rate=0.4))  # checkout calls cart
+
+    assert incident(child).status == "grouped"
+    assert incident(child).metadata_["parent_incident_id"] == parent
+    assert approvals(child) == []
+
+
+def commander_state_triage(inc: Any) -> dict[str, Any]:
+    from backend.database import SessionLocal
+    from backend.models import AgentDecision
+
+    with SessionLocal() as s:
+        row = s.query(AgentDecision).filter_by(incident_id=inc.id, agent_name="triage").one()
+        import json
+
+        return json.loads(row.reasoning)
+
+
 # 9 ─ two incidents on the same service ─────────────────────────────────────────────────────────────────────
 
 
@@ -79,7 +151,7 @@ async def test_9_second_incident_waits_for_the_service_lock(commander: Commander
 
 async def test_15_crash_after_the_action_resumes_without_repeating_it(open_commander: Any) -> None:
     tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}})
-    tools.replies["get_current_metrics"] = [Crash(), metrics()]  # dies while verifying
+    tools.replies["get_current_metrics"] = [BROKEN, Crash(), metrics()]  # triage reads it, then dies verifying
     ports = fake_ports(tools)
     async with open_commander(ports) as c:
         with pytest.raises(Crash):

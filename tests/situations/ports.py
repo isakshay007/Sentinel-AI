@@ -32,13 +32,23 @@ def metrics(**values: Any) -> dict[str, Any]:
     return {**HEALTHY, "up": up, "health_status": status, "metrics": {**HEALTHY["metrics"], **values}}
 
 
+BROKEN = {
+    "service": "cart",
+    "health_status": "critical",
+    "up": 1,
+    "metrics": {"cpu_percent": 97.0, "memory_percent": 95.0, "response_time_ms": 900.0, "error_rate": 0.3},
+}
+
+
 class FakeTools:
     def __init__(self, replies: dict[str, Reply] | None = None) -> None:
         self.replies: dict[str, Reply] = {
             "get_workload_status": {"replicas": {"desired": 1, "ready": 1, "available": 1}, "pods": []},
             "get_rollout_history": {"current_revision": 2, "recent_deploy": False, "revisions": [{}, {}]},
-            "get_current_metrics": metrics(),
+            # broken until something is changed, healthy after: override for other stories
+            "get_current_metrics": lambda _args: metrics() if self.writes() else BROKEN,
             "get_on_call_engineer": {"name": "Riley (on call)"},
+            "get_service_graph": {"source": "static", "graph": {}},
         }
         self.replies.update(replies or {})
         self.calls: list[tuple[str, dict[str, Any]]] = []

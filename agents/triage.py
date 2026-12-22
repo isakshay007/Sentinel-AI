@@ -1,20 +1,149 @@
-"""Triage: is the signal real, which service to fix first, how bad is it.
+"""Triage: is the signal real, which service to fix first, how bad is it, who else is hurt. No model.
 
-P3-T1 baseline: every signal is real and its own root. P3-T3 adds grouping on the dependency graph, severity,
-blast radius, noise and maintenance.
+- **Maintenance.** A service inside a planned maintenance window (policy/policy.toml) is expected to misbehave:
+  dismissed, labelled ``maintenance`` for the detector.
+- **Noise.** A metrics signal whose service is back under every threshold by the time Triage reads it again
+  was transient: dismissed, labelled ``false_positive``.
+- **Grouping.** The dependency graph comes from the traces (telemetry server ``get_service_graph``). Of the
+  services anomalous together, the root is the one none of whose dependencies is also anomalous: the
+  upstream cause that the others' symptoms come from. A signal whose service depends on the root of an
+  incident already open joins that incident instead of opening a second (situation 8).
+- **Recent change.** A rollout of the root in the last 30 minutes is attached for the Diagnostician.
+- **Severity and blast radius.** Every service that calls the root, directly or not, is in the blast radius.
+  Critical when the root is down, a user-facing service shows symptoms, or three or more services do; a
+  signal with only warning-level anomalies is medium.
 """
 
 from __future__ import annotations
 
+from collections import deque
+from typing import Any
+
 from agents.ports import Ports
-from agents.schemas import Signal, TriageResult
+from agents.schemas import Severity, Signal, TriageResult
+from agents.verifier import breaches
+from backend.telemetry import DEPENDENCIES
+
+USER_FACING = frozenset({"frontend", "frontend-proxy"})
+RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 
-async def triage(signal: Signal, ports: Ports) -> TriageResult:
+def callees(graph: dict[str, list[str]], service: str) -> set[str]:
+    """Everything ``service`` depends on, directly or not."""
+    seen: set[str] = set()
+    todo = deque(graph.get(service, []))
+    while todo:
+        s = todo.popleft()
+        if s not in seen:
+            seen.add(s)
+            todo.extend(graph.get(s, []))
+    return seen
+
+
+def callers(graph: dict[str, list[str]], service: str) -> set[str]:
+    """Everything that depends on ``service``, directly or not: its blast radius."""
+    reverse: dict[str, list[str]] = {}
+    for caller, deps in graph.items():
+        for d in deps:
+            reverse.setdefault(d, []).append(caller)
+    return callees(reverse, service)
+
+
+def root_of(graph: dict[str, list[str]], affected: list[str], prefer: str) -> str:
+    roots = [s for s in affected if not (callees(graph, s) & (set(affected) - {s}))]
+    if prefer in roots or not roots:
+        return prefer
+    return sorted(roots)[0]
+
+
+async def _graph(ports: Ports) -> tuple[dict[str, list[str]], str]:
+    out = await ports.tools.call("get_service_graph", {})
+    graph = out.get("graph")
+    if isinstance(graph, dict) and graph:
+        return {str(k): [str(v) for v in vs] for k, vs in graph.items()}, str(out.get("source", "traces"))
+    return {k: list(v) for k, v in DEPENDENCIES.items()}, "static"
+
+
+async def _recent_change(ports: Ports, service: str) -> dict[str, Any] | None:
+    history = await ports.tools.call("get_rollout_history", {"service": service})
+    if not history.get("recent_deploy"):
+        return None
+    deploys = [r for r in history.get("revisions") or [] if r.get("change", "deploy") == "deploy"]
+    latest = deploys[0] if deploys else {}
+    return {
+        "revision": history.get("current_revision"),
+        "deployed_at": latest.get("created_at"),
+        "images": latest.get("images"),
+        "revisions": len(history.get("revisions") or []),
+    }
+
+
+def _severity(signal: Signal, affected: list[str]) -> Severity:
+    level = RANK[signal.severity]
+    down = signal.source == "liveness" or any(a.get("metric") == "up" for a in signal.anomalies)
+    if down or len(affected) >= 3 or (USER_FACING & set(affected) and level >= RANK["high"]):
+        return "critical"
+    if all(a.get("severity") != "critical" for a in signal.anomalies):
+        return "medium" if level >= RANK["medium"] else signal.severity
+    return signal.severity
+
+
+async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | None = None) -> TriageResult:
+    """``active``: the other incidents still open, as ``{"id": ..., "root_service": ...}``."""
+    from agents.policy import load
+
+    policy = ports.policy or load()
+    service = signal.service
+    window = policy.maintenance_for(service, ports.clock.now())
+    if window is not None:
+        return TriageResult(
+            real=False,
+            maintenance=True,
+            reason=f"planned maintenance until {window.end.isoformat()}: {window.reason or 'no reason given'}",
+            severity=signal.severity,
+            root_service=service,
+            affected=[service],
+        )
+
+    if signal.source == "metrics":
+        now = await ports.tools.call("get_current_metrics", {"service": service})
+        current = {**(now.get("metrics") or {}), "up": now.get("up")}
+        if not now.get("error") and now.get("health_status") != "unknown" and not breaches(service, current):
+            return TriageResult(
+                real=False,
+                reason=f"transient: {service} was back under every threshold when triaged ({signal.summary})",
+                severity="low",
+                root_service=service,
+                affected=[service],
+            )
+
+    graph, source = await _graph(ports)
+    affected = [service, *[s for s in signal.related if s != service]]
+    root = root_of(graph, affected, service)
+
+    for inc in active or []:
+        other = inc.get("root_service")
+        if other and other != service and other in callees(graph, service):
+            return TriageResult(
+                real=True,
+                reason=f"{service} depends on {other}, already incident {str(inc['id'])[:8]}: a cascade",
+                severity=signal.severity,
+                root_service=other,
+                affected=affected,
+                parent_incident_id=str(inc["id"]),
+            )
+
+    radius = callers(graph, root)
+    change = await _recent_change(ports, root) if signal.source != "missing_telemetry" else None
+    severity = _severity(signal, affected)
+    why = f"root {root}" + (f" (upstream of {', '.join(s for s in affected if s != root)})" if root != service else "")
     return TriageResult(
         real=True,
-        reason="baseline: every signal is investigated",
-        severity=signal.severity,
-        root_service=signal.service,
-        affected=[signal.service],
+        reason=f"{why}; graph from {source}; blast radius {len(radius)} service(s)"
+        + ("; rolled out recently" if change else ""),
+        severity=severity,
+        root_service=root,
+        affected=sorted(set(affected)),
+        blast_radius=sorted(radius),
+        recent_change=change,
     )

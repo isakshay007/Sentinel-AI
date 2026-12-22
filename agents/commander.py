@@ -38,6 +38,7 @@ from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
 from backend.database import SessionLocal
 from backend.incident_service import ACTIVE_STATES, emit_incident_event, transition_incident_status
 from backend.models import AgentDecision, Approval, Incident
+from backend.telemetry import thresholds
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class IncidentState(TypedDict, total=False):
     attempts: int
     results: list[dict[str, Any]]
     verification: dict[str, Any]
+    root_signal: dict[str, Any]  # the signal at the root service: what the Verifier compares against
     escalation: str
     outcome: str
 
@@ -426,7 +428,8 @@ class Commander:
 
     async def _triage(self, s: IncidentState) -> Command[Node]:
         iid, signal = s["incident_id"], self._signal(s)
-        result = await triage.triage(signal, self.ports)
+        active = [a for a in await _db(_active_roots) if a["id"] != iid]
+        result = await triage.triage(signal, self.ports, active)
         await self._status(iid, "triaged", result.reason)
         await _db(_decision, iid, "triage", result.model_dump(mode="json"))
         update: dict[str, Any] = {"triage": result.model_dump(mode="json")}
@@ -452,17 +455,53 @@ class Commander:
             "recent_change": (s.get("triage") or {}).get("recent_change"),
         }
 
+    async def _root_signal(self, signal: Signal, root: str) -> Signal:
+        """The signal as seen at the root: when Triage moved the incident upstream, the root's own metrics."""
+        if root == signal.service:
+            return signal
+        out = await self.ports.tools.call("get_current_metrics", {"service": root})
+        flat = {**(out.get("metrics") or {}), "up": out.get("up")}
+        limits = thresholds(root)
+        anomalies = [
+            {
+                "metric": m,
+                "value": v,
+                "threshold": limits[m],
+                "severity": "critical" if v >= limits[m] * 1.2 else "warning",
+            }
+            for m, v in flat.items()
+            if m in limits and isinstance(v, int | float) and v >= limits[m]
+        ]
+        if flat.get("up") == 0:
+            anomalies.insert(0, {"metric": "up", "value": 0, "threshold": 1, "severity": "critical"})
+        summary = (
+            ", ".join(f"{a['metric']}={a['value']}" for a in anomalies) or f"symptoms upstream of {signal.service}"
+        )
+        return Signal(
+            service=root,
+            source=signal.source,
+            severity=signal.severity,
+            anomalies=anomalies,
+            metrics=flat,
+            summary=summary,
+        )
+
     async def _investigate(self, s: IncidentState) -> Command[Node]:
         iid, signal, root = s["incident_id"], self._signal(s), self._root(s)
         await self._status(iid, "investigating")
         context = await self._gather(root, s)
-        diagnosis = rules.diagnose(signal.model_copy(update={"service": root}), context, ruled_out=s.get("failed"))
+        evidence = await self._root_signal(signal, root)
+        diagnosis = rules.diagnose(evidence, context, ruled_out=s.get("failed"))
         await self._status(iid, "diagnosed")
         top = diagnosis.top
         await _db(_decision, iid, "diagnostician", diagnosis.model_dump(mode="json"), top.confidence if top else 0.0)
         if top:
             await _db(_update_incident, iid, root_cause=top.cause)
-        update = {"diagnosis": diagnosis.model_dump(mode="json"), "context": context}
+        update = {
+            "diagnosis": diagnosis.model_dump(mode="json"),
+            "context": context,
+            "root_signal": evidence.model_dump(mode="json"),
+        }
         if diagnosis.missing_data or top is None or top.confidence < MIN_CONFIDENCE:
             ranked = "; ".join(f"{h.cause} ({h.confidence:.0%})" for h in diagnosis.hypotheses) or "none"
             why = "missing data" if diagnosis.missing_data else "low confidence" if top else "no hypothesis left"
@@ -573,7 +612,8 @@ class Commander:
         iid, root, idx = s["incident_id"], self._root(s), s.get("plan_index", 0)
         await self._status(iid, "verifying")
         plan = Plan.model_validate(s["plans"][idx])
-        v = await verifier.verify(plan, self._signal(s), root, self.ports)
+        before = Signal.model_validate(s.get("root_signal") or s["signal"])
+        v = await verifier.verify(plan, before, root, self.ports)
         await _db(_decision, iid, "verifier", v.model_dump(mode="json"), 1.0 if v.recovered else 0.0)
         update: dict[str, Any] = {"verification": v.model_dump(mode="json")}
         if v.recovered:
@@ -636,6 +676,22 @@ class Commander:
         await self._status(iid, "grouped", f"part of incident {parent[:8]}")
         await _db(_update_incident, iid, parent_incident_id=parent)
         return {"outcome": f"grouped under {parent}"}
+
+
+def _active_roots() -> list[dict[str, Any]]:
+    """Open incidents that act on a service: id and root service (Triage groups cascades under them)."""
+    db = SessionLocal()
+    try:
+        rows = db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).order_by(Incident.detected_at).all()
+        out = []
+        for r in rows:
+            meta = r.metadata_ or {}
+            root = meta.get("root_service") or meta.get("service")
+            if root and r.status not in ("detected", "triaged"):
+                out.append({"id": r.id, "root_service": root})
+        return out
+    finally:
+        db.close()
 
 
 def _get_meta(incident_id: str) -> dict[str, Any] | None:

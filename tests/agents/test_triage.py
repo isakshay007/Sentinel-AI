@@ -1,0 +1,101 @@
+"""Triage on its own: graph walks, root choice, severity, recent change, the policy file."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from agents import policy, triage
+from agents.schemas import Signal
+from backend.telemetry import DEPENDENCIES
+from tests.situations.ports import BROKEN, FakeTools, fake_ports
+
+pytestmark = pytest.mark.anyio
+
+G = {k: list(v) for k, v in DEPENDENCIES.items()}
+
+
+def test_callers_and_callees() -> None:
+    assert triage.callees(G, "cart") == {"valkey-cart"}
+    assert triage.callers(G, "cart") == {"checkout", "frontend", "frontend-proxy"}
+    assert triage.callers(G, "frontend-proxy") == set()
+
+
+@pytest.mark.parametrize(
+    ("affected", "prefer", "root"),
+    [
+        (["frontend", "checkout", "cart"], "frontend", "cart"),
+        (["checkout", "payment", "email"], "checkout", "email"),  # two independent roots: first by name
+        (["ad", "quote"], "ad", "ad"),  # unrelated: keep the signal's own service
+    ],
+)
+def test_root_is_the_anomalous_service_with_no_anomalous_dependency(affected, prefer, root) -> None:
+    assert triage.root_of(G, affected, prefer) == root
+
+
+async def test_recent_rollout_is_attached() -> None:
+    tools = FakeTools(
+        {
+            "get_current_metrics": BROKEN,
+            "get_rollout_history": {
+                "current_revision": 7,
+                "recent_deploy": True,
+                "revisions": [
+                    {"revision": 7, "change": "deploy", "created_at": "2027-03-10T11:55:00Z", "images": ["p:2"]},
+                    {"revision": 6, "change": "deploy"},
+                ],
+            },
+        }
+    )
+    result = await triage.triage(Signal(service="payment", severity="high"), fake_ports(tools))
+    assert result.recent_change == {
+        "revision": 7,
+        "deployed_at": "2027-03-10T11:55:00Z",
+        "images": ["p:2"],
+        "revisions": 2,
+    }
+    assert "rolled out recently" in result.reason
+
+
+async def test_graph_falls_back_when_the_telemetry_server_fails() -> None:
+    tools = FakeTools({"get_current_metrics": BROKEN, "get_service_graph": {"error": "unavailable"}})
+    sig = Signal(service="frontend", related=["cart"], source="liveness")
+    result = await triage.triage(sig, fake_ports(tools))
+    assert result.root_service == "cart" and "graph from static" in result.reason
+
+
+async def test_down_service_is_critical_and_a_lone_warning_is_medium() -> None:
+    tools = FakeTools({"get_current_metrics": BROKEN})
+    down = await triage.triage(Signal(service="quote", source="liveness", severity="high"), fake_ports(tools))
+    assert down.severity == "critical"
+    warn = Signal(service="ad", severity="high", anomalies=[{"metric": "cpu_percent", "severity": "warning"}])
+    assert (await triage.triage(warn, fake_ports(tools))).severity == "medium"
+    user_facing = warn.model_copy(update={"service": "frontend"})
+    assert (await triage.triage(user_facing, fake_ports(tools))).severity == "critical"
+
+
+async def test_missing_telemetry_is_not_rechecked_or_dismissed() -> None:
+    tools = FakeTools({"get_current_metrics": {"health_status": "unknown"}})
+    result = await triage.triage(Signal(service="ad", source="missing_telemetry"), fake_ports(tools))
+    assert result.real and result.recent_change is None
+
+
+def test_policy_file_parses() -> None:
+    p = policy.load()
+    assert p.min_confidence == 0.5 and p.max_attempts == 3 and p.approval_timeout_minutes == 15
+    assert p.injection_patterns and p.maintenance == () and p.freeze == ()
+
+
+def test_windows_cover_their_services_and_time() -> None:
+    now = datetime(2027, 3, 10, 2, 30, tzinfo=UTC)
+    p = policy.parse(
+        {
+            "maintenance": [{"services": ["payment"], "start": "2027-03-10T02:00:00Z", "end": "2027-03-10T03:00:00Z"}],
+            "freeze": [{"start": "2027-03-10T00:00:00Z", "end": "2027-03-11T00:00:00Z", "reason": "release"}],
+        }
+    )
+    assert p.maintenance_for("payment", now) is not None
+    assert p.maintenance_for("cart", now) is None
+    assert p.maintenance_for("payment", now + timedelta(hours=1)) is None  # end is exclusive
+    assert p.freeze_at(now) is not None and p.freeze_at(now).reason == "release"

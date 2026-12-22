@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P2-T8 Console on GKE behind IAP
+- Done: non-root standalone console image published by CI next to the backend; the chart serves console and
+  API on one HTTPS host (`<ip>.nip.io`, Google-managed certificate, TLS 1.2+) with IAP on both, rendered only
+  once `up.sh` has created the IAP Secret; `down.sh` and the window reaper remove the load balancer, which
+  outlives a deleted cluster; docker-compose is local development only (127.0.0.1, reload).
+- Verified on GKE: unsigned requests redirect to Google; the owner's console loads through `/api` (40 calls,
+  all 200); another account is refused; certificate served within about 20 min of the Ingress.
+- Decisions: OAuth client made by hand (Google removed the API); nip.io and a window-only address instead of
+  a domain or a kept IP (~$7/month).
+- Next: P2-T9 rebuild runbook; deploy only commits whose images exist.
+
 ## 2026-12-21 — P2-T7 Sentinel on GKE by GitOps
 - Done: Helm chart `deploy/helm/sentinel` (non-root, read-only root filesystem, Workload Identity, the Role
   in `otel-demo`); keyless CI image pushes (Workload Identity Federation limited to pushes to `main` of

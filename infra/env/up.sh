@@ -36,8 +36,8 @@ HOST=""
 has_version() { [ -n "$(gcloud secrets versions list "$1" --filter=state:ENABLED --limit=1 --format='value(name)' 2>/dev/null)" ]; }
 if has_version iap-client-id && has_version iap-client-secret; then
   kubectl --context "$CTX" -n sentinel create secret generic iap-oauth \
-    --from-file=client_id=<(gcloud secrets versions access latest --secret=iap-client-id) \
-    --from-file=client_secret=<(gcloud secrets versions access latest --secret=iap-client-secret) \
+    --from-file=client_id=<(gcloud secrets versions access latest --secret=iap-client-id | tr -d "[:space:]") \
+    --from-file=client_secret=<(gcloud secrets versions access latest --secret=iap-client-secret | tr -d "[:space:]") \
     --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
   HOST="$(terraform output -raw console_ip | tr . -).nip.io"
 else

@@ -98,15 +98,6 @@ resource "google_secret_manager_secret_version" "db_password" {
   secret_data = random_password.db.result
 }
 
-# Value added by hand in P2-T6 (gcloud secrets versions add gemini-api-key --data-file=-); never in Terraform.
-resource "google_secret_manager_secret" "gemini_api_key" {
-  secret_id = "gemini-api-key"
-  replication {
-    auto {}
-  }
-  depends_on = [google_project_service.enabled]
-}
-
 # The console's IAP OAuth client (P2-T8). Google no longer lets tools create one: the owner creates it in the
 # Cloud Console and adds its id and secret as versions by hand (docs/v2/tasks/P2-T8.md). Never in Terraform.
 resource "google_secret_manager_secret" "iap_client" {

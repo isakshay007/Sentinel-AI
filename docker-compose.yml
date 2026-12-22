@@ -1,5 +1,5 @@
 # Local development only: Postgres, the API (with the Watcher loop, reloading on code changes) and the console,
-# reachable from this machine alone (ports bound to 127.0.0.1). In a GKE window Argo CD deploys Sentinel from main
+# reachable from this machine alone (ports bound to 127.0.0.1). In a GKE window Argo CD deploys Sentinel from git
 # and the console is served behind IAP (deploy/helm/sentinel, P2-T8); nothing here is used there. The target system is the
 # OpenTelemetry Demo on GKE or kind (infra/env/up.sh, infra/kind/up.sh); Sentinel reads its telemetry from
 # Google Cloud and acts on it through its own ServiceAccount (ADR-0005).

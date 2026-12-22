@@ -61,7 +61,7 @@ Slash commands wrap this loop: `/next-task`, `/start-phase`, `/finish-phase`, `/
 ```bash
 uv sync --all-groups                        # install deps from uv.lock (Python 3.11)
 uv add <pkg> / uv add --group eval <pkg>    # add a dependency (needs an ADR per the lean-stack rule)
-docker compose up --build                   # local dev stack (GKE: Argo CD deploys from main, console behind IAP)
+docker compose up --build                   # local dev stack (GKE: Argo CD deploys main once CI has its images; console behind IAP)
 uv run uvicorn backend.main:app --reload --env-file .env   # backend only
 uv run pytest --cov                         # tests (starts Postgres with Testcontainers; needs Docker)
 uv run ruff check . && uv run ruff format --check .  # lint and format

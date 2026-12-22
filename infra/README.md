@@ -1,5 +1,8 @@
 # Infrastructure
 
+To rebuild everything from an empty project, follow [`docs/runbooks/rebuild.md`](../docs/runbooks/rebuild.md).
+This page explains the pieces.
+
 The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may ever charge a card.
 
 | Folder | What | Lifetime | Cost |
@@ -7,7 +10,7 @@ The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may 
 | `bootstrap/` | Project services, Terraform state bucket, $50 budget with alert emails, billing cut-off | Always on | ~$0/month (free tiers) |
 | `budget_guard/` | Source of the cut-off function (Cloud Run function, Python) | Deployed by `bootstrap/` | ~$0 |
 | `window_reaper/` | Source of the function that closes a forgotten GKE window after 10 hours | Deployed by `bootstrap/` | ~$0 |
-| `env/` | VPC, Artifact Registry, Secret Manager, node service account (always on, ~$0); GKE Standard cluster with one Spot e2-standard-4 node (only during a work window, ADR-0004) | Cluster: `up.sh` → work → `down.sh` | Cluster time counts against the phase budget |
+| `env/` | VPC, Artifact Registry, Secret Manager, service accounts, CI federation, TLS policy (always on, ~$0); GKE Standard cluster with one Spot e2-standard-4 node and the console's address (only during a work window, ADR-0004) | Cluster: `up.sh` → work → `down.sh` | Cluster time counts against the phase budget |
 | `kind/` | Local Kubernetes with the same manifests (`deploy/k8s/overlays/kind`) | On the laptop | Free |
 
 ## Cost guard
@@ -23,7 +26,7 @@ The whole cloud budget is one $50 education credit (ADR-0003). Nothing here may 
 - **Window reaper.** A cluster costs ~$0.15/hour (measured), so a window left open overnight would waste
   more than a day of work. Every 30 minutes Cloud Scheduler triggers the `window-reaper` function, which
   deletes any cluster older than `window_max_hours` (10), then, once no cluster exists, the volume disks
-  (`pvc-*`, unattached) and window alert policies (label `window=true`) left behind. Its service account
+  (`pvc-*`, unattached), window alert policies (label `window=true`) and the console's load balancer and address left behind. Its service account
   holds a custom role with only those list and delete permissions. Terraform state catches up on the next
   `up.sh` or `down.sh`. Check it:
 
@@ -105,21 +108,19 @@ Every minute the cluster exists costs credit (~$0.15/hour). Open one window per 
 `down.sh` before stopping; the window reaper deletes a cluster that is still up after 10 hours.
 
 ```bash
-GCP_OWNER=<project owner> infra/env/up.sh      # ~20 min: cluster, Postgres, the OTel Demo, Chaos Mesh, SLOs
+GCP_OWNER=<project owner> infra/env/up.sh      # ~25 min: cluster, Postgres, the OTel Demo, Chaos Mesh, Argo CD
+                                               # (backend, console behind IAP), SLOs
 scripts/k8s_smoke.sh gke_sentinel-ai-v2_us-central1-a_sentinel
 scripts/otel_demo_smoke.sh gke_sentinel-ai-v2_us-central1-a_sentinel
-GCP_OWNER=<project owner> infra/env/down.sh    # deletes workloads and their disks, removes the cluster,
+GCP_OWNER=<project owner> infra/env/down.sh    # deletes the Ingress (load balancer) and workloads with their
+                                               # disks, removes the cluster,
                                                # fails if any disk, IP, forwarding rule or VM is left
 ```
 
 `down.sh` deletes the `sentinel` namespace before the cluster because persistent disks outlive a deleted
 cluster and keep billing. So the GKE database starts empty in every window (kind keeps its data until
-`kind delete cluster`). Images for GKE are built for amd64 on the laptop until CI builds them (P2-T7):
-
-```bash
-docker buildx build --platform linux/amd64 -f docker/Dockerfile.backend \
-  -t us-central1-docker.pkg.dev/sentinel-ai-v2/sentinel/backend:<tag> --push .
-```
+`kind delete cluster`). Images come only from CI (keyless, Workload Identity Federation): every push to `main`
+builds `backend:<sha>` and `console:<sha>`, pushes them and moves branch `deploy`, which Argo CD deploys.
 
 Artifact Registry keeps the 3 newest versions and deletes older ones after a day (0.5 GB free tier).
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Open a GKE work window: create the cluster (one Spot node, ADR-0004); deploy Postgres, the OTel Demo,
-# Chaos Mesh and Argo CD, which deploys Sentinel from main (P2-T7) and, once the owner's IAP OAuth client is in
+# Chaos Mesh and Argo CD, which deploys Sentinel from branch `deploy` (P2-T7, P2-T9) and, once the owner's IAP OAuth client is in
 # Secret Manager, serves the console at https://<address with dashes>.nip.io behind IAP (P2-T8).
 # Every window costs credit (ADR-0003). Close it with infra/env/down.sh as soon as you are done.
 #
@@ -48,7 +48,7 @@ kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeo
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
 # Argo CD deploys Sentinel (deploy/helm/sentinel: backend, console, ServiceAccount, Role, and with a host the
-# Ingress) from main; after the demo, whose namespace holds the Role.
+# Ingress) from branch `deploy`; after the demo, whose namespace holds the Role.
 "$ROOT/deploy/argocd/install.sh" "$CTX" "$HOST"
 
 # SLOs and burn-rate alerts (infra/env/observability.tf): Cloud Monitoring accepts an SLO only once the demo's

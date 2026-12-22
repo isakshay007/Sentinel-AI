@@ -1,16 +1,44 @@
-# Sentinel's backend, deployed from git (P2-T7). Argo CD renders deploy/helm/sentinel at the commit it syncs on
-# main and sets image.tag to that commit, so the pod runs the image CI built from it (.github/workflows/ci.yml,
-# publish). Until CI has pushed that image the pod waits in ImagePullBackOff and starts once it lands.
+# Sentinel's backend and console, deployed from git (P2-T7, P2-T9). Argo CD renders deploy/helm/sentinel at the
+# commit on branch `deploy`, which CI moves only after it has pushed that commit's images
+# (.github/workflows/ci.yml, publish), and sets image.tag to that commit.
+#
+# The AppProject bounds what the chart may create, whatever a commit puts in it (THREAT_MODEL T17): this
+# repository only, namespaces sentinel and otel-demo (the Role Sentinel acts with), no cluster-scoped resources,
+# and only the kinds the chart renders.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: sentinel
+  namespace: argocd
+spec:
+  description: Sentinel's chart, limited to its two namespaces and its own kinds
+  sourceRepos:
+    - https://github.com/isakshay007/Sentinel-AI.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: sentinel }
+    - { server: https://kubernetes.default.svc, namespace: otel-demo }
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: apps, kind: Deployment }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+    - { group: networking.k8s.io, kind: Ingress }
+    - { group: networking.gke.io, kind: ManagedCertificate }
+    - { group: networking.gke.io, kind: FrontendConfig }
+    - { group: cloud.google.com, kind: BackendConfig }
+---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: sentinel
   namespace: argocd
 spec:
-  project: default
+  project: sentinel
   source:
     repoURL: https://github.com/isakshay007/Sentinel-AI.git
-    targetRevision: main
+    targetRevision: deploy
     path: deploy/helm/sentinel
     helm:
       parameters:

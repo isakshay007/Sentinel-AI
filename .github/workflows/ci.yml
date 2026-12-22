@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write # only to move branch `deploy` below
       id-token: write # GitHub's OIDC token, exchanged for a short-lived Google token: no key stored anywhere
     env:
       # Tagged with the commit: Argo CD deploys the image of the commit it syncs (deploy/argocd/sentinel.yaml)
@@ -166,3 +166,15 @@ jobs:
           docker build -t "$REGISTRY/console:$GITHUB_SHA" frontend
           docker push "$REGISTRY/backend:$GITHUB_SHA"
           docker push "$REGISTRY/console:$GITHUB_SHA"
+
+      # Argo CD tracks `deploy`, not `main` (deploy/argocd/sentinel.yaml): it only ever syncs a commit whose
+      # images exist. Fast-forward only; a non-fast-forward fails the job instead of rewinding a deploy.
+      - name: Move deploy to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/deploy" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/deploy" -f sha="$GITHUB_SHA" -F force=false
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/deploy -f sha="$GITHUB_SHA"
+          fi

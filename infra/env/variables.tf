@@ -48,3 +48,15 @@ variable "slos" {
   type        = bool
   default     = false
 }
+
+variable "github_repository" {
+  description = "owner/name of the repository whose CI may push images (Workload Identity Federation)."
+  type        = string
+  default     = "isakshay007/Sentinel-AI"
+}
+
+variable "github_repository_id" {
+  description = "Its numeric id: unlike the name, it cannot be taken over by a renamed or recreated repository."
+  type        = string
+  default     = "1169552283"
+}

@@ -11,3 +11,12 @@ output "agents_service_account" {
   description = "Google service account of Sentinel's backend pod (Helm value gcp.serviceAccount)."
   value       = google_service_account.agents.email
 }
+
+output "ci_workload_identity_provider" {
+  description = "For google-github-actions/auth (workload_identity_provider) in .github/workflows/ci.yml."
+  value       = google_iam_workload_identity_pool_provider.github.name
+}
+
+output "ci_service_account" {
+  value = google_service_account.ci_images.email
+}

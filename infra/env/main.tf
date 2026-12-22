@@ -8,8 +8,10 @@ locals {
     "compute.googleapis.com",
     "cloudtrace.googleapis.com",
     "container.googleapis.com",
+    "iamcredentials.googleapis.com", # CI's federated tokens (P2-T7)
     "monitoring.googleapis.com",
     "secretmanager.googleapis.com",
+    "sts.googleapis.com", # GitHub OIDC → Google token exchange (P2-T7)
   ]
 }
 
@@ -149,6 +151,55 @@ resource "google_service_account_iam_member" "agents_workload_identity" {
   service_account_id = google_service_account.agents.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "serviceAccount:${var.project_id}.svc.id.goog[sentinel/sentinel]"
+}
+
+# --- CI pushes images without a key (P2-T7): GitHub's OIDC token for a push to main of this repository is
+# exchanged for a short-lived token of ci-images, which can only write to the sentinel repository. Free.
+
+resource "google_iam_workload_identity_pool" "github" {
+  workload_identity_pool_id = "github"
+  display_name              = "GitHub Actions"
+  depends_on                = [google_project_service.enabled]
+}
+
+resource "google_iam_workload_identity_pool_provider" "github" {
+  workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
+  workload_identity_pool_provider_id = "github-actions"
+  display_name                       = "GitHub Actions"
+  attribute_mapping = {
+    "google.subject"          = "assertion.sub"
+    "attribute.repository"    = "assertion.repository"
+    "attribute.repository_id" = "assertion.repository_id"
+    "attribute.ref"           = "assertion.ref"
+    "attribute.event_name"    = "assertion.event_name"
+  }
+  # Pull requests (ref refs/pull/...), other branches, forks and other repositories get no token at all.
+  attribute_condition = join(" && ", [
+    "assertion.repository_id == '${var.github_repository_id}'",
+    "assertion.ref == 'refs/heads/main'",
+    "assertion.event_name == 'push'",
+  ])
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
+  }
+}
+
+resource "google_service_account" "ci_images" {
+  account_id   = "ci-images"
+  display_name = "CI image pushes (GitHub Actions on main)"
+}
+
+resource "google_artifact_registry_repository_iam_member" "ci_images" {
+  location   = google_artifact_registry_repository.images.location
+  repository = google_artifact_registry_repository.images.name
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.ci_images.email}"
+}
+
+resource "google_service_account_iam_member" "ci_images_federation" {
+  service_account_id = google_service_account.ci_images.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id/${var.github_repository_id}"
 }
 
 # --- Cluster: only during a work window (ADR-0004: Standard, zonal, one Spot node) -------------------

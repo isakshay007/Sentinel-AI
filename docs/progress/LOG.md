@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P2-T9 Rebuild runbook; Phase 2 closed
+- Done: `docs/runbooks/rebuild.md`; Argo CD tracks branch `deploy`, which CI moves only after publishing the
+  images; AppProject `sentinel` (two namespaces, no cluster-scoped kinds, the chart's kinds only); unused
+  `gemini-api-key` secret removed; `install.sh` sets the host in one apply (apply-then-patch pruned the
+  Ingress); fresh Terraform token per apply (a 401 hit a long apply).
+- Verified: `down.sh` with the console up left nothing; the reaper deleted a planted load-balancer piece and a
+  window address; `up.sh` rebuilt everything; 5 v1 scenarios and a bad deploy detected and diagnosed
+  correctly, all resolved (cache_failure on its second run: the first rollback had no effect); no keys.
+- Spend: ~$2 for the phase (billing $1.31 at 04:34Z, still landing); window closed.
+- Next: Phase 3 — agent architecture v2.
+
 ## 2026-12-22 — P2-T8 Console on GKE behind IAP
 - Done: non-root standalone console image published by CI next to the backend; the chart serves console and
   API on one HTTPS host (`<ip>.nip.io`, Google-managed certificate, TLS 1.2+) with IAP on both, rendered only

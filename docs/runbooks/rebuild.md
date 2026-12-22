@@ -117,13 +117,16 @@ The backend runs in the cluster; reach its API through a port-forward. Faults ar
 context, never Sentinel's ServiceAccount.
 
 ```bash
-kubectl --context $CTX -n sentinel port-forward svc/sentinel-backend 8000:8000 &
+# a port-forward drops now and then during a long run: keep restarting it
+( while true; do kubectl --context $CTX -n sentinel port-forward svc/sentinel-backend 8000:8000; sleep 1; done ) &
 uv run --group eval python -m evaluation.live_eval --context $CTX
+kill %1
 uv run python -m faults recover-all --context $CTX    # if a run was interrupted
 ```
 
-The five v1 scenarios (memory leak, CPU spike, killed service, network latency, cache failure) are detected,
-diagnosed and remediated in 2–6 minutes each.
+The five v1 scenarios (memory leak, CPU spike, killed service, network latency, cache failure) and a bad deploy
+are detected, diagnosed and remediated in 1–6 minutes each. If the API is unreachable the eval refuses to inject
+("Cannot read existing incidents"); rerun the missing ones with `--scenario a,b`.
 
 ## 6. Close the window
 

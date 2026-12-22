@@ -53,11 +53,50 @@ verify.
 ## Exit checks
 
 From PLAN.md:
-- [ ] `terraform apply` + an Argo CD sync rebuilds everything
-- [ ] No keys in CI
-- [ ] All 5 v1 scenarios still pass on GKE
-- [ ] Phase spend ≤ $8, and `down.sh` leaves only the free always-on resources
+- [x] `terraform apply` + an Argo CD sync rebuilds everything (P2-T9: `up.sh` from no cluster)
+- [x] No keys in CI (Workload Identity Federation; no service account keys, no GitHub secrets)
+- [x] All 5 v1 scenarios still pass on GKE (plus a bad deploy; cache_failure needed a second run, see Result)
+- [x] Phase spend ≤ $8 (~$2), and `down.sh` leaves only the free always-on resources
 
 ## Result
 
-Written at /finish-phase.
+Closed 2026-12-22 (planned 2027-02-28), ten tasks, about $2 of the $50 credit (billing reported $1.31 at
+04:34Z with a few hours still to land; the phase limit was $8).
+
+**What shipped**
+- Two Terraform layers: an always-on layer at ~$0 (state, budget with a $45 billing cut-off, window reaper,
+  VPC, Artifact Registry, Secret Manager, service accounts, CI federation) and a GKE window (one Spot
+  `e2-standard-4`, ~$0.15/hour) opened by `up.sh` and closed by `down.sh`.
+- Target system: the OpenTelemetry Demo trimmed to ~1 vCPU, Chaos Mesh scoped to its namespace, a fault catalog
+  (`faults/`) of chaos experiments, demo flags and a bad rollout.
+- Telemetry on Google Cloud: Cloud Trace, Logging and Managed Prometheus, SLOs S1–S5 with burn-rate alerts.
+- Sentinel on Kubernetes: Kubernetes MCP server with a ServiceAccount limited to `otel-demo`; Docker socket,
+  `services/`, `monitoring/` and Groq gone; Gemini Flash-Lite with Flash fallback, cost per incident and
+  budgets (no LiteLLM, ADR-0007).
+- Delivery: one Helm chart (backend and console, non-root, read-only root filesystems), Argo CD in an
+  AppProject tracking a `deploy` branch that CI moves only after keyless image publishing; the console and
+  API behind IAP on one HTTPS address; docker-compose for local development only.
+- `docs/runbooks/rebuild.md`: empty project to a working window and back.
+
+**Metrics**
+- Live scenarios on a rebuilt environment, Sentinel in the cluster: detection 62–286 s, diagnosis correct
+  6/6, remediation 6/6 after one cache_failure rerun; each pipeline < $0.01 of Gemini calls.
+- 482 tests, 90 % coverage; images: backend 2.21 → 1.1 GB, console 298 MB.
+- A window: ~25 min to open, ~12 min to close; the console's certificate 15–60 min.
+
+**Changes from the plan**
+- GKE Standard instead of Autopilot (ADR-0004): Chaos Mesh needs privileged pods.
+- No LiteLLM (ADR-0007): supply-chain incidents and an `mcp` 2.x conflict; Claude stays off.
+- Added: the window reaper (a forgotten window would cost more than a day's work), the reaper's load-balancer
+  cleanup, the `deploy` branch and the AppProject (gaps found in P2-T8).
+- nip.io and a window-only address instead of a domain or a kept IP (~$7/month saved).
+
+**Lessons**
+- Everything a cluster creates outside itself (disks, load balancers, addresses) outlives it: delete it
+  through Kubernetes first, and give the reaper the same reach.
+- GitOps needs the image to exist before the commit is deployable; "deploy what's on main" is not enough.
+- Apply-then-patch on an auto-syncing Argo CD Application is a race; long Terraform applies need fresh tokens.
+- The eval's guard (no injection without a readable incident list) turned a broken port-forward into a
+  visible skip instead of a false result.
+- The Strategist's action choice varies between runs (rollback vs restart for the same fault): Phase 3's
+  Policy Guard and Strategist work start from that.

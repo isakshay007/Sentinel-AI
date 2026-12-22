@@ -63,7 +63,7 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
 - [x] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation;
       backend image runs as non-root
 - [x] P2-T8 Console on GKE behind IAP; slim `docker-compose.yml` to local dev only
-- [ ] P2-T9 Runbook: rebuild the whole environment from scratch
+- [x] P2-T9 Runbook: rebuild the whole environment from scratch
 
 Exit: `terraform apply` + an Argo CD sync rebuilds everything; no keys in CI; all 5 v1 scenarios still pass on GKE;
 phase spend ≤ $8 and `infra/env/down.sh` leaves only the free always-on resources.

@@ -66,6 +66,11 @@ Built on a **multi-agent architecture** using LangGraph state machines: four spe
                         └────────────────────────────────────────────────────┘
 ```
 
+On GKE the backend (API, Watcher loop, agents) and the console run as one Helm chart that Argo CD deploys from
+git; CI builds both images without any stored key; the console and its API share one HTTPS address behind
+Identity-Aware Proxy, open to the project owner only. Rebuilding everything from an empty project is one
+runbook: [`docs/runbooks/rebuild.md`](docs/runbooks/rebuild.md).
+
 ---
 
 ## Multi-Agent System```
@@ -161,7 +166,18 @@ Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deep
 | **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
 | **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
 
-The last live evaluation (v1, on the retired Flask services; `python -m evaluation.live_eval` now runs the same five fault types plus a bad deploy on the demo, see `faults/`) ran Groq/llama-3.1 against five chaos scenarios (memory_leak, cpu_spike, kill_service, network_latency, cache_failure). The pipeline detected every fault, auto-approved one risky action per incident, and resolved them with a 79.6% overall score while logging all decisions and audit entries into PostgreSQL for the dashboard and reports. Caveat: the GEval judge is the same `llama-3.1-8b-instant` model as the agents and there are five scenarios, so treat this as a smoke test, not a benchmark — v2 phase 5 adds a labelled scenario set and an independent judge.
+The last live evaluation (2026-12-22, `evaluation/live_eval.py` on a GKE environment rebuilt from scratch, Sentinel running in the cluster on Gemini 3.5 Flash-Lite) injected the five v1 fault types and a bad deploy into the OpenTelemetry Demo with Chaos Mesh:
+
+| Scenario | Detected after | Diagnosis | Remediation |
+|---|---|---|---|
+| memory_leak | 241 s | memory_leak ✓ | resolved |
+| cpu_spike | 286 s | cpu_overload ✓ | resolved |
+| kill_service | 73 s | service_down ✓ | resolved |
+| network_latency | 161 s | latency_spike ✓ | resolved |
+| cache_failure | 62 s / 83 s | service_down ✓ | 1 of 2 runs: the first chose a rollback of a one-revision cache (no effect), the second a restart |
+| bad_deployment | 265 s | bad_deployment ✓ | rollback, resolved |
+
+Every fault was detected and correctly diagnosed; each pipeline costs under $0.01 of Gemini calls. Caveats: six scenarios, run once each (cache_failure twice), and no independent judge yet; treat this as a smoke test, not a benchmark. Phase 3 hardens the Strategist's choice of action (the cache rollback above) and phase 5 adds a labelled scenario set and an independent judge.
 
 ### Red-Team Safety Testing
 
@@ -194,7 +210,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 
 | Layer | Technologies |
 |-------|-------------|
-| **Agents** | LangGraph, LangChain Core, Gemini 3.5 Flash-Lite on Vertex AI (`backend/llm.py`, ADR-0006) |
+| **Agents** | LangGraph, LangChain Core, Gemini 3.5 Flash-Lite on Vertex AI with Flash as fallback, cost per incident and budgets (`backend/llm.py`, ADR-0006, ADR-0007) |
 | **Backend** | Python 3.11, uv, FastAPI, SQLAlchemy 2 (typed models), Alembic, PostgreSQL |
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
 | **RAG** | ChromaDB |
@@ -202,8 +218,8 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
 | **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
-| **Quality** | pytest (452 tests, ~90% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
-| **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform, kind for local clusters, Docker Compose for Sentinel itself |
+| **Quality** | pytest (482 tests, 90% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform; Helm and Argo CD; keyless CI (Workload Identity Federation); Identity-Aware Proxy for the console; kind and Docker Compose for local development |
 
 ---
 
@@ -314,15 +330,16 @@ Sentinel-AI/
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
 │   └── red_team/            # Adversarial safety testing
 ├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
-├── deploy/                  # Kubernetes manifests, OTel Demo values, Chaos Mesh, Sentinel's RBAC
+├── deploy/                  # Sentinel's Helm chart, Argo CD, Postgres manifests, OTel Demo values, Chaos Mesh
 ├── infra/                   # Terraform: cost guard, window reaper, GKE environment; kind scripts
 ├── tests/                   # pytest: agents, backend, MCP servers, eval scenarios (real Postgres via Testcontainers)
 ├── scripts/                 # Metrics CLI, telemetry and fault checks, scoped kubeconfig, MCP smoke test
-├── docker-compose.yml       # Sentinel locally: Postgres, API, console
+├── docker-compose.yml       # Local development: Postgres, API, console (127.0.0.1 only)
 ├── pyproject.toml           # Python dependencies (locked in uv.lock), Ruff/mypy/pytest config
-├── .github/workflows/ci.yml # Lint, types, tests, image build on every PR
+├── .github/workflows/ci.yml # Lint, types, tests, chart and image checks; on main, keyless image publish
 └── docs/
     ├── v2/                  # v2 plan, architecture, stack, task specs
+    ├── runbooks/            # Rebuild the environment from scratch
     ├── adr/                 # Architecture decision records
     ├── security/            # Threat model
     ├── progress/LOG.md      # Change log by task
@@ -343,7 +360,7 @@ uv run pre-commit run --all-files
 
 # Live evaluation: injects each scenario's fault with your kube context, waits for detection,
 # diagnosis and resolution through the running backend, then recovers the fault
-uv run python -m evaluation.live_eval --context <kube context> [--scenario memory_leak]
+uv run --group eval python -m evaluation.live_eval --context <kube context> [--scenario memory_leak]
 
 # DeepEval scoring of the agents (run while the scenario's fault is active)
 uv run --group eval python -m evaluation.eval_pipeline --scenario memory_leak
@@ -359,7 +376,7 @@ uv run --with "mcp[cli]<2" mcp dev mcp_servers/metrics_server.py
 
 ## Security
 
-The API has no authentication yet: run it only on localhost. CORS accepts only the console's origin. Sentinel acts on the cluster only through its `sentinel` ServiceAccount, whose Role is limited to the demo's namespace (no Docker socket, no cluster-wide rights); fault injection uses your own context and exists only in development mode. See the [threat model](docs/security/THREAT_MODEL.md) for every known gap and the v2 task that closes it.
+The API has no login of its own. On GKE it is reachable only through Identity-Aware Proxy (the owner's Google account, TLS 1.2+); locally Docker Compose binds it to 127.0.0.1, and CORS accepts only the console's origin. Sentinel acts on the cluster only through its `sentinel` ServiceAccount, whose Role is limited to the demo's namespace (no Docker socket, no cluster-wide rights); fault injection uses your own context and exists only in development mode. See the [threat model](docs/security/THREAT_MODEL.md) for every known gap and the v2 task that closes it.
 
 ---
 

@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T7 Policy Guard
+- Done: `policy.decide` blocks on change freezes, injection text in the plan, quarantined evidence (unless a human
+  chose the plan) and per-service and cluster rate limits on write actions (counted from `executed_actions`);
+  the Commander reads every limit from `policy/policy.toml`.
+- Verified: Guard unit tests; situations 5 and 13 and a rate-limit case end to end; full suite 338 passed.
+- Next: P3-T8 Executor with the GitOps rollback PR.
+
 ## 2026-12-22 — P3-T6 Strategist v2
 - Done: `agents/strategist.py` rewritten: plans from the rule catalog fitted to the cluster (no rollback without
   an earlier revision, no pod delete on one replica, replicas within 1..5), ranked by the model, with one model

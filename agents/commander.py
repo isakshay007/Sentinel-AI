@@ -42,10 +42,8 @@ from backend.telemetry import thresholds
 
 logger = logging.getLogger(__name__)
 
-MAX_ATTEMPTS = 3  # Verifying → Investigating at most this many times, then Escalated
-MIN_CONFIDENCE = 0.5  # below this the Diagnostician's best guess is handed to a human
-REOPEN_MINUTES = 30  # Resolved → Triaged when the symptom returns within this window
-APPROVAL_TIMEOUT = timedelta(minutes=15)
+# Limits (fixes per incident, confidence, approval timeout, reopen window, rate limits, freezes) come from
+# policy/policy.toml through ``Commander.policy``.
 
 Node = Literal[
     "triage",
@@ -236,6 +234,10 @@ class Commander:
         self._running: dict[str, asyncio.Lock] = {}
         self._waking: set[str] = set()
 
+    @property
+    def policy(self) -> policy.Policy:
+        return self.ports.policy or policy.load()
+
     @classmethod
     @asynccontextmanager
     async def open(cls, database_url: str, ports: Ports | None = None) -> AsyncIterator[Commander]:
@@ -278,7 +280,7 @@ class Commander:
         return True
 
     async def reopen(self, incident_id: str, signal: Signal) -> None:
-        """The symptom came back within REOPEN_MINUTES of resolution: triage again, the last fix marked ineffective
+        """The symptom came back within the reopen window after resolution: triage again, the last fix marked ineffective
         (situation 11)."""
         state = (await self.graph.aget_state(_config(incident_id))).values
         plans, idx = state.get("plans") or [], state.get("plan_index", 0)
@@ -335,8 +337,9 @@ class Commander:
                 self.spawn(self._run(incident_id, None))
         return resumed
 
-    async def expire_approvals(self, after: timedelta = APPROVAL_TIMEOUT) -> list[str]:
-        """Answer every approval older than ``after`` as timed out (situation 10)."""
+    async def expire_approvals(self, after: timedelta | None = None) -> list[str]:
+        """Answer every approval older than ``after`` (default: the policy's timeout) as timed out (situation 10)."""
+        after = after or timedelta(minutes=self.policy.approval_timeout_minutes)
         overdue = await _db(_overdue_approvals, self.ports.clock.now(), after)
         for approval_id, incident_id in overdue:
             logger.info("[COMMANDER] approval %s timed out", approval_id[:8])
@@ -508,7 +511,7 @@ class Commander:
             "context": context,
             "root_signal": evidence.model_dump(mode="json"),
         }
-        if diagnosis.missing_data or top is None or top.confidence < MIN_CONFIDENCE:
+        if diagnosis.missing_data or top is None or top.confidence < self.policy.min_confidence:
             ranked = "; ".join(f"{h.cause} ({h.confidence:.0%})" for h in diagnosis.hypotheses) or "none"
             why = "missing data" if diagnosis.missing_data else "low confidence" if top else "no hypothesis left"
             return Command(update={**update, "escalation": f"{why}; ranked hypotheses: {ranked}"}, goto="escalate")
@@ -519,6 +522,8 @@ class Commander:
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
         t = TriageResult.model_validate(s["triage"]) if s.get("triage") else None
         plans = await strategist.plan(diagnosis, root, self.ports, t, s.get("context"))
+        for p in plans:
+            p.verification.window_seconds = self.policy.verify_window_seconds
         await _db(_decision, iid, "strategist", [p.model_dump(mode="json") for p in plans])
         if not plans:
             return Command(update={"plans": [], "escalation": "no plan fits the diagnosis"}, goto="escalate")
@@ -532,7 +537,15 @@ class Commander:
         iid = s["incident_id"]
         await self._status(iid, "policy_check")
         plan = Plan.model_validate(s["plans"][s.get("plan_index", 0)])
-        decision = policy.decide(plan, human_approved=bool(s.get("human_plan")))
+        now = self.ports.clock.now()
+        decision = policy.decide(
+            plan,
+            self.policy,
+            now=now,
+            recent=await _db(executor.recent_writes, now - timedelta(hours=1)),
+            quarantined=(s.get("diagnosis") or {}).get("quarantined") or [],
+            human_approved=bool(s.get("human_plan")),
+        )
         waiting_for = ""
         if decision.verdict in ("allow", "approve"):
             targets = sorted({str(a.args["service"]) for a in plan.actions if a.args.get("service")})
@@ -627,8 +640,8 @@ class Commander:
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
         h = diagnosis.hypotheses[plan.hypothesis] if plan.hypothesis < len(diagnosis.hypotheses) else None
         update["failed"] = [*(s.get("failed") or []), *([h.category] if h else [])]
-        if int(s.get("attempts", 0)) >= MAX_ATTEMPTS:
-            update["escalation"] = f"{MAX_ATTEMPTS} fixes tried, none worked; last: {v.reason}"
+        if int(s.get("attempts", 0)) >= self.policy.max_attempts:
+            update["escalation"] = f"{self.policy.max_attempts} fixes tried, none worked; last: {v.reason}"
             return Command(update=update, goto="escalate")
         return Command(update=update, goto="investigate")
 

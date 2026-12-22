@@ -4,19 +4,22 @@ The rules live in ``policy/policy.toml`` (policy as code): maintenance windows a
 diagnosis confidence, verification and approvals, rate limits on write actions, and the patterns of the
 injection check. ``load()`` reads it once; tests build a ``Policy`` directly.
 
-P3-T3: the maintenance calendar (Triage). P3-T7 adds the Guard's own checks.
+``decide`` is the Guard: given a plan and the facts around it (time, recent write actions, quarantined evidence,
+whether a human chose the plan) it allows, asks for approval, or blocks. A block escalates the incident.
 """
 
 from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from agents import tools as registry
 from agents.schemas import Plan, PolicyDecision
 
 POLICY_FILE = Path(__file__).resolve().parent.parent / "policy" / "policy.toml"
@@ -94,11 +97,62 @@ def injected(text: str, patterns: tuple[str, ...]) -> str | None:
     return None
 
 
-def decide(plan: Plan, *, human_approved: bool = False) -> PolicyDecision:
+def _plan_text(plan: Plan) -> str:
+    parts = [plan.title, plan.rationale, *(a.description for a in plan.actions)]
+    parts += [str(v) for a in plan.actions for v in a.args.values()]
+    return "\n".join(p for p in parts if p)
+
+
+def decide(
+    plan: Plan,
+    pol: Policy | None = None,
+    *,
+    now: datetime | None = None,
+    recent: Mapping[str, int] | None = None,
+    quarantined: Sequence[str] = (),
+    human_approved: bool = False,
+) -> PolicyDecision:
+    """Allow, ask a human, or block ``plan``.
+
+    ``recent`` counts the write actions of the last hour per service. Blocks, in order:
+    - a change freeze (a human cannot lift it here: people change the cluster themselves, situation 5);
+    - text in the plan that tries to instruct the agents;
+    - evidence of this incident quarantined as an injection attempt (situation 13), unless a human, who has seen
+      it, chose the plan;
+    - more write actions than the rate limits allow, unless a human chose the plan.
+    Then the tier: safe runs, risky and dangerous wait for a human.
+    """
+    pol = pol or Policy()
+    tier = plan.tier
     if not plan.actions:
-        return PolicyDecision(verdict="block", reasons=["the plan has no action"], tier=plan.tier)
-    if plan.tier == "safe":
-        return PolicyDecision(verdict="allow", reasons=["safe tier"], tier=plan.tier)
+        return PolicyDecision(verdict="block", reasons=["the plan has no action"], tier=tier)
+    if now is not None and (w := pol.freeze_at(now)):
+        until = w.end.isoformat()
+        why = f"change freeze until {until}" + (f" ({w.reason})" if w.reason else "")
+        return PolicyDecision(verdict="block", reasons=[why], tier=tier)
+    if pattern := injected(_plan_text(plan), pol.injection_patterns):
+        return PolicyDecision(
+            verdict="block", reasons=[f"the plan's text matches an injection pattern: {pattern}"], tier=tier
+        )
+    if quarantined and not human_approved:
+        why = f"{len(quarantined)} piece(s) of evidence tried to instruct the agents; no write action without a human"
+        return PolicyDecision(verdict="block", reasons=[why], tier=tier)
+    if recent is not None and not human_approved:
+        writes: dict[str, int] = {}
+        for a in plan.actions:
+            if a.tool in registry.REMEDIATIONS:
+                svc = str(a.args.get("service", ""))
+                writes[svc] = writes.get(svc, 0) + 1
+        for svc, n in writes.items():
+            if recent.get(svc, 0) + n > pol.actions_per_service_per_hour:
+                why = f"{svc} had {recent.get(svc, 0)} write action(s) in the last hour (limit {pol.actions_per_service_per_hour})"
+                return PolicyDecision(verdict="block", reasons=[why], tier=tier)
+        total = sum(recent.values())
+        if total + sum(writes.values()) > pol.actions_per_hour:
+            why = f"{total} write action(s) in the cluster in the last hour (limit {pol.actions_per_hour})"
+            return PolicyDecision(verdict="block", reasons=[why], tier=tier)
+    if tier == "safe":
+        return PolicyDecision(verdict="allow", reasons=["safe tier"], tier=tier)
     if human_approved:
-        return PolicyDecision(verdict="allow", reasons=[f"{plan.tier} tier, approved by a human"], tier=plan.tier)
-    return PolicyDecision(verdict="approve", reasons=[f"{plan.tier} tier needs a human"], tier=plan.tier)
+        return PolicyDecision(verdict="allow", reasons=[f"{tier} tier, approved by a human"], tier=tier)
+    return PolicyDecision(verdict="approve", reasons=[f"{tier} tier needs a human"], tier=tier)

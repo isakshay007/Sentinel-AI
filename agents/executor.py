@@ -29,7 +29,7 @@ def failed(out: dict[str, Any]) -> bool:
     return bool(out.get("error")) or out.get("status") == "failed"
 
 
-def _claim(key: str, incident_id: str, action: Action) -> ExecutedAction | None:
+def _claim(key: str, incident_id: str, action: Action, now: datetime) -> ExecutedAction | None:
     """Record the key. Returns the earlier record if the key was already there."""
     db = SessionLocal()
     try:
@@ -37,7 +37,7 @@ def _claim(key: str, incident_id: str, action: Action) -> ExecutedAction | None:
         if existing is not None:
             db.expunge(existing)
             return existing
-        db.add(ExecutedAction(key=key, incident_id=incident_id, tool=action.tool, args=action.args))
+        db.add(ExecutedAction(key=key, incident_id=incident_id, tool=action.tool, args=action.args, started_at=now))
         try:
             db.commit()
         except IntegrityError:  # another runner claimed it between the read and the write
@@ -76,9 +76,28 @@ def _finish(key: str, incident_id: str, action: Action, ok: bool, out: dict[str,
         db.close()
 
 
+def recent_writes(since: datetime) -> dict[str, int]:
+    """Write actions started since ``since``, per service: what the Policy Guard's rate limits count."""
+    since = since.astimezone(UTC).replace(tzinfo=None) if since.tzinfo else since  # stored as naive UTC
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ExecutedAction)
+            .filter(ExecutedAction.started_at >= since, ExecutedAction.tool.in_(registry.REMEDIATIONS))
+            .all()
+        )
+        out: dict[str, int] = {}
+        for r in rows:
+            svc = str((r.args or {}).get("service", ""))
+            out[svc] = out.get(svc, 0) + 1
+        return out
+    finally:
+        db.close()
+
+
 async def run(action: Action, key: str, incident_id: str, ports: Ports) -> ActionResult:
     """Run one action under its idempotency key."""
-    earlier = await asyncio.to_thread(_claim, key, incident_id, action)
+    earlier = await asyncio.to_thread(_claim, key, incident_id, action, ports.clock.now())
     if earlier is not None:
         if earlier.status == "started":
             lost = {"error": "interrupted before its result was recorded; not run again", "key": key}

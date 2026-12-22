@@ -7,7 +7,7 @@ replica is down at once), then error rate, p95 latency, CPU, memory and restarts
 service whose telemetry has vanished for MISSING_THRESHOLD polls becomes a ``Signal``; the Commander
 (agents/commander.py) takes it from there.
 
-A service that already has an active incident raises no second one; one resolved less than REOPEN_MINUTES ago
+A service that already has an active incident raises no second one; one resolved within the policy's reopen window
 is reopened instead (situation 11). Which of several anomalous services is the cause is Triage's call: each
 signal lists the other services anomalous in the same poll.
 """
@@ -21,7 +21,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from agents.commander import REOPEN_MINUTES, Commander
+from agents.commander import Commander
 from agents.schemas import Signal
 from backend.database import SessionLocal
 from backend.incident_service import ACTIVE_STATES
@@ -96,10 +96,10 @@ def get_open_incident_for_service(service: str) -> Incident | None:
     return None
 
 
-def recently_resolved(service: str, now: datetime | None = None) -> Incident | None:
-    """An incident for the service resolved less than REOPEN_MINUTES ago."""
+def recently_resolved(service: str, now: datetime | None = None, minutes: int = 30) -> Incident | None:
+    """An incident for the service resolved less than ``minutes`` ago."""
     now = now or datetime.now(UTC)
-    since = (now - timedelta(minutes=REOPEN_MINUTES)).replace(tzinfo=None)
+    since = (now - timedelta(minutes=minutes)).replace(tzinfo=None)
     db = SessionLocal()
     try:
         rows = (
@@ -140,11 +140,10 @@ async def hand_over(commander: Commander, signal: Signal) -> str | None:
         return None
     _starting.add(service)
     try:
-        earlier = await asyncio.to_thread(recently_resolved, service)
+        minutes = commander.policy.reopen_minutes
+        earlier = await asyncio.to_thread(recently_resolved, service, None, minutes)
         if earlier is not None:
-            logger.info(
-                "[WATCHER_LOOP] %s is back within %d min: reopening %s", service, REOPEN_MINUTES, earlier.id[:8]
-            )
+            logger.info("[WATCHER_LOOP] %s is back within %d min: reopening %s", service, minutes, earlier.id[:8])
             await commander.reopen(earlier.id, signal)
             return earlier.id
         logger.info("[WATCHER_LOOP] signal for %s (%s): %s", service, signal.source, signal.summary)

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agents import watcher_loop
+from agents.policy import Policy
 from agents.schemas import Signal
 from backend.database import SessionLocal
 from backend.models import Incident
@@ -21,6 +22,8 @@ SVC = "cart"
 
 
 class FakeCommander:
+    policy = Policy()
+
     def __init__(self) -> None:
         self.started: list[Signal] = []
         self.reopened: list[tuple[str, Signal]] = []

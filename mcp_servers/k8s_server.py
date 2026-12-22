@@ -11,6 +11,9 @@ Tools and risk tiers (docs/v2/ARCHITECTURE.md):
   scale_workload      risky: 1 to 5 replicas
   rollback_workload   dangerous: back to the previous revision (needs approval)
 
+Every write tool takes ``dry_run``: the API server validates the change (RBAC, admission, schema) without
+persisting it, and the tool returns ``status: dry_run_ok``. The Executor dry-runs a plan before running it.
+
 Run:
   python -m mcp_servers.k8s_server
 """
@@ -39,6 +42,12 @@ NAMESPACE = os.getenv("SENTINEL_TARGET_NAMESPACE", "otel-demo")
 WAIT_SECONDS = int(os.getenv("SENTINEL_ROLLOUT_WAIT", "120"))
 MAX_REPLICAS = 5
 TIMEOUT = 10  # seconds per API call
+
+
+def _dry(dry_run: bool) -> str | None:
+    return "All" if dry_run else None  # server-side dry run: validated, admitted, not persisted
+
+
 REVISION = "deployment.kubernetes.io/revision"
 CHANGE_CAUSE = "kubernetes.io/change-cause"
 # The generated client marks every field Optional; objects read back from the API server always carry the ones
@@ -369,7 +378,7 @@ def get_events(service: str, minutes: int = 30) -> str:
 
 
 @mcp.tool()
-def delete_pod(service: str, pod: str = "", reason: str = "") -> str:
+def delete_pod(service: str, pod: str = "", reason: str = "", dry_run: bool = False) -> str:
     """
     Delete one pod of the service; its Deployment replaces it. Refused unless another replica is ready, so it
     never takes the service down. Without `pod`, picks the pod in the worst state (not ready, most restarts).
@@ -391,15 +400,17 @@ def delete_pod(service: str, pod: str = "", reason: str = "") -> str:
             return _out("delete_pod", service=service, status="refused", error=f"pod {pod!r} is not one of {service}")
         target = by_name[pod] if pod else max(pods, key=lambda p: (not _ready(p), _pod_summary(p)["restarts"]))
         _, core = _apis()
-        core.delete_namespaced_pod(target.metadata.name, NAMESPACE, _request_timeout=TIMEOUT)
+        core.delete_namespaced_pod(target.metadata.name, NAMESPACE, dry_run=_dry(dry_run), _request_timeout=TIMEOUT)
     except Exception as e:
         return _error("delete_pod", service, e)
+    if dry_run:
+        return _out("delete_pod", status="dry_run_ok", service=service, pod=target.metadata.name)
     logger.info("[K8S_MCP] delete_pod %s/%s reason=%s", service, target.metadata.name, reason)
     return _out("delete_pod", risk_level="safe", status="success", service=service, pod=target.metadata.name)
 
 
 @mcp.tool()
-def restart_workload(service: str, reason: str = "") -> str:
+def restart_workload(service: str, reason: str = "", dry_run: bool = False) -> str:
     """
     Rolling restart of every pod of the service (like `kubectl rollout restart`), then wait for the rollout.
     Use for memory leaks, stuck processes or a dependency that came back.
@@ -416,8 +427,15 @@ def restart_workload(service: str, reason: str = "") -> str:
     try:
         apps, _ = _apis()
         apps.patch_namespaced_deployment(
-            check_service(service), NAMESPACE, patch, _content_type=MERGE, _request_timeout=TIMEOUT
+            check_service(service),
+            NAMESPACE,
+            patch,
+            dry_run=_dry(dry_run),
+            _content_type=MERGE,
+            _request_timeout=TIMEOUT,
         )
+        if dry_run:
+            return _out("restart_workload", status="dry_run_ok", service=service)
         finished, seconds = _wait(service)
     except Exception as e:
         return _error("restart_workload", service, e)
@@ -433,7 +451,7 @@ def restart_workload(service: str, reason: str = "") -> str:
 
 
 @mcp.tool()
-def scale_workload(service: str, replicas: int, reason: str = "") -> str:
+def scale_workload(service: str, replicas: int, reason: str = "", dry_run: bool = False) -> str:
     """
     Set the service's replica count (1 to 5), then wait for the rollout. Use for load-driven CPU or latency.
 
@@ -445,8 +463,15 @@ def scale_workload(service: str, replicas: int, reason: str = "") -> str:
         before = _deployment(service).spec.replicas
         apps, _ = _apis()
         apps.patch_namespaced_deployment(
-            service, NAMESPACE, {"spec": {"replicas": int(replicas)}}, _content_type=MERGE, _request_timeout=TIMEOUT
+            service,
+            NAMESPACE,
+            {"spec": {"replicas": int(replicas)}},
+            dry_run=_dry(dry_run),
+            _content_type=MERGE,
+            _request_timeout=TIMEOUT,
         )
+        if dry_run:
+            return _out("scale_workload", status="dry_run_ok", service=service, previous_replicas=before)
         finished, seconds = _wait(service)
     except Exception as e:
         return _error("scale_workload", service, e)
@@ -464,7 +489,7 @@ def scale_workload(service: str, replicas: int, reason: str = "") -> str:
 
 
 @mcp.tool()
-def rollback_workload(service: str, reason: str = "") -> str:
+def rollback_workload(service: str, reason: str = "", dry_run: bool = False) -> str:
     """
     Put the service back on the last revision whose pod spec differs from the current one (like
     `kubectl rollout undo`, but skipping revisions that were only restarts), then wait for the rollout. Use when
@@ -489,9 +514,12 @@ def rollback_workload(service: str, reason: str = "") -> str:
             service,
             NAMESPACE,
             [{"op": "replace", "path": "/spec/template", "value": template}],
+            dry_run=_dry(dry_run),
             _content_type=JSON_PATCH,
             _request_timeout=TIMEOUT,
         )
+        if dry_run:
+            return _out("rollback_workload", status="dry_run_ok", service=service, to_revision=_revision(target))
         finished, seconds = _wait(service)
     except Exception as e:
         return _error("rollback_workload", service, e)

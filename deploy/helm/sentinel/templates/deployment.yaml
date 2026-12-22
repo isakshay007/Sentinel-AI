@@ -52,6 +52,14 @@ spec:
             - { name: WATCHER_POLL_INTERVAL, value: {{ .Values.watcher.pollIntervalSeconds | quote }} }
             - { name: HOME, value: /tmp }  # caches (Chroma's embedding model) go to the writable /tmp
             - { name: PYTHONUNBUFFERED, value: "1" }
+            {{- with .Values.gitops }}
+            {{- if .repo }}
+            - { name: SENTINEL_GITOPS_REPO, value: {{ .repo | quote }} }
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ .secretName }}, key: {{ .secretKey }}, optional: true }
+            {{- end }}
+            {{- end }}
             {{- range $name, $value := .Values.env }}
             - { name: {{ $name }}, value: {{ $value | quote }} }
             {{- end }}

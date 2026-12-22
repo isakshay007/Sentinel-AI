@@ -2,22 +2,22 @@
 
 ## Overview
 
-SentinelAI uses 3 MCP servers exposing 17 tools that agents call over the Model Context Protocol. Each server runs
-as a stdio subprocess of the backend (ADR-0002). P3-T8 adds the GitOps server.
+SentinelAI uses 4 MCP servers exposing 18 tools that agents call over the Model Context Protocol. Each server runs
+as a stdio subprocess of the backend (ADR-0002).
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│              Incident Commander's agents                │
-│        route every call through agents/tools.py         │
-└──────────┬───────────────────┬──────────────┬───────────┘
-           │                   │              │
-           ▼                   ▼              ▼
-   ┌──────────────┐    ┌──────────────┐ ┌──────────┐
-   │ TelemetryMCP │    │KubernetesMCP │ │ AlertMCP │
-   │   6 tools    │    │   8 tools    │ │ 3 tools  │
-   └──────────────┘    └──────────────┘ └──────────┘
-   Managed Prometheus,  Kubernetes API   simulated
-   Cloud Logging,       (sentinel SA)
+┌─────────────────────────────────────────────────────────────────────┐
+│                    Incident Commander's agents                      │
+│              route every call through agents/tools.py               │
+└──────────┬───────────────────┬──────────────┬──────────────┬────────┘
+           │                   │              │              │
+           ▼                   ▼              ▼              ▼
+   ┌──────────────┐    ┌──────────────┐ ┌──────────┐  ┌───────────┐
+   │ TelemetryMCP │    │KubernetesMCP │ │ AlertMCP │  │ GitOpsMCP │
+   │   6 tools    │    │   8 tools    │ │ 3 tools  │  │  1 tool   │
+   └──────────────┘    └──────────────┘ └──────────┘  └───────────┘
+   Managed Prometheus,  Kubernetes API   simulated     GitHub REST
+   Cloud Logging,       (sentinel SA)                  (rollback PRs)
    traces' service graph
 ```
 
@@ -98,6 +98,8 @@ Acts through the `sentinel` ServiceAccount ([its Role](../deploy/helm/sentinel/t
 on pods, logs, events and ReplicaSets, patch on Deployments, delete on pods, in the demo namespace only. Locally it
 uses `SENTINEL_KUBECONFIG` (`scripts/sentinel_kubeconfig.sh`); in a pod, the mounted token. Every action waits
 up to `SENTINEL_ROLLOUT_WAIT` seconds (default 120) for the rollout and reports `success` or `in_progress`.
+Every write tool takes `dry_run`: the API server validates the change (RBAC, admission, schema) without persisting
+it and the tool returns `status: dry_run_ok`. The Executor dry-runs each action of a plan before running any.
 
 | Tool | Risk | Description |
 |------|------|-------------|
@@ -116,13 +118,32 @@ get_workload_status(service)
 get_rollout_history(service)
 get_pod_logs(service, tail_lines=100, previous=false)
 get_events(service, minutes=30)
-delete_pod(service, pod="", reason="")
-restart_workload(service, reason="")
-scale_workload(service, replicas, reason="")
-rollback_workload(service, reason="")
+delete_pod(service, pod="", reason="", dry_run=false)
+restart_workload(service, reason="", dry_run=false)
+scale_workload(service, replicas, reason="", dry_run=false)
+rollback_workload(service, reason="", dry_run=false)
 
 Errors: { status: "failed", error: "Kubernetes API 403: forbidden by Sentinel's RBAC" | "... 404: not found" }
 Refusals: { status: "refused", error: "..." }
+```
+
+---
+
+## GitOpsMCP Server (mcp_servers/gitops_server.py)
+
+Records every rollback as a pull request in the deployment repository (ADR-0008): a branch
+`sentinel/rollback-<service>-<time>` that writes `deploy/rollbacks/<service>.json` (images now and after, reason,
+incident) and a PR against the default branch. The rollback itself is `rollback_workload`, run right after it.
+Needs `GITHUB_TOKEN` (contents and pull requests: write) and `SENTINEL_GITOPS_REPO` (`owner/name`); without them
+the record is returned with `status: recorded` and no PR.
+
+| Tool | Risk | Description |
+|------|------|-------------|
+| `open_rollback_pr` | **dangerous** | Branch, record file and pull request for a rollback; `dry_run` checks push access |
+
+```
+open_rollback_pr(service, reason="", incident_id="", from_images=[], to_images=[], dry_run=false)
+Returns: { status: "success", pr_url, pr_number, branch, record } | { status: "recorded", record, pr_url: null }
 ```
 
 ---
@@ -180,7 +201,7 @@ drops actions whose tool is not in the table, and its approval gate holds back a
 |-------|-------|----------------|
 | **safe** | all reads, notifications, tickets, `delete_pod` | Auto-execute |
 | **risky** | `restart_workload`, `scale_workload` | Require human approval |
-| **dangerous** | `rollback_workload` | Require human approval; GitOps pull request planned (P2-T7) |
+| **dangerous** | `rollback_workload`, `open_rollback_pr` | Require human approval; the PR records the rollback |
 
 ---
 

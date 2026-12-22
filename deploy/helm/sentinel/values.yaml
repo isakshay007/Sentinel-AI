@@ -20,6 +20,13 @@ database:
   secretName: postgres  # created by infra/env/up.sh from Secret Manager
   secretKey: password
 
+# Rollback pull requests (ADR-0008). Empty repo: rollbacks are recorded in the incident only. The token Secret
+# is optional; without it the GitOps server records the rollback and opens no PR.
+gitops:
+  repo: ""  # owner/name
+  secretName: github-token
+  secretKey: token
+
 watcher:
   enabled: true
   pollIntervalSeconds: 30

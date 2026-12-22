@@ -112,7 +112,24 @@ def replicas_of(context: dict[str, Any]) -> int | None:
 
 
 def revisions_of(context: dict[str, Any]) -> int:
-    return len((context.get("history") or {}).get("revisions") or [])  # get_rollout_history
+    """Distinct deploys in get_rollout_history: revisions made by a restart only have nothing to roll back to."""
+    revs = (context.get("history") or {}).get("revisions") or []
+    return sum(1 for r in revs if r.get("change", "deploy") == "deploy")
+
+
+def _images(context: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(images running now, images of the previous deploy) from get_rollout_history, newest first."""
+    revs = (context.get("history") or {}).get("revisions") or []
+    now: dict[str, Any] = next((r for r in revs if r.get("current")), revs[0] if revs else {})
+    before: dict[str, Any] = next(
+        (
+            r
+            for r in revs
+            if r is not now and r.get("change", "deploy") == "deploy" and r.get("images") != now.get("images")
+        ),
+        {},
+    )
+    return list(now.get("images") or []), list(before.get("images") or [])
 
 
 def plans_for(hypothesis: Hypothesis, index: int, service: str, context: dict[str, Any] | None = None) -> list[Plan]:
@@ -141,10 +158,12 @@ def plans_for(hypothesis: Hypothesis, index: int, service: str, context: dict[st
     delete = Action(tool="delete_pod", args={"service": service, "reason": reason})
     if cat == "bad_deployment":
         if revisions_of(context) >= 2:
+            now, before = _images(context)
+            record = {"service": service, "reason": reason, "from_images": now, "to_images": before}
             plan(
                 f"Roll back {service} to its previous revision",
                 [
-                    Action(tool="open_rollback_pr", args={"service": service, "reason": reason}),
+                    Action(tool="open_rollback_pr", args=record),
                     Action(tool="rollback_workload", args={"service": service, "reason": reason}),
                 ],
                 rationale="The anomaly started right after a rollout; the previous revision was healthy.",

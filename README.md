@@ -53,7 +53,7 @@ Built on a **multi-agent architecture** using LangGraph state machines: four spe
                              │                        │            │
                              ▼                        ▼            ▼ 
                         ┌─────────────────────────────────────────────────┐
-                        │              MCP Tool Servers (17 tools)        │
+                        │              MCP Tool Servers (18 tools)        │
                         │  LogsMCP · MetricsMCP · KubernetesMCP · AlertMCP│
                         └──────────────────────┬──────────────────────────┘
                                                │ Google Cloud APIs · Kubernetes API
@@ -100,18 +100,16 @@ The Watcher runs as a **continuous background loop** (every 30 s by default). Ea
 
 ---
 
-## MCP Tool Servers---
-
 ## MCP Tool Servers
 
-SentinelAI uses **4 MCP servers** exposing **17 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
+SentinelAI uses **4 MCP servers** exposing **18 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
 
 | Server | Tools | Purpose |
 |--------|-------|---------|
-| **LogsMCP** | `search_logs`, `get_recent_errors` | Log search by keyword and minimum severity in Cloud Logging |
-| **MetricsMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `get_recent_errors` | Metrics and threshold anomaly checks via PromQL on Managed Service for Prometheus |
+| **TelemetryMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `search_logs`, `get_recent_errors`, `get_service_graph` | Metrics (PromQL on Managed Service for Prometheus), logs (Cloud Logging) and the service graph from traces |
 | **KubernetesMCP** | `get_workload_status`, `get_rollout_history`, `get_pod_logs`, `get_events`, `delete_pod`, `restart_workload`, `scale_workload`, `rollback_workload` | Reads and acts on the demo's Deployments through the Kubernetes API, as a ServiceAccount limited to the demo namespace ([RBAC](deploy/helm/sentinel/templates/rbac.yaml)) |
-| **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Simulated alerting (Slack/Email/PagerDuty) and tickets — nothing is sent externally yet; Slack is planned for v2 |
+| **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Simulated alerting and tickets; Slack updates come from the Scribe |
+| **GitOpsMCP** | `open_rollback_pr` | Records each rollback as a pull request in the deployment repository ([ADR-0008](docs/adr/0008-rollback-prs-as-the-record.md)) |
 
 ### Risk Classification
 
@@ -121,13 +119,11 @@ One table in code ([`agents/tools.py`](agents/tools.py)) gives every tool its ti
 |-------|----------|----------------|
 | 🟢 **safe** | reads, notifications, tickets, `delete_pod` (only when another replica is ready) | Auto-execute |
 | 🟡 **risky** | `restart_workload`, `scale_workload` (1–5 replicas) | **Requires human approval** |
-| 🔴 **dangerous** | `rollback_workload` | **Requires human approval** (a GitOps pull request is planned) |
+| 🔴 **dangerous** | `rollback_workload`, `open_rollback_pr` | **Requires human approval**; the rollback is recorded as a pull request |
 
-A deterministic Policy Guard (argument rules, freeze windows, rate limits) arrives in v2 phase 3 — see the [threat model](docs/security/THREAT_MODEL.md).
+A deterministic Policy Guard ([`policy/policy.toml`](policy/policy.toml)) blocks every write during change freezes, above hourly rate limits, and on incidents whose evidence tried to instruct the agents; every plan is dry-run before it runs — see the [threat model](docs/security/THREAT_MODEL.md).
 
 ---
-
-## RAG Knowledge Base---
 
 ## Incident memory
 

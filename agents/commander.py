@@ -608,9 +608,13 @@ class Commander:
         await self._status(iid, "executing")
         plan = Plan.model_validate(s["plans"][idx])
         attempts = int(s.get("attempts", 0)) + 1
+        keyed = [(f"{iid}/{s.get('run', 0)}/{attempts}/{idx}/{i}", a) for i, a in enumerate(plan.actions)]
+        problem = await executor.preflight(keyed, self.ports)
+        if problem:
+            await _db(_decision, iid, "executor", {"preflight": problem}, 0.0)
+            return Command(update={"attempts": attempts, "escalation": problem}, goto="escalate")
         results = []
-        for i, action in enumerate(plan.actions):
-            key = f"{iid}/{s.get('run', 0)}/{attempts}/{idx}/{i}"
+        for key, action in keyed:
             r = await executor.run(action, key, iid, self.ports)
             results.append(r.model_dump(mode="json"))
             if not r.ok:

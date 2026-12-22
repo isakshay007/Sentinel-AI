@@ -4,6 +4,9 @@ Every action gets an idempotency key from the Commander (incident, run, attempt,
 written to ``executed_actions`` *before* the tool runs and the result after, so an incident resumed after a
 crash finds the key and does not run the action again (situation 15). An action whose result never got
 written is reported as failed, not retried: the Commander escalates rather than risk running it twice.
+
+Before any action of a plan runs, ``preflight`` dry-runs each one that has not run yet (the Kubernetes API's
+server-side dry run, the GitOps server's access check): a plan that would fail halfway is not started.
 """
 
 from __future__ import annotations
@@ -95,6 +98,28 @@ def recent_writes(since: datetime) -> dict[str, int]:
         db.close()
 
 
+def _recorded(keys: list[str]) -> set[str]:
+    db = SessionLocal()
+    try:
+        return {r.key for r in db.query(ExecutedAction).filter(ExecutedAction.key.in_(keys)).all()}
+    finally:
+        db.close()
+
+
+async def preflight(actions: list[tuple[str, Action]], ports: Ports) -> str | None:
+    """Dry-run each (key, action) not yet recorded. The first problem, or None when every one would run."""
+    done = await asyncio.to_thread(_recorded, [k for k, _ in actions])
+    for key, action in actions:
+        if key in done:
+            continue  # ran before a restart: run() replays its result
+        if action.tool not in registry.ACTIONS:
+            return f"{action.tool} is not an action Sentinel may take"
+        out = await ports.tools.call(action.tool, {**action.args, "dry_run": True})
+        if failed(out) or out.get("status") == "refused":
+            return f"dry run of {action.tool} failed: {str(out.get('error') or out)[:200]}"
+    return None
+
+
 async def run(action: Action, key: str, incident_id: str, ports: Ports) -> ActionResult:
     """Run one action under its idempotency key."""
     earlier = await asyncio.to_thread(_claim, key, incident_id, action, ports.clock.now())
@@ -115,8 +140,9 @@ async def run(action: Action, key: str, incident_id: str, ports: Ports) -> Actio
     if registry.tier(action.tool) is None:
         out: dict[str, Any] = {"error": f"{action.tool} is not in the tool registry; refused"}
     else:
-        out = await ports.tools.call(action.tool, action.args)
-    ok = not failed(out)
+        args = {**action.args, "incident_id": incident_id} if action.tool == "open_rollback_pr" else action.args
+        out = await ports.tools.call(action.tool, args)
+    ok = not failed(out) and out.get("status") != "refused"
     await asyncio.to_thread(_finish, key, incident_id, action, ok, out)
     logger.info("[EXECUTOR] %s %s ok=%s", action.tool, action.args.get("service", ""), ok)
     return ActionResult(tool=action.tool, args=action.args, ok=ok, output=out, key=key)

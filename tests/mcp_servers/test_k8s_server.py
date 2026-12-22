@@ -102,9 +102,12 @@ class FakeApps:
     def list_namespaced_replica_set(self, namespace, label_selector, **_):
         return SimpleNamespace(items=self.c.replica_sets)
 
-    def patch_namespaced_deployment(self, name, namespace, body, _content_type=None, **_):
+    def patch_namespaced_deployment(self, name, namespace, body, _content_type=None, dry_run=None, **_):
         if self.c.forbid_patch:
             raise ApiException(status=403, reason="Forbidden")
+        if dry_run == "All":
+            self.c.dry.append(("patch", name, body))
+            return self.c.deployments[name]
         self.c.patches.append((name, namespace, body, _content_type))
         return self.c.deployments[name]
 
@@ -126,8 +129,8 @@ class FakeCore:
     def list_namespaced_event(self, namespace, **_):
         return SimpleNamespace(items=self.c.events)
 
-    def delete_namespaced_pod(self, name, namespace, **_):
-        self.c.deleted.append((name, namespace))
+    def delete_namespaced_pod(self, name, namespace, dry_run=None, **_):
+        (self.c.dry if dry_run == "All" else self.c.deleted).append((name, namespace))
 
 
 @pytest.fixture
@@ -142,6 +145,7 @@ def cluster(monkeypatch):
         selectors=[],
         log_calls=[],
         deleted=[],
+        dry=[],
         forbid_patch=False,
         no_previous=False,
     )
@@ -344,6 +348,32 @@ def test_rollback_refuses_without_previous_revision(cluster) -> None:
     out = call(ks.rollback_workload, "checkout")
     assert (out["status"], out["error"]) == ("refused", "no previous revision")
     assert cluster.patches == []
+
+
+# --- dry run ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        (ks.delete_pod, ("checkout",)),
+        (ks.restart_workload, ("checkout",)),
+        (ks.scale_workload, ("checkout", 3)),
+        (ks.rollback_workload, ("checkout",)),
+    ],
+)
+def test_dry_run_validates_without_changing_anything(cluster, tool, args) -> None:
+    out = call(tool, *args, dry_run=True)
+    assert out["status"] == "dry_run_ok"
+    assert len(cluster.dry) == 1
+    assert cluster.patches == [] and cluster.deleted == []
+
+
+def test_dry_run_reports_what_the_real_call_would_refuse(cluster) -> None:
+    cluster.forbid_patch = True
+    assert "403" in call(ks.restart_workload, "checkout", dry_run=True)["error"]
+    cluster.deployments["checkout"] = deployment(replicas=1, ready=1)
+    assert call(ks.delete_pod, "checkout", dry_run=True)["status"] == "refused"
 
 
 @pytest.mark.anyio

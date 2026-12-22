@@ -55,6 +55,48 @@ async def test_2_risky_fix_waits_for_approval_then_resolves(commander: Commander
     ]
 
 
+# 3 ─ bad deployment ───────────────────────────────────────────────────────────────────────────────────────
+
+BAD_DEPLOY = {
+    "current_revision": 3,
+    "recent_deploy": True,
+    "revisions": [
+        {"revision": 3, "current": True, "change": "deploy", "images": ["cart:v3"], "created_at": "2027-03-10T11:55"},
+        {"revision": 2, "current": False, "change": "restart", "images": ["cart:v2"]},
+        {"revision": 1, "current": False, "change": "deploy", "images": ["cart:v2"]},
+    ],
+}
+
+
+async def test_3_bad_deploy_is_rolled_back_with_a_pr_after_approval(commander: Commander, tools: FakeTools) -> None:
+    tools.replies["get_rollout_history"] = BAD_DEPLOY
+    iid = await commander.start(signal("cart", error_rate=0.3))
+
+    assert incident(iid).status == "awaiting_approval"
+    [approval] = approvals(iid)
+    assert approval.risk_level == "dangerous" and approval.tool == "open_rollback_pr"
+    assert tools.writes() == []
+
+    await commander.resume(iid, {"approved": True, "by": "akshay"})
+
+    assert incident(iid).status == "resolved"
+    assert tools.dry_runs() == ["open_rollback_pr", "rollback_workload"]  # both checked before either ran
+    assert tools.writes() == ["open_rollback_pr", "rollback_workload"]  # the record first, then the change
+    [pr] = tools.called("open_rollback_pr")
+    assert (pr["from_images"], pr["to_images"], pr["incident_id"]) == (["cart:v3"], ["cart:v2"], iid)
+
+
+async def test_3_a_failed_dry_run_starts_nothing_and_escalates(commander: Commander, tools: FakeTools) -> None:
+    tools.replies["get_rollout_history"] = BAD_DEPLOY
+    tools.replies["rollback_workload:dry_run"] = {"status": "refused", "error": "no previous revision"}
+    iid = await commander.start(signal("cart", error_rate=0.3))
+    await commander.resume(iid, {"approved": True})
+
+    assert incident(iid).status == "escalated"
+    assert "dry run of rollback_workload failed" in incident(iid).metadata_["escalation"]
+    assert tools.writes() == []  # not even the PR
+
+
 # 4 ─ false positive or noise ─────────────────────────────────────────────────────────────────────────────
 
 

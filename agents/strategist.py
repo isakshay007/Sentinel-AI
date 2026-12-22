@@ -26,7 +26,7 @@ from agents.schemas import Action, Diagnosis, Plan, TriageResult
 logger = logging.getLogger(__name__)
 
 MAX_PLANS = 3
-ACTION_TOOLS = registry.REMEDIATIONS | {"open_rollback_pr"}
+ACTION_TOOLS = registry.ACTIONS
 
 SYSTEM = """You are the Strategist of Sentinel, an SRE agent for a Kubernetes microservice demo.
 Given the diagnosis and candidate plans, rank the candidates best first, and optionally propose at most one

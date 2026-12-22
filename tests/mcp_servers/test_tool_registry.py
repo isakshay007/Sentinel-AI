@@ -3,7 +3,7 @@
 import pytest
 
 from agents import tools
-from mcp_servers import alert_server, k8s_server, telemetry_server
+from mcp_servers import alert_server, gitops_server, k8s_server, telemetry_server
 
 EXPECTED = {
     telemetry_server: {
@@ -25,6 +25,7 @@ EXPECTED = {
         "rollback_workload",
     },
     alert_server: {"send_notification", "create_incident_ticket", "get_on_call_engineer"},
+    gitops_server: {"open_rollback_pr"},
 }
 
 
@@ -51,7 +52,16 @@ async def test_registry_matches_what_the_servers_expose() -> None:
     for name, tool in tools.TOOLS.items():
         exposed = {t.name for t in await servers[tool.server].mcp.list_tools()}
         assert name in exposed, f"{name} is not served by {tool.server}"
-    assert set(tools.TOOLS) >= tools.REMEDIATIONS
+    assert set(tools.TOOLS) >= tools.ACTIONS
+
+
+@pytest.mark.anyio
+async def test_every_action_can_be_dry_run() -> None:
+    """The Executor dry-runs each action of a plan before running any (P3-T8)."""
+    servers = {m.__name__: m for m in EXPECTED}
+    for name in tools.ACTIONS:
+        exposed = {t.name: t for t in await servers[tools.server(name)].mcp.list_tools()}
+        assert "dry_run" in exposed[name].inputSchema["properties"], name
 
 
 def test_servers_start_with_the_callers_environment(monkeypatch) -> None:

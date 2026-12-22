@@ -55,7 +55,10 @@ class FakeTools:
 
     async def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         self.calls.append((tool, dict(args)))
-        reply = self.replies.get(tool, {"status": "completed", "tool": tool})
+        if args.get("dry_run"):  # a dry run changes nothing: "<tool>:dry_run" scripts its answer
+            reply = self.replies.get(f"{tool}:dry_run", {"status": "dry_run_ok", "tool": tool})
+        else:
+            reply = self.replies.get(tool, {"status": "completed", "tool": tool})
         if isinstance(reply, list):  # a script: one reply per call, the last one repeats
             reply = reply.pop(0) if len(reply) > 1 else reply[0]
         if isinstance(reply, BaseException):
@@ -65,12 +68,17 @@ class FakeTools:
         return dict(reply)
 
     def called(self, tool: str) -> list[dict[str, Any]]:
-        return [args for t, args in self.calls if t == tool]
+        """The arguments of each real call of ``tool`` (dry runs left out)."""
+        return [args for t, args in self.calls if t == tool and not args.get("dry_run")]
 
     def writes(self) -> list[str]:
-        from agents.tools import REMEDIATIONS
+        """Actions that ran for real, in order (not dry runs)."""
+        from agents.tools import ACTIONS
 
-        return [t for t, _ in self.calls if t in REMEDIATIONS or t == "open_rollback_pr"]
+        return [t for t, a in self.calls if t in ACTIONS and not a.get("dry_run")]
+
+    def dry_runs(self) -> list[str]:
+        return [t for t, a in self.calls if a.get("dry_run")]
 
 
 class FakeMemory:

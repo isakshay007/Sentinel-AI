@@ -11,7 +11,7 @@ resolved, dismissed, or handed to a human — never stuck.
 | Interfaces | Next.js console on GKE behind IAP, Slack (updates and approvals), GitHub pull requests, Sentinel MCP server |
 | Control plane | Incident Commander (LangGraph state machine), Postgres checkpointer, per-service locks, `interrupt` for approvals |
 | Agents | Watcher, Triage, Diagnostician, Strategist, Policy Guard, Executor, Verifier, Scribe (one LangGraph process; no A2A, see ADR-0002) |
-| Tools (MCP) | Telemetry (metrics, logs, traces), Kubernetes (scoped RBAC), GitOps (Argo CD pull requests), Agent Sandbox (gVisor) |
+| Tools (MCP) | Telemetry (metrics, logs, traces), Kubernetes (scoped RBAC), GitOps (rollback pull requests, ADR-0008), Agent Sandbox (gVisor) |
 | Target system | OpenTelemetry Demo on GKE, faults injected by Chaos Mesh |
 | Data and training | Cloud Logging sink + metrics export → BigQuery; PySpark on Dataproc Serverless; Agent Platform (formerly Vertex AI) Pipelines; SFT + GRPO with TRL |
 | Models and serving | ML detectors (Isolation Forest, LSTM autoencoder, LightGBM, log clustering) loaded in the Watcher; `backend/llm.py` → fine-tuned model on vLLM, Gemini, Gemini Flash as fallback (Claude optional, ADR-0007) |

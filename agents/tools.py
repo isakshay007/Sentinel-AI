@@ -24,6 +24,7 @@ class Tool:
 _K8S = "mcp_servers.k8s_server"
 _ALERT = "mcp_servers.alert_server"
 _TELEMETRY = "mcp_servers.telemetry_server"
+_GITOPS = "mcp_servers.gitops_server"
 
 TOOLS: dict[str, Tool] = {
     # Kubernetes (deploy/helm/sentinel/templates/rbac.yaml limits what these can touch)
@@ -35,6 +36,8 @@ TOOLS: dict[str, Tool] = {
     "restart_workload": Tool(_K8S, RISKY),
     "scale_workload": Tool(_K8S, RISKY),
     "rollback_workload": Tool(_K8S, DANGEROUS),
+    # GitOps: the pull request that records a rollback (ADR-0008)
+    "open_rollback_pr": Tool(_GITOPS, DANGEROUS),
     # Notifications and tickets
     "send_notification": Tool(_ALERT, SAFE),
     "create_incident_ticket": Tool(_ALERT, SAFE),
@@ -50,6 +53,8 @@ TOOLS: dict[str, Tool] = {
 
 # Actions that change the target system (as opposed to reading it or telling people).
 REMEDIATIONS = frozenset({"delete_pod", "restart_workload", "scale_workload", "rollback_workload"})
+# Every action a plan may hold; each takes ``dry_run`` and is dry-run by the Executor before it runs.
+ACTIONS = REMEDIATIONS | {"open_rollback_pr"}
 
 MAX_REPLICAS = 5
 

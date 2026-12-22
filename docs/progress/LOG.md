@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T8 Executor and GitOps
+- Done: every Kubernetes write tool takes `dry_run` (server-side); the Executor dry-runs a whole plan before
+  running any action; `mcp_servers/gitops_server.py` opens a rollback pull request through GitHub REST (record
+  only without a token); rollback plans carry the images from the rollout history; ADR-0008 replaces Argo CD.
+- Verified: situation 3 and a failed dry run end to end; k8s dry runs; GitOps server against a fake GitHub;
+  `helm lint`; full suite green.
+- Next: P3-T9 Verifier.
+
 ## 2026-12-22 — P3-T7 Policy Guard
 - Done: `policy.decide` blocks on change freezes, injection text in the plan, quarantined evidence (unless a human
   chose the plan) and per-service and cluster rate limits on write actions (counted from `executed_actions`);

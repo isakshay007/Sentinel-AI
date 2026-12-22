@@ -79,7 +79,9 @@ jobs:
 
       - name: Helm render (OTel Demo, Chaos Mesh)
         run: |
-          helm template otel-demo opentelemetry-demo \
+          # --skip-schema-validation as in install.sh: the chart's schema allows only httpGet readiness probes,
+          # and payment and valkey-cart use tcpSocket ones (the template copies probes as written)
+          helm template otel-demo opentelemetry-demo --skip-schema-validation \
             --repo https://open-telemetry.github.io/opentelemetry-helm-charts \
             --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/otel-demo/install.sh)" \
             -f deploy/otel-demo/values.yaml -f deploy/otel-demo/values-gke.yaml > /dev/null

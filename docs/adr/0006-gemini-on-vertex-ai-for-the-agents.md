@@ -1,6 +1,6 @@
 # ADR-0006: Gemini on Vertex AI for the agents, ahead of LiteLLM
 
-Date: 2026-12-21 · Status: accepted · Amends: PLAN.md P2-T6 (first half done in P2-T5e)
+Date: 2026-12-21 · Status: accepted (LiteLLM and the Claude fallback: see ADR-0007) · Amends: PLAN.md P2-T6 (first half done in P2-T5e)
 
 ## Context
 The first live run on GKE (P2-T5e) found Groq returning 404 for `llama-3.1-8b-instant`: the model the Watcher,

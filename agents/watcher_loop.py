@@ -96,10 +96,12 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
     from agents.strategist import full_pipeline
     from agents.strategist_db import persist_strategist_result
     from agents.watcher_db import persist_watcher_result
+    from backend import llm
     from backend.approval import add_approval_request
     from backend.database import SessionLocal
     from backend.incident_service import (
         mark_investigating_if_open,
+        record_llm_usage,
         transition_incident_status,
     )
     from backend.models import Incident
@@ -107,7 +109,8 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
     logger.info("WatcherLoop: starting full pipeline for service=%s", service)
     logger.info("[DEMO] Pipeline started | service=%s | reason=%s", service, anomaly.get("worst_severity", "anomaly"))
 
-    result = await full_pipeline(service, None, detection_context=anomaly)
+    with llm.track() as usage:
+        result = await full_pipeline(service, None, detection_context=anomaly)
     watcher = result.get("watcher", {}) or {}
     diag = result.get("diagnostician")
     strat = result.get("strategist")
@@ -134,6 +137,9 @@ async def _run_full_pipeline_for_service(service: str, anomaly: dict) -> None:
 
     # Persist strategist and register pending actions for approval UI
     incident_id = watcher.get("incident_id") or (strat.get("incident_id") if strat else None)
+    if incident_id:
+        record_llm_usage(incident_id, usage.as_dict())
+        logger.info("[DEMO] LLM usage | incident_id=%s | %s", incident_id[:8], usage.as_dict())
     pending_count = 0
     if strat:
         try:

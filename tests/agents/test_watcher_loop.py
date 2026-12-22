@@ -491,7 +491,37 @@ async def test_runner_persists_and_registers_approvals(fake_full_pipeline):
         == ("pending", "restart_service", SVC, incident_id, "strategist")
         for a in approvals
     )
-    assert [e.payload for e in events] == [{"from": "open", "to": "investigating"}]
+    assert [e.payload for e in events if e.event_type == "status_transition"] == [
+        {"from": "open", "to": "investigating"}
+    ]
+
+
+@pytest.mark.usefixtures("db")
+async def test_runner_stores_the_pipelines_llm_usage_on_the_incident(monkeypatch):
+    from agents import strategist
+    from backend import llm
+
+    incident_id = str(uuid.uuid4())
+
+    async def full_pipeline(service, scenario, detection_context=None):
+        llm._record("gemini-3.5-flash-lite", 10_000, 1_000)  # what the agents' calls report
+        llm._record("gemini-3.5-flash", 2_000, 500)
+        return pipeline_result(incident_id, pending=1)
+
+    monkeypatch.setattr(strategist, "full_pipeline", full_pipeline)
+    await watcher_loop._run_full_pipeline_for_service(SVC, DOWN)
+
+    with SessionLocal() as s:
+        stored = s.query(Incident).filter(Incident.id == incident_id).one().metadata_["llm"]
+        events = [e.payload for e in s.query(IncidentEvent).all() if e.event_type == "llm_usage"]
+    assert stored == {
+        "calls": 2,
+        "input_tokens": 12_000,
+        "output_tokens": 1_500,
+        "cost_usd": 0.013,  # (10k x 0.30 + 1k x 2.50 + 2k x 1.50 + 500 x 9.00) per million
+        "models": {"gemini-3.5-flash-lite": 1, "gemini-3.5-flash": 1},
+    }
+    assert events == [stored]
 
 
 @pytest.mark.usefixtures("db")

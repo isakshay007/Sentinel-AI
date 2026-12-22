@@ -83,6 +83,25 @@ def transition_incident_status(
         db.close()
 
 
+def record_llm_usage(incident_id: str, usage: dict) -> bool:
+    """Store what the incident's agents spent on LLM calls (``metadata.llm``) and emit an ``llm_usage`` event."""
+    db = SessionLocal()
+    try:
+        inc = db.query(Incident).filter(Incident.id == incident_id).first()
+        if not inc:
+            return False
+        inc.metadata_ = {**(inc.metadata_ or {}), "llm": usage}  # reassign: JSON columns do not track mutation
+        db.add(IncidentEvent(incident_id=incident_id, event_type="llm_usage", payload=usage))
+        db.commit()
+        return True
+    except Exception as e:
+        db.rollback()
+        logger.exception("Recording LLM usage failed for incident %s: %s", incident_id, e)
+        return False
+    finally:
+        db.close()
+
+
 def is_last_pending_for_incident(incident_id: str, action_id: str) -> bool:
     """
     True if approving action_id would leave no other pendings for this incident.

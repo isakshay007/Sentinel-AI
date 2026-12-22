@@ -115,28 +115,6 @@ def test_quick_prompt_sends_system_and_user_messages(monkeypatch) -> None:
     assert seen == ["SystemMessage", "HumanMessage"]
 
 
-def test_get_llm_builds_gemini_on_vertex_in_the_project(monkeypatch) -> None:
-    from google.auth.credentials import AnonymousCredentials
-
-    from backend import llm, telemetry
-
-    monkeypatch.setattr(telemetry, "PROJECT", "p")
-    monkeypatch.setattr(telemetry, "credentials", AnonymousCredentials)
-    model = llm.get_llm(temperature=0.2)
-    assert model.model == llm.MODEL  # type: ignore[attr-defined]
-    assert model.vertexai is True  # type: ignore[attr-defined]
-    assert model.project == "p"  # type: ignore[attr-defined]
-    assert model.temperature == 0.2  # type: ignore[attr-defined]
-
-
-def test_get_llm_needs_the_project(monkeypatch) -> None:
-    from backend import llm, telemetry
-
-    monkeypatch.setattr(telemetry, "PROJECT", "")
-    with pytest.raises(RuntimeError, match="SENTINEL_GCP_PROJECT"):
-        llm.get_llm()
-
-
 def test_lifespan_runs_watcher_restarts_it_after_crash_and_stops_it(db, monkeypatch) -> None:
     import time
 

@@ -7,7 +7,7 @@ Branch: `v2/phase-2-gcp` · Dates: 2027-01-25 → 2027-02-28 (started early, 202
 Sentinel and its target system run on Kubernetes: locally on kind, and on GKE (Standard, one Spot node, ADR-0004) in short work
 windows that one command brings up and one command takes down. Telemetry flows to Google Cloud
 Observability, faults come from Chaos Mesh, Sentinel acts through the Kubernetes API (no Docker socket),
-models go through LiteLLM, and deploys are GitOps via Argo CD with keyless CI. All 5 v1 scenarios still pass.
+models go through one factory with a fallback and budgets (ADR-0007), and deploys are GitOps via Argo CD with keyless CI. All 5 v1 scenarios still pass.
 
 ## Starting point (2026-12-20)
 
@@ -33,7 +33,7 @@ The `gke` overlay adds Spot scheduling and GCP storage classes. Sentinel's own m
 in P2-T7; third-party systems (OTel Demo, Chaos Mesh, Argo) are installed from their Helm charts.
 
 Task order: T1 (cluster + Postgres) → T2 (OTel Demo) → T3 (fault catalog, Chaos Mesh) → T4 (telemetry,
-delete `monitoring/`) → T5 (Kubernetes MCP server, drop `docker.sock`, delete `services/`) → T6 (LiteLLM) → T7 (Helm, Argo CD,
+delete `monitoring/`) → T5 (Kubernetes MCP server, drop `docker.sock`, delete `services/`) → T6 (LLM fallback and budgets) → T7 (Helm, Argo CD,
 WIF) → T8 (IAP, slim compose) → T9 (rebuild runbook). Every task is built on kind first; GKE windows
 verify.
 

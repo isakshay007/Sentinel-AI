@@ -2,6 +2,15 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T6 LLM fallback, cost per incident, budgets
+- Done: `backend/llm.py` puts Gemini Flash behind Flash-Lite, records tokens and cost per pipeline on the
+  incident (`metadata.llm`, `llm_usage` event), and refuses calls past $0.05 per incident or $1.00 per day.
+- Decisions: ADR-0007. LiteLLM dropped (14 packages, malicious PyPI releases twice in 2026, adapter needs
+  `mcp` 2.x); Claude on Model Garden stays off (bills per call, credit may not cover it).
+- Verified: 477 tests; live on Vertex AI, both models answer with costs recorded, and a forced 404 on the
+  primary fell back to Flash.
+- Next: P2-T7 Helm chart for Sentinel, Argo CD, keyless CI.
+
 ## 2026-12-21 — P2-T5 Sentinel on Kubernetes
 - Done: `backend/telemetry.py` (Managed Prometheus and Cloud Logging), `mcp_servers/k8s_server.py` with a
   ServiceAccount scoped to `otel-demo`, the agents on the Kubernetes tools, the v1 stack deleted (`services/`,
@@ -17,7 +26,7 @@ Newest first. One entry per task or session.
   after-effects. Details in `docs/v2/tasks/P2-T5.md`.
 - Open (Phase 3): the Strategist over-plans (scales next to rollbacks; once rolled back a probe); the cascade
   rule can hide a real downstream fault; eval scores still use v1's 2-minute detection curve.
-- Next: P2-T6 LiteLLM with the Claude fallback.
+- Next: P2-T6 LLM fallback and budgets.
 
 ## 2026-12-21 — Window reaper (cost guard addition)
 - Done: `infra/window_reaper/` and `infra/bootstrap/window_reaper.tf`: Cloud Scheduler ticks every 30 minutes;

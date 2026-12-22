@@ -58,9 +58,8 @@ Exit: CI green on every PR; ≥ 70% line coverage on `agents/`, `mcp_servers/`, 
       metrics/logs MCP servers and the Watcher read Managed Prometheus and Cloud Logging; delete `services/`,
       `monitoring/` (Prometheus, Loki, Promtail, cAdvisor, Grafana) and the `/chaos/*` endpoints (console fault
       dialog uses `faults/`)
-- [ ] P2-T6 LiteLLM in `backend/llm.py`: Gemini primary and Claude fallback via Agent Platform; Gemini API free
-      tier in development; remove Groq (done early in P2-T5e: Groq retired the agents' model, so they call
-      Gemini on Vertex AI through `backend/llm.py`, ADR-0006; LiteLLM and the Claude fallback remain)
+- [x] P2-T6 `backend/llm.py`: Gemini Flash-Lite with Gemini Flash as fallback, cost per incident and budgets;
+      Groq removed (ADR-0006). No LiteLLM, Claude off until enabled (ADR-0007)
 - [ ] P2-T7 Helm chart for Sentinel; Argo CD deploys it; GitHub Actions builds images via Workload Identity Federation;
       backend image runs as non-root
 - [ ] P2-T8 Console on GKE behind IAP; slim `docker-compose.yml` to local dev only
@@ -125,7 +124,7 @@ Exit: `docs/v2/reports/eval-<date>.md` with numbers vs baselines; CI gate active
 
 - [ ] P6-T1 OpenTelemetry GenAI spans for every agent step and tool call → Cloud Trace
 - [ ] P6-T2 SLOs for Sentinel: p95 time to detect, p95 time to diagnosis, API availability; burn-rate alerts
-- [ ] P6-T3 LiteLLM budgets and cost per incident on the console
+- [ ] P6-T3 LLM budgets and cost per incident on the console
 - [ ] P6-T4 Argo Rollouts canary for Sentinel with SLO-based analysis and automatic rollback
 - [ ] P6-T5 Game day: model provider outage, backend crash mid-incident, and a bad Sentinel release; postmortems
 
@@ -141,7 +140,7 @@ Exit: every FedEx JD line except fine-tuning is covered; fine-tuning lands in ph
 - [ ] P7-T2 SFT with LoRA (TRL + PEFT) on a free Kaggle or Colab GPU; the same script packaged as an Agent
       Platform custom training job (CPU smoke run only, to stay in budget)
 - [ ] P7-T3 GRPO with verifiable rewards: service restored, correct root cause, no unsafe action
-- [ ] P7-T4 vLLM serving the fine-tuned model, added to LiteLLM for the Diagnostician; evaluated on a free
+- [ ] P7-T4 vLLM serving the fine-tuned model, added to `backend/llm.py` for the Diagnostician; evaluated on a free
       GPU, shown on a GKE spot GPU in one short demo window (≤ $2)
 - [ ] P7-T5 Report: base vs SFT vs GRPO vs frontier on quality, latency, cost
 

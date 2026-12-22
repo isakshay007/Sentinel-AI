@@ -50,7 +50,7 @@ Slash commands wrap this loop: `/next-task`, `/start-phase`, `/finish-phase`, `/
 - Agents never act on the cluster directly: every write goes through Policy Guard, then Executor.
 - New tools go behind an MCP server with input validation and a risk tier.
 - Python 3.11, typed. Ruff for lint and format, mypy for types, pytest for tests.
-- Any LLM call goes through `backend/llm.py` (later the LiteLLM gateway), never a provider SDK directly in an agent.
+- Any LLM call goes through `backend/llm.py` (fallback, cost and budgets; ADR-0007), never a provider SDK directly in an agent.
 - Every agent step and tool call must be traceable (OpenTelemetry span from phase 5 on).
 - Prefer deleting dead code over keeping it "just in case".
 - **Lean stack:** use only tools listed in `docs/v2/STACK.md`. A new dependency needs an ADR that updates STACK.md.

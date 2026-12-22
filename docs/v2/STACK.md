@@ -20,10 +20,10 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | Agents | LangGraph | Incident Commander state machine; Postgres checkpointer for crash recovery; `interrupt` for human approval | Agent orchestration |
 | | MCP Python SDK | Every tool behind an MCP server (telemetry, Kubernetes, GitOps, sandbox); Sentinel also exposes its own MCP server | Tool protocols |
 | | `kubernetes` client, `google-auth` | Kubernetes API calls behind the Kubernetes MCP server; tokens for Managed Prometheus and Cloud Logging, read over `httpx` (ADR-0005) | Kubernetes API, GCP auth |
-| | LiteLLM | One client for every model: fallbacks, budgets, cost per incident | LLM ops |
+| | `backend/llm.py` on LangChain | One factory for every model call: fallback, budgets, cost per incident (ADR-0007; LiteLLM dropped) | LLM ops |
 | | Pydantic | Structured outputs for every agent step | Reliability |
 | Models | Gemini via Gemini Enterprise Agent Platform (formerly Vertex AI) | Primary LLM and embeddings; GCP-native auth and billing | Cloud AI services |
-| | Claude via Agent Platform Model Garden | Fallback model, same billing and auth | Multi-model design |
+| | Gemini Flash; Claude via Model Garden (off) | Fallback model, same billing and auth; Claude only if enabled (ADR-0007) | Multi-model design |
 | Classical ML | scikit-learn | Isolation Forest baseline, k-means log clustering | Clustering, baselines |
 | | PyTorch | LSTM autoencoder for multivariate anomaly detection | Deep learning |
 | | LightGBM + SHAP | Incident-type classifier and time-to-recover regression, with explanations | Classification, regression, explainability |
@@ -60,7 +60,7 @@ Observability, Argo).
 | Custom A2A module (`a2a/`) | Agent messages | All agents run in one LangGraph process; A2A adds a network hop with no benefit (ADR-0002) |
 | ChromaDB, FAISS, LanceDB | Incident memory | pgvector in the Postgres we already run |
 | sentence-transformers, transformers, torch in the backend | Local embeddings | Agent Platform embeddings API; torch stays only in `ml/` and `posttrain/` |
-| Groq, Ollama, OpenAI SDKs, LangSmith | LLM calls, tracing | LiteLLM to Gemini and Claude; tracing via OpenTelemetry |
+| Groq, Ollama, OpenAI SDKs, LangSmith | LLM calls, tracing | `backend/llm.py` to Gemini (ADR-0006, ADR-0007); tracing via OpenTelemetry |
 | Redis | Only the demo services used it | The OTel Demo brings its own cache; Sentinel's locks and dedup live in Postgres |
 | Prometheus, Loki, Promtail, cAdvisor, Grafana (self-run) | Telemetry and dashboards | Google Cloud Observability is managed; dashboards live in the console and Cloud Monitoring |
 | Docker SDK + mounted `docker.sock` | Restart and scale actions | Root access to the host; replaced by the Kubernetes API with scoped RBAC |

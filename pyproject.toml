@@ -19,15 +19,12 @@ dependencies = [
     # Agents
     "langgraph>=1.0.10",
     "langchain-core>=1.2.16",
-    # replaced by LiteLLM in P2-T6
     "mcp>=1.26,<2",            # 2.x renames FastMCP
     # Replaced later in v2 (see docs/v2/STACK.md)
-    # K8s MCP server replaces it in P2-T5
-    # demo services only; removed with services/ in P2-T3
     "chromadb>=1.1.1",         # pgvector replaces it in phase 3
     "google-auth>=2.40",
     "kubernetes>=33",
-    "langchain-google-genai>=4",
+    "langchain-google-genai>=4",  # Gemini on Vertex AI for the agents (ADR-0006, ADR-0007)
 ]
 
 [dependency-groups]

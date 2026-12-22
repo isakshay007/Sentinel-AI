@@ -14,7 +14,7 @@ resolved, dismissed, or handed to a human — never stuck.
 | Tools (MCP) | Telemetry (metrics, logs, traces), Kubernetes (scoped RBAC), GitOps (Argo CD pull requests), Agent Sandbox (gVisor) |
 | Target system | OpenTelemetry Demo on GKE, faults injected by Chaos Mesh |
 | Data and training | Cloud Logging sink + metrics export → BigQuery; PySpark on Dataproc Serverless; Agent Platform (formerly Vertex AI) Pipelines; SFT + GRPO with TRL |
-| Models and serving | ML detectors (Isolation Forest, LSTM autoencoder, LightGBM, log clustering) loaded in the Watcher; LiteLLM → fine-tuned model on vLLM, Gemini, Claude as fallback |
+| Models and serving | ML detectors (Isolation Forest, LSTM autoencoder, LightGBM, log clustering) loaded in the Watcher; `backend/llm.py` → fine-tuned model on vLLM, Gemini, Gemini Flash as fallback (Claude optional, ADR-0007) |
 | Observability and evals | OpenTelemetry → Managed Prometheus, Cloud Logging, Cloud Trace (incl. GenAI agent spans); Cloud Monitoring SLOs and burn-rate alerts; Evidently drift; DeepEval suite in CI; Model Armor |
 
 ## Agents

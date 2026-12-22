@@ -1,6 +1,6 @@
 # Window reaper: closes a GKE work window nobody closed (ADR-0003). Every 30 minutes Cloud Scheduler
-# publishes a tick; the function deletes a cluster older than var.window_max_hours, then the volume disks and
-# alert policies it left behind. Cost: ~$0 (Scheduler's 3 free jobs, Cloud Run and Pub/Sub free tiers).
+# publishes a tick; the function deletes a cluster older than var.window_max_hours, then the volume disks, alert
+# policies, Ingress load balancer and window address it left behind. Cost: ~$0 (Scheduler's 3 free jobs, Cloud Run and Pub/Sub free tiers).
 
 resource "google_pubsub_topic" "reaper_tick" {
   name = "window-reaper-tick"

@@ -144,7 +144,8 @@ newest images per name), Secret Manager, service accounts and the federation poo
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `Reauthentication failed` / 401 from Terraform | gcloud default account or an expired token | `GCP_OWNER` set; re-run (the scripts fetch a fresh token) |
+| `Reauthentication failed` / 401 from Terraform | gcloud default account, or a token that expired mid-apply | `GCP_OWNER` set; the scripts force a fresh one-hour token before every apply; re-run |
+| `... already exists` on rerun after an interrupted apply | Google finished creating it, Terraform never recorded it | `terraform import` it (e.g. `'google_container_node_pool.spot[0]' projects/<project>/locations/<zone>/clusters/sentinel/nodePools/spot`, with the same `-var`s as `up.sh`), then rerun |
 | Pods in `ImagePullBackOff` | `deploy` points at a commit with no images (only if moved by hand) | Let CI move it: push to `main` and wait for `publish` |
 | No Ingress, `up.sh` says the console stays private | IAP client not in Secret Manager | Step 3, then rerun `up.sh` (idempotent) |
 | Certificate `Provisioning` after an hour | nip.io not resolving, or the address changed | `dig +short <host>` must return the address; rerun `up.sh` |

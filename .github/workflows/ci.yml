@@ -131,7 +131,7 @@ jobs:
         run: |
           test "$(docker run --rm sentinel-console:ci id -u)" = 10001
           docker run -d --name console --read-only --tmpfs /tmp --tmpfs /app/.next/cache -p 3000:3000 sentinel-console:ci
-          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://localhost:3000/
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 -o /dev/null http://localhost:3000/  # resets until it listens
           ! docker exec console grep -rq "localhost:8000" .next/static  # same-origin API calls
 
   publish:

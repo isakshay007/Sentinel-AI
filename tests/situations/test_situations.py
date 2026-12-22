@@ -12,7 +12,7 @@ import pytest
 
 from agents.commander import Commander
 from tests.situations.helpers import actions, approvals, events, incident, signal, statuses
-from tests.situations.ports import BROKEN, FakeClock, FakeNotifier, FakeTools, fake_ports, metrics
+from tests.situations.ports import BROKEN, FakeClock, FakeMemory, FakeNotifier, FakeTools, fake_ports, metrics
 
 pytestmark = pytest.mark.anyio
 
@@ -264,6 +264,78 @@ async def test_9_second_incident_waits_for_the_service_lock(commander: Commander
     # woken when the first released the lock: its restart is risky, so it now waits for its own approval
     assert incident(second).status == "awaiting_approval"
     assert statuses(second)[-3:] == ["queued", "policy_check", "awaiting_approval"]
+
+
+# 10 ─ approval rejected or timed out ──────────────────────────────────────────────────────────────────────
+
+
+async def test_10_rejected_plans_fall_to_the_next_then_page_on_call(commander: Commander, tools: FakeTools) -> None:
+    iid = await commander.start(signal("cart", cpu_percent=97.0))  # scale (risky), then restart (risky)
+    (first,) = approvals(iid)
+    await commander.resume(iid, {"approved": False, "by": "akshay"})
+
+    assert incident(iid).status == "awaiting_approval"
+    second = [a for a in approvals(iid) if a.id != first.id]
+    assert [a.tool for a in second] == ["restart_workload"]
+
+    await commander.resume(iid, {"approved": False, "by": "akshay"})
+    inc = incident(iid)
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"] == "Approval rejected by akshay; no other plan. Paging Riley (on call)."
+    assert tools.writes() == []
+
+    # the human picks a plan after all: it runs without asking again
+    await commander.resume(iid, {"action": "plan", "plan": 1, "by": "akshay"})
+    assert incident(iid).status == "resolved"
+    assert tools.writes() == ["restart_workload"]
+
+
+async def test_10_unanswered_approvals_time_out(open_commander: Any) -> None:
+    from datetime import timedelta
+
+    clock, tools = FakeClock(), FakeTools()
+    async with open_commander(fake_ports(tools, clock=clock)) as c:
+        iid = await c.start(signal("cart", cpu_percent=97.0))
+        assert await c.expire_approvals() == []  # 15 minutes not over yet
+
+        clock.t += timedelta(minutes=16)
+        assert len(await c.expire_approvals()) == 1
+        assert incident(iid).status == "awaiting_approval"  # the next plan's approval
+
+        clock.t += timedelta(minutes=16)
+        await c.expire_approvals()
+
+    inc = incident(iid)
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"].startswith("Approval timed out; no other plan.")
+    assert [a.status for a in approvals(iid)] == ["expired", "expired"]
+
+
+# 11 ─ the symptom comes back ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_11_recurrence_reopens_and_marks_the_fix_ineffective(open_commander: Any) -> None:
+    memory = FakeMemory()
+    tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}})
+    async with open_commander(fake_ports(tools, memory=memory)) as c:
+        sig = signal("cart", restarts=4.0, memory_percent=95.0)
+        iid = await c.start(sig)
+        assert incident(iid).status == "resolved"
+        assert tools.writes() == ["delete_pod"]
+
+        tools.calls.clear()  # broken again
+        await c.reopen(iid, sig)
+        assert incident(iid).status == "awaiting_approval"  # the pod delete is not offered again: a restart is
+        await c.resume(iid, {"approved": True})
+
+    inc = incident(iid)
+    assert inc.status == "resolved"
+    assert tools.writes() == ["restart_workload"]
+    assert statuses(iid).count("resolved") == 2 and "triaged" in statuses(iid)[statuses(iid).index("resolved") :]
+    [fix] = inc.metadata_["ineffective_fixes"]
+    assert fix["plan"] == "Delete one failing pod of cart"
+    assert any(i["kind"] == "outcome" and i.get("effective") is False for i in memory.items)
+    assert events(iid, "reopened")
 
 
 # 13 ─ prompt injection in the evidence ─────────────────────────────────────────────────────────────────────

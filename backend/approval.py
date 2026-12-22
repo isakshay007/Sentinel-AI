@@ -70,6 +70,7 @@ def add_approval_request(
     risk_level: str,
     service: str,
     id: str | None = None,
+    requested_at: datetime | None = None,
 ) -> ApprovalRequest:
     """Add approval request to DB. Called by Strategist or pipeline API."""
     approval_id = id or str(uuid.uuid4())
@@ -96,6 +97,7 @@ def add_approval_request(
             risk_level=risk_level,
             service=service,
             status="pending",
+            **({"requested_at": requested_at} if requested_at else {}),
         )
         db.add(row)
         db.commit()

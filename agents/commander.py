@@ -160,7 +160,7 @@ def _decision(incident_id: str, agent: str, reasoning: Any, confidence: float | 
         db.close()
 
 
-def _request_approval(approval_id: str, incident_id: str, plan: Plan) -> None:
+def _request_approval(approval_id: str, incident_id: str, plan: Plan, now: datetime) -> None:
     from backend.approval import add_approval_request
 
     first = plan.actions[0]
@@ -173,6 +173,7 @@ def _request_approval(approval_id: str, incident_id: str, plan: Plan) -> None:
         risk_level=plan.tier,
         service=str(first.args.get("service", "")),
         id=approval_id,
+        requested_at=now,
     )
 
 
@@ -308,6 +309,7 @@ class Commander:
                 "run": int(state.get("run", 0)) + 1,
                 "attempts": 0,
                 "failed": failed,
+                "tried": [*(state.get("tried") or []), *([last] if last else [])],
                 "plan_index": 0,
                 "rejected": [],
                 "human_plan": False,
@@ -581,7 +583,7 @@ class Commander:
         idx = s.get("plan_index", 0)
         plan = Plan.model_validate(s["plans"][idx])
         approval_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}"))
-        await _db(_request_approval, approval_id, iid, plan)
+        await _db(_request_approval, approval_id, iid, plan, self.ports.clock.now())
         await self._status(iid, "awaiting_approval", plan.title)
         await scribe.announce(self.ports, iid, "approval", f"Approval needed ({plan.tier}): {plan.title}", plan=plan)
         return Command(update={"approval_id": approval_id}, goto="await_approval")

@@ -19,6 +19,7 @@ from backend.database import DATABASE_URL
 from backend.dev_api import router as dev_router
 from backend.faults_api import router as faults_router
 from backend.limiter import limiter
+from backend.slack import router as slack_router
 
 # Configure logging (uvicorn will override handler; this sets levels)
 logging.basicConfig(
@@ -137,6 +138,7 @@ app.add_middleware(
 
 # Register routers
 app.include_router(approval_router)
+app.include_router(slack_router)
 app.include_router(dashboard_router)
 
 # Dev router only when SENTINEL_DEV_MODE=1 (default: disabled for production)

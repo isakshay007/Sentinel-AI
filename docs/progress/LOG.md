@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T10 Approvals
+- Done: `backend/slack.py` takes Slack button clicks (signed, replay-checked) through the console's decision
+  path; approvals use the Ports clock; a reopen excludes the ineffective plan.
+- Verified: Slack endpoint tests; situations 10 (rejections, timeouts, paging, human pick) and 11 (reopen);
+  full suite 374 passed.
+- Next: P3-T11 Scribe.
+
 ## 2026-12-22 — P3-T9 Verifier
 - Done: any reversible fix that did not work is undone before the next try (an undo that fails escalates); a
   tried plan is never offered again; undos do not count against rate limits; Verifier unit tests.

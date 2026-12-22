@@ -83,7 +83,7 @@ Implements the state machine and 8 agents in `docs/v2/ARCHITECTURE.md`.
 - [x] P3-T7 Policy Guard: policy as code (freeze windows, risk tiers, rate limits, locks), rule-based injection check
 - [x] P3-T8 Executor: Kubernetes actions + GitOps MCP server (rollback PRs as the record, ADR-0008); dry-run; idempotency keys
 - [x] P3-T9 Verifier: before/after SLO check, undo on regression, max 3 retries
-- [ ] P3-T10 Approvals via LangGraph `interrupt` in the console and Slack; escalation, timeout, reopen-on-recurrence
+- [x] P3-T10 Approvals via LangGraph `interrupt` in the console and Slack; escalation, timeout, reopen-on-recurrence
 - [ ] P3-T11 Scribe: Slack updates, timeline, postmortem draft into memory
 - [ ] P3-T12 Self-failure handling: model fallback, rules-only mode, tool retries + circuit breaker, crash resume
 

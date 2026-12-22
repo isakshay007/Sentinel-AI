@@ -2,6 +2,15 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-21 — P2-T7 Sentinel on GKE by GitOps
+- Done: Helm chart `deploy/helm/sentinel` (non-root, read-only root filesystem, Workload Identity, the Role
+  in `otel-demo`); keyless CI image pushes (Workload Identity Federation limited to pushes to `main` of
+  this repository); Argo CD installed by `up.sh`, deploying the chart and image of the commit it syncs.
+- Verified on GKE: CI pushed `backend:8f2f2d2…` with no key; Argo CD synced it; the backend reads telemetry
+  and calls Gemini as `sentinel-agents`; the in-cluster Watcher handled `payment-down` (57 s, service_down,
+  $0.006 of LLM calls). Image 2.21 GB → 1.1 GB.
+- Next: P2-T8 console on GKE behind IAP.
+
 ## 2026-12-21 — P2-T6 LLM fallback, cost per incident, budgets
 - Done: `backend/llm.py` puts Gemini Flash behind Flash-Lite, records tokens and cost per pipeline on the
   incident (`metadata.llm`, `llm_usage` event), and refuses calls past $0.05 per incident or $1.00 per day.

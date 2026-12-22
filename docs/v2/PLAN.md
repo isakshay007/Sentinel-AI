@@ -79,7 +79,7 @@ Implements the state machine and 8 agents in `docs/v2/ARCHITECTURE.md`.
 - [x] P3-T3 Triage: alert grouping, dependency graph from traces, severity, maintenance calendar
 - [x] P3-T4 Memory on pgvector with Agent Platform embeddings; delete `rag/chroma_store.py`
 - [x] P3-T5 Diagnostician v2: ranked hypotheses with evidence and ruled-out alternatives (Pydantic outputs)
-- [ ] P3-T6 Strategist v2: 2–3 plans, each with risk tier, blast radius, rollback step, verification check
+- [x] P3-T6 Strategist v2: 2–3 plans, each with risk tier, blast radius, rollback step, verification check
 - [ ] P3-T7 Policy Guard: policy as code (freeze windows, risk tiers, rate limits, locks), rule-based injection check
 - [ ] P3-T8 Executor: Kubernetes actions + GitOps MCP server (rollback PRs applied by Argo CD); dry-run; idempotency keys
 - [ ] P3-T9 Verifier: before/after SLO check, undo on regression, max 3 retries

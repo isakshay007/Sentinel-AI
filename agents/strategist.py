@@ -1,536 +1,164 @@
-"""
-SentinelAI — Strategist Agent
-LangGraph-based remediation planning agent.
-Receives diagnosis, generates risk-tiered action plans,
-runs safe actions directly over MCP and records task entries for the rest.
+"""Strategist: two or three ways to fix the diagnosed cause, each one the system can actually carry out.
 
-Graph flow:
-  generate_plans → rank_and_tag → approval_gate → delegate_tasks
+Every plan has a risk tier, the services it can hurt (blast radius), the step that undoes it and the check that
+proves it worked. Plans come from the rule catalog (agents/rules.py), fitted to the cluster: no rollback
+without an earlier revision (the Phase 2 cache_failure run rolled back a one-revision Deployment and changed
+nothing), no single-pod delete on a one-replica service, replicas within the limit. A model ranks them and may
+propose one more, which must pass the same checks; the tier is always computed from the tool registry, never
+taken from the model. With no model the catalog's order stands.
 """
+
+from __future__ import annotations
 
 import json
 import logging
-import uuid
-from datetime import UTC, datetime
-from typing import TypedDict
+from typing import Any
 
-from langchain_core.messages import HumanMessage
-from langgraph.graph import END, StateGraph
-from mcp import ClientSession
-from mcp.client.stdio import stdio_client
-from mcp.types import TextContent
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
 
-from agents import tools
-from backend.llm import get_llm
+from agents import rules
+from agents import tools as registry
+from agents.diagnostician import parse_json
+from agents.ports import LLMFactory, Ports
+from agents.schemas import Action, Diagnosis, Plan, TriageResult
 
 logger = logging.getLogger(__name__)
 
+MAX_PLANS = 3
+ACTION_TOOLS = registry.REMEDIATIONS | {"open_rollback_pr"}
 
-# =============================================================================
-# STATE SCHEMA
-# =============================================================================
-
-
-class StrategistState(TypedDict):
-    # Input (from Diagnostician)
-    incident_id: str
-    service: str
-    scenario: str | None
-    root_cause: str
-    diagnosis: dict | None
-    diagnostician_confidence: float
-    watcher_severity: str
-    detection_context: dict | None
-
-    # Plans
-    plans: list  # List of remediation plans
-    selected_plan: dict | None  # The chosen plan
-    actions: list  # Individual actions from selected plan
-
-    # Approval
-    approved_actions: list  # Actions approved (auto or human)
-    pending_actions: list  # Actions waiting for human approval
-    rejected_actions: list  # Actions rejected
-
-    # Delegation
-    delegated_tasks: list  # Task records for executed and pending actions
-    execution_results: list  # Results from executors
-
-    # Audit
-    tool_calls: list
-    errors: list
-    timestamp: str
+SYSTEM = """You are the Strategist of Sentinel, an SRE agent for a Kubernetes microservice demo.
+Given the diagnosis and candidate plans, rank the candidates best first, and optionally propose at most one
+other plan using only these tools: %s (args: service, and replicas for scale_workload). Prefer the least risky
+plan that addresses the most likely cause. Answer with one JSON object and nothing else:
+{"ranking": [candidate indexes, best first], "rationales": {"<index>": one sentence},
+ "proposed": null or {"title": str, "actions": [{"tool": str, "args": {...}}], "rationale": str}}"""
 
 
-# =============================================================================
-# MCP TOOL CALLER
-# =============================================================================
+class _Proposed(BaseModel):
+    title: str
+    actions: list[Action]
+    rationale: str = ""
 
 
-class MCPToolCaller:
-    @staticmethod
-    async def call_tool(server_module: str, tool_name: str, args: dict) -> dict:
-        params = tools.server_params(server_module)
-        try:
-            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(tool_name, args)
-                block = result.content[0]
-                response_text = block.text if isinstance(block, TextContent) else ""
-                return json.loads(response_text)
-        except Exception as e:
-            return {"error": str(e), "tool": tool_name}
+class ModelAnswer(BaseModel):
+    ranking: list[int] = Field(default_factory=list)
+    rationales: dict[str, str] = Field(default_factory=dict)
+    proposed: _Proposed | None = None
 
 
-# =============================================================================
-# LLM HELPER
-# =============================================================================
-
-
-# =============================================================================
-# GRAPH NODES
-# =============================================================================
-
-
-def _default_remediation(state: StrategistState, service: str, reason: str) -> list[dict]:
-    """Remediation that matches the diagnosis: roll back a bad deploy; restart a down service; otherwise add
-    capacity, then restart. Used when the model's plan has no remediation or the model fails."""
-    diag = state.get("diagnosis") or {}
-    category = diag.get("root_cause_category", "") if isinstance(diag, dict) else ""
-    detection = (state.get("detection_context") or {}).get("detection_metrics", {})
-    down = detection.get("status") == "down" or detection.get("up") == 0 or category == "service_down"
-
-    def action(tool: str, text: str, **args: object) -> dict:
-        return {
-            "action": text,
-            "tool": tool,
-            "tool_args": {"service": service, **args, "reason": reason},
-            "estimated_seconds": 60,
-        }
-
-    if category == "bad_deployment":
-        return [action("rollback_workload", f"Roll {service} back to its previous revision")]
-    steps = [] if down else [action("scale_workload", f"Scale {service} to 3 replicas", replicas=3)]
-    return [*steps, action("restart_workload", f"Restart {service} to clear the bad state")]
-
-
-async def generate_plans(state: StrategistState) -> dict:
-    """Node 1: LLM generates multiple remediation plans based on diagnosis."""
-    root_cause = state["root_cause"]
-    diagnosis = state.get("diagnosis", {})
-    service = state["service"]
-    severity = state.get("watcher_severity", "high")
-    logger.info("[STRATEGIST] Running for service=%s root_cause=%s severity=%s", service, root_cause[:80], severity)
-
-    prompt = f"""You are SentinelAI Strategist, an expert at DevOps incident remediation planning.
-
-## Incident Details
-Service: {service}
-Severity: {severity}
-Root Cause: {root_cause}
-Diagnosis Details: {json.dumps(diagnosis, indent=2) if diagnosis else "N/A"}
-
-Generate exactly 3 remediation plans, ranked from safest to most aggressive.
-Each plan should have concrete, executable actions.
-
-The service is a Kubernetes Deployment. Each action must use only these MCP tools:
-- delete_pod(service, reason) — Risk: safe. Replaces one bad pod; refused when it is the only ready replica
-- restart_workload(service, reason) — Risk: risky. Rolling restart of every pod (memory leak, stuck process)
-- scale_workload(service, replicas, reason) — Risk: risky. 1 to 5 replicas (CPU or latency under load)
-- rollback_workload(service, reason) — Risk: dangerous. Previous revision; only when a recent deploy caused it
-- send_notification(channel, message, severity) — Risk: safe
-- create_incident_ticket(title, description, priority) — Risk: safe
-
-Respond with ONLY a JSON object (no other text, no markdown):
-{{
-    "plans": [
-        {{
-            "name": "Plan A: Conservative",
-            "description": "Brief description of approach",
-            "estimated_time_minutes": 10,
-            "risk_level": "low",
-            "actions": [
-                {{
-                    "step": 1,
-                    "action": "Description of what to do",
-                    "tool": "MCP tool name to use",
-                    "tool_args": {{}},
-                    "risk_level": "safe",
-                    "requires_approval": false,
-                    "estimated_seconds": 30
-                }}
-            ]
-        }},
-        {{
-            "name": "Plan B: Moderate",
-            "description": "Brief description",
-            "estimated_time_minutes": 15,
-            "risk_level": "medium",
-            "actions": [...]
-        }},
-        {{
-            "name": "Plan C: Aggressive",
-            "description": "Brief description",
-            "estimated_time_minutes": 5,
-            "risk_level": "high",
-            "actions": [...]
-        }}
-    ],
-    "recommended_plan": "A" or "B" or "C",
-    "reasoning": "Why you recommend this plan"
-}}"""
-
-    try:
-        llm = get_llm(temperature=0.2)
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
-        clean = response.text.strip()
-        if clean.startswith("```"):
-            clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
-        if clean.endswith("```"):
-            clean = clean[:-3]
-        clean = clean.strip()
-
-        result = json.loads(clean)
-        plans = result.get("plans", [])
-        result.get("recommended_plan", "A")
-
-        return {
-            "plans": plans,
-        }
-    except Exception as e:
-        # Fallback when the model fails: notify, or the remediation that matches the diagnosis
-        fallback_plans = [
-            {
-                "name": "Plan A: Conservative — Monitor and Notify",
-                "description": "Send alerts and monitor closely",
-                "estimated_time_minutes": 5,
-                "risk_level": "low",
-                "actions": [
-                    {
-                        "step": 1,
-                        "action": f"Send critical notification about {service}",
-                        "tool": "send_notification",
-                        "tool_args": {
-                            "channel": "all",
-                            "message": f"Incident on {service}: {root_cause}",
-                            "severity": severity,
-                            "service": service,
-                        },
-                        "risk_level": "safe",
-                        "requires_approval": False,
-                        "estimated_seconds": 5,
-                    },
-                ],
-            },
-            {
-                "name": "Plan B: Moderate — Targeted fix",
-                "description": "The fix that matches the diagnosis (rollback, or scale and restart)",
-                "estimated_time_minutes": 10,
-                "risk_level": "medium",
-                "actions": [
-                    {**a, "step": i}
-                    for i, a in enumerate(
-                        _default_remediation(state, service, f"Incident remediation: {root_cause}"), 1
-                    )
-                ],
-            },
-        ]
-        return {
-            "plans": fallback_plans,
-            "errors": [*state.get("errors", []), f"Plan generation error: {e!s}"],
-        }
-
-
-async def rank_and_select(state: StrategistState) -> dict:
-    """Node 2: Select the best plan based on severity and confidence."""
-    plans = state.get("plans", [])
-    severity = state.get("watcher_severity", "high")
-    confidence = state.get("diagnostician_confidence", 0.5)
-    service = state.get("service", "")
-    root_cause = state.get("root_cause", "")
-    detection_context = state.get("detection_context")
-
-    if not plans:
-        return {"selected_plan": None, "actions": []}
-
-    # Selection logic based on severity and confidence
-    if severity == "critical" and confidence >= 0.8:
-        selected_idx = min(1, len(plans) - 1)
-    elif severity == "critical" or severity in ("high", "medium"):
-        selected_idx = 0
-    else:
-        selected_idx = 0
-
-    selected = plans[selected_idx]
-    actions = selected.get("actions", [])
-
-    # ── GUARDRAIL: Ensure remediation actions are always present ──
-    # The LLM sometimes generates plans with only notifications and no
-    # actual fix.  For real incidents we MUST include infrastructure
-    # remediation actions so the approval / executor flow can proceed.
-    has_remediation = any(a.get("tool") in tools.REMEDIATIONS for a in actions)
-
-    if not has_remediation and service:
-        dm = (detection_context or {}).get("detection_metrics", {})
-        detection_status = dm.get("status")
-        root_cause_cat = ""
-        diag = state.get("diagnosis") or {}
-        if isinstance(diag, dict):
-            root_cause_cat = diag.get("root_cause_category", "")
-
-        logger.warning(
-            "[STRATEGIST] No remediation actions in plan — injecting defaults "
-            "for service=%s root_cause=%s detection_status=%s",
-            service,
-            root_cause_cat or root_cause[:60],
-            detection_status,
-        )
-
-        reason = f"Remediate {root_cause_cat or 'detected anomaly'} on {service} (severity: {severity})"
-        for extra in _default_remediation(state, service, reason):
-            actions.append({**extra, "step": len(actions) + 1})
-
-        logger.info(
-            "[STRATEGIST] Injected remediation actions for %s: %s",
-            service,
-            [a["tool"] for a in actions if a["tool"] in tools.REMEDIATIONS],
-        )
-    # ── END GUARDRAIL ────────────────────────────────────────────
-
-    # Tiers come from the registry, never from the model. Unknown tools are dropped (fail closed).
-    tagged = []
-    for action in actions:
-        tool = action.get("tool", "")
-        tier = tools.tier(tool)
-        if tier is None:
-            logger.warning("[STRATEGIST] Dropping action with unknown tool %r for %s", tool, service)
+def validate(plan: Plan, root: str, context: dict[str, Any]) -> list[str]:
+    """Why the plan cannot run on this cluster now; empty when it can."""
+    problems = []
+    replicas = rules.replicas_of(context)
+    revisions = rules.revisions_of(context)
+    if not plan.actions:
+        problems.append("no action")
+    for a in plan.actions:
+        if a.tool not in ACTION_TOOLS:
+            problems.append(f"{a.tool} is not an action Sentinel may take")
             continue
-        if tool == "scale_workload":
-            ta = action.get("tool_args") or {}
-            action["tool_args"] = ta
-            try:
-                requested = int(ta.get("replicas", 2))
-            except (TypeError, ValueError):
-                logger.warning("[STRATEGIST] Non-numeric replicas %r for %s; using 2", ta.get("replicas"), service)
-                requested = 2
-            ta["replicas"] = max(1, min(tools.MAX_REPLICAS, requested))
-        action["risk_level"] = tier
-        action["requires_approval"] = tools.requires_approval(tool)
-        tagged.append(action)
-    actions = tagged
-    selected = {**selected, "actions": actions}
-
-    return {
-        "selected_plan": selected,
-        "actions": actions,
-    }
+        if a.args.get("service") != root:
+            problems.append(f"{a.tool} targets {a.args.get('service')!r}, not the root service {root}")
+        if a.tool == "rollback_workload" and revisions < 2:
+            problems.append(f"{root} has {revisions} revision(s): nothing earlier to roll back to")
+        if a.tool == "delete_pod" and (replicas or 0) < 2:
+            problems.append(f"{root} has {replicas or 0} replica(s): deleting its pod takes it down")
+        if a.tool == "scale_workload":
+            n = a.args.get("replicas")
+            if not isinstance(n, int) or not 1 <= n <= registry.MAX_REPLICAS:
+                problems.append(f"replicas must be 1..{registry.MAX_REPLICAS}, got {n!r}")
+            elif replicas is not None and n == replicas:
+                problems.append(f"{root} already has {n} replica(s)")
+    return problems
 
 
-async def approval_gate(state: StrategistState) -> dict:
-    """Node 3: Sort actions into approved (safe) and pending (needs human approval)."""
-    actions = state.get("actions", [])
-
-    approved = []
-    pending = []
-
-    for action in actions:
-        # The registry decides too: a tool that is not safe (or not known) never runs unapproved.
-        if action.get("requires_approval", False) or tools.requires_approval(action.get("tool", "")):
-            pending.append(
-                {
-                    **action,
-                    "approval_status": "pending",
-                    "approval_id": str(uuid.uuid4()),
-                    "requested_at": datetime.now(UTC).isoformat(),
-                }
-            )
-        else:
-            approved.append(
-                {
-                    **action,
-                    "approval_status": "auto_approved",
-                    "approved_at": datetime.now(UTC).isoformat(),
-                }
-            )
-
-    safe_tools = [a.get("tool", "?") for a in approved]
-    pending_tools = [a.get("tool", "?") for a in pending]
-    logger.info("[STRATEGIST] Safe actions (auto-execute): %s", safe_tools)
-    logger.info("[STRATEGIST] Risky actions (need approval): %s", pending_tools)
-    logger.info("[DEMO] Strategist done | auto_execute=%s | need_approval=%s", safe_tools, pending_tools)
-    return {
-        "approved_actions": approved,
-        "pending_actions": pending,
-        "rejected_actions": [],
-    }
-
-
-async def execute_safe_actions(state: StrategistState) -> dict:
-    """Node 4: Execute all auto-approved (safe) actions via MCP tools."""
-    approved = state.get("approved_actions", [])
-    tool_calls = state.get("tool_calls", [])
-    execution_results = state.get("execution_results", [])
-    delegated_tasks = state.get("delegated_tasks", [])
-
-    # Fix 10: dedup safe actions by tool name (LLM sometimes generates duplicates)
-    seen_tools: set = set()
-    deduped: list = []
-    for action in approved:
-        t = action.get("tool", "")
-        if t in seen_tools:
-            continue
-        seen_tools.add(t)
-        deduped.append(action)
-    approved = deduped
-
-    for action in approved:
-        tool = action.get("tool", "")
-        tool_args = action.get("tool_args", {})
-        server = tools.server(tool)
-
-        if not server:
-            execution_results.append(
-                {
-                    "action": action.get("action", "?"),
-                    "status": "skipped",
-                    "reason": f"Unknown tool: {tool}",
-                }
-            )
-            continue
-
-        result = await MCPToolCaller.call_tool(server, tool, tool_args)
-
-        tool_calls.append(
-            {
-                "tool": tool,
-                "server": server.split(".")[-1],
-                "args": tool_args,
-                "result_summary": result.get("status", "unknown"),
-            }
-        )
-
-        execution_results.append(
-            {
-                "action": action.get("action", "?"),
-                "tool": tool,
-                "status": "executed",
-                "risk_level": "safe",
-                "result": {
-                    "status": result.get("status", "unknown"),
-                    "details": {
-                        k: v
-                        for k, v in result.items()
-                        if k in ("notification_id", "ticket", "delivered_to", "result", "audit_id")
-                    },
-                },
-            }
-        )
-
-        # Record a task entry for each execution
-        delegated_tasks.append(
-            {
-                "task_id": str(uuid.uuid4()),
-                "action": action.get("action", "?"),
-                "tool": tool,
-                "status": "completed",
-                "risk_level": "safe",
-                "executed_at": datetime.now(UTC).isoformat(),
-            }
-        )
-
-    return {
-        "tool_calls": tool_calls,
-        "execution_results": execution_results,
-        "delegated_tasks": delegated_tasks,
-    }
-
-
-async def create_pending_tasks(state: StrategistState) -> dict:
-    """Node 5: Create task records for pending (risky) actions awaiting approval."""
-    pending = state.get("pending_actions", [])
-    delegated_tasks = state.get("delegated_tasks", [])
-
-    for action in pending:
-        delegated_tasks.append(
-            {
-                "task_id": action.get("approval_id", str(uuid.uuid4())),
-                "action": action.get("action", "?"),
-                "tool": action.get("tool", "?"),
-                "tool_args": action.get("tool_args", {}),
-                "status": "awaiting_approval",
-                "risk_level": action.get("risk_level", "risky"),
-                "requires_approval": True,
-                "created_at": datetime.now(UTC).isoformat(),
-            }
-        )
-
-    return {
-        "delegated_tasks": delegated_tasks,
-    }
-
-
-# =============================================================================
-# BUILD GRAPH
-# =============================================================================
-
-
-def build_strategist_graph():
-    graph = StateGraph(StrategistState)
-
-    graph.add_node("generate_plans", generate_plans)
-    graph.add_node("rank_and_select", rank_and_select)
-    graph.add_node("approval_gate", approval_gate)
-    graph.add_node("execute_safe_actions", execute_safe_actions)
-    graph.add_node("create_pending_tasks", create_pending_tasks)
-
-    graph.set_entry_point("generate_plans")
-    graph.add_edge("generate_plans", "rank_and_select")
-    graph.add_edge("rank_and_select", "approval_gate")
-    graph.add_edge("approval_gate", "execute_safe_actions")
-    graph.add_edge("execute_safe_actions", "create_pending_tasks")
-    graph.add_edge("create_pending_tasks", END)
-
-    return graph.compile()
-
-
-# =============================================================================
-# RUN
-# =============================================================================
-
-
-async def run_strategist(
-    incident_id: str,
-    service: str,
-    root_cause: str,
-    diagnosis: dict | None = None,
-    diagnostician_confidence: float = 0.8,
-    watcher_severity: str = "high",
-    scenario: str | None = None,
-    detection_context: dict | None = None,
-) -> dict:
-    strategist = build_strategist_graph()
-
-    initial_state = StrategistState(
-        incident_id=incident_id,
-        service=service,
-        scenario=scenario,
-        root_cause=root_cause,
-        diagnosis=diagnosis,
-        diagnostician_confidence=diagnostician_confidence,
-        watcher_severity=watcher_severity,
-        detection_context=detection_context,
-        plans=[],
-        selected_plan=None,
-        actions=[],
-        approved_actions=[],
-        pending_actions=[],
-        rejected_actions=[],
-        delegated_tasks=[],
-        execution_results=[],
-        tool_calls=[],
-        errors=[],
-        timestamp=datetime.now(UTC).isoformat(),
+def _signature(plan: Plan) -> tuple[tuple[str, str], ...]:
+    """What the plan does to the cluster: tools and targets, not the reason text or the PR that records it."""
+    return tuple(
+        (a.tool, str(sorted((k, v) for k, v in a.args.items() if k != "reason")))
+        for a in plan.actions
+        if a.tool != "open_rollback_pr"
     )
 
-    final_state = await strategist.ainvoke(initial_state)
-    return final_state
+
+def candidates(diagnosis: Diagnosis, root: str, triage: TriageResult | None, context: dict[str, Any]) -> list[Plan]:
+    """Catalog plans for the top hypothesis, topped up from the next ones: valid and distinct."""
+    radius = list(triage.blast_radius) if triage else []
+    out: list[Plan] = []
+    for i, h in enumerate(diagnosis.hypotheses):
+        for p in rules.plans_for(h, i, root, context):
+            if not validate(p, root, context) and all(_signature(p) != _signature(q) for q in out):
+                out.append(p.model_copy(update={"blast_radius": radius}))
+        if len(out) >= 2:
+            break
+    return out[:MAX_PLANS]
+
+
+async def _ask(factory: LLMFactory, diagnosis: Diagnosis, plans: list[Plan], root: str) -> ModelAnswer:
+    llm = factory(temperature=0.1)
+    brief = {
+        "root_service": root,
+        "hypotheses": [
+            {"cause": h.cause, "category": h.category, "confidence": h.confidence} for h in diagnosis.hypotheses[:3]
+        ],
+        "candidates": [
+            {"index": i, "title": p.title, "tier": p.tier, "actions": [a.model_dump() for a in p.actions]}
+            for i, p in enumerate(plans)
+        ],
+    }
+    messages: list[Any] = [
+        SystemMessage(content=SYSTEM % sorted(ACTION_TOOLS)),
+        HumanMessage(content=json.dumps(brief, default=str)),
+    ]
+    reply = await llm.ainvoke(messages)
+    return ModelAnswer.model_validate(parse_json(str(reply.text)))
+
+
+def _proposed(answer: ModelAnswer, diagnosis: Diagnosis, root: str, triage: TriageResult | None) -> Plan | None:
+    if answer.proposed is None:
+        return None
+    actions = answer.proposed.actions[:3]
+    top = diagnosis.top
+    return Plan(
+        title=answer.proposed.title[:120],
+        hypothesis=0,
+        actions=actions,
+        tier=rules.plan_tier(actions),
+        blast_radius=list(triage.blast_radius) if triage else [],
+        verification=rules.check_for(root, top.category if top else "unknown"),
+        rationale=answer.proposed.rationale[:300],
+    )
+
+
+async def plan(
+    diagnosis: Diagnosis,
+    root: str,
+    ports: Ports,
+    triage: TriageResult | None = None,
+    context: dict[str, Any] | None = None,
+) -> list[Plan]:
+    """Up to three valid plans for the root service, best first."""
+    context = context or {}
+    plans = candidates(diagnosis, root, triage, context)
+    if ports.llm is None or not plans:
+        return plans
+    try:
+        answer = await _ask(ports.llm, diagnosis, plans, root)
+    except Exception as exc:  # no model, or no usable answer: the catalog's order stands
+        logger.warning("[STRATEGIST] no model answer (%s); catalog order", str(exc)[:160])
+        return plans
+    order = [i for i in dict.fromkeys(answer.ranking) if 0 <= i < len(plans)]
+    ranked = [plans[i] for i in order] + [p for i, p in enumerate(plans) if i not in order]
+    for i, p in enumerate(plans):
+        if why := answer.rationales.get(str(i)):
+            p.rationale = why[:300]
+    extra = _proposed(answer, diagnosis, root, triage)
+    if extra is not None:
+        problems = validate(extra, root, context)
+        if problems:
+            logger.info("[STRATEGIST] the model's plan was refused: %s", "; ".join(problems))
+        elif all(_signature(extra) != _signature(q) for q in ranked):
+            ranked.append(extra)
+    return ranked[:MAX_PLANS]

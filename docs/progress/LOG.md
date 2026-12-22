@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T6 Strategist v2
+- Done: `agents/strategist.py` rewritten: plans from the rule catalog fitted to the cluster (no rollback without
+  an earlier revision, no pod delete on one replica, replicas within 1..5), ranked by the model, with one model
+  proposal allowed if it passes the same checks; tier from the registry, never the model; catalog order on any
+  model failure. The Commander's plan node uses it.
+- Verified: Strategist tests; situation tests; full suite 324 passed; ruff, mypy clean.
+- Next: P3-T7 Policy Guard.
+
 ## 2026-12-22 — P3-T5 Diagnostician v2
 - Done: `agents/diagnostician.py` rewritten (parallel evidence, memory lookup, injection quarantine, rule
   hypotheses, Gemini JSON with one repair, merge with rule alternatives, rules-only fallback); the v1 Watcher,

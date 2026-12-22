@@ -94,7 +94,7 @@ def plan_tier(actions: list[Action]) -> Tier:
     return worst  # type: ignore[return-value]  # one of the Tier literals by construction
 
 
-def _check(service: str, category: str) -> Check:
+def check_for(service: str, category: str) -> Check:
     metric = {
         "memory_leak": "memory_percent",
         "cpu_overload": "cpu_percent",
@@ -104,24 +104,24 @@ def _check(service: str, category: str) -> Check:
     return Check(metric=metric, max_value=thresholds(service)[metric])
 
 
-def _replicas(context: dict[str, Any]) -> int | None:
+def replicas_of(context: dict[str, Any]) -> int | None:
     r = (context.get("workload") or {}).get("replicas")
     if isinstance(r, dict):  # get_workload_status: {"desired": n, "ready": n, ...}
         r = r.get("desired")
     return int(r) if isinstance(r, int | float) else None
 
 
-def _revisions(context: dict[str, Any]) -> int:
+def revisions_of(context: dict[str, Any]) -> int:
     return len((context.get("history") or {}).get("revisions") or [])  # get_rollout_history
 
 
 def plans_for(hypothesis: Hypothesis, index: int, service: str, context: dict[str, Any] | None = None) -> list[Plan]:
     """Catalog plans for one hypothesis, best first, each already valid for the cluster as ``context`` sees it."""
     context = context or {}
-    replicas = _replicas(context)
+    replicas = replicas_of(context)
     cat = hypothesis.category
     reason = f"Sentinel: {hypothesis.cause}"[:200]
-    check = _check(service, cat)
+    check = check_for(service, cat)
     out: list[Plan] = []
 
     def plan(title: str, actions: list[Action], rollback: Action | None = None, rationale: str = "") -> None:
@@ -140,7 +140,7 @@ def plans_for(hypothesis: Hypothesis, index: int, service: str, context: dict[st
     restart = Action(tool="restart_workload", args={"service": service, "reason": reason})
     delete = Action(tool="delete_pod", args={"service": service, "reason": reason})
     if cat == "bad_deployment":
-        if _revisions(context) >= 2:
+        if revisions_of(context) >= 2:
             plan(
                 f"Roll back {service} to its previous revision",
                 [

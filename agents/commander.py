@@ -32,7 +32,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
-from agents import diagnostician, executor, locks, policy, rules, scribe, triage, verifier
+from agents import diagnostician, executor, locks, policy, scribe, strategist, triage, verifier
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
 from backend.database import SessionLocal
@@ -517,12 +517,8 @@ class Commander:
     async def _plan(self, s: IncidentState) -> Command[Node]:
         iid, root = s["incident_id"], self._root(s)
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
-        plans: list[Plan] = []
-        for i, h in enumerate(diagnosis.hypotheses):
-            plans += rules.plans_for(h, i, root, s.get("context"))
-            if len(plans) >= 2:
-                break
-        plans = plans[:3]
+        t = TriageResult.model_validate(s["triage"]) if s.get("triage") else None
+        plans = await strategist.plan(diagnosis, root, self.ports, t, s.get("context"))
         await _db(_decision, iid, "strategist", [p.model_dump(mode="json") for p in plans])
         if not plans:
             return Command(update={"plans": [], "escalation": "no plan fits the diagnosis"}, goto="escalate")

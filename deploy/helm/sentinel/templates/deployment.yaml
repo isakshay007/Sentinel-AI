@@ -74,9 +74,6 @@ spec:
             capabilities: { drop: [ALL] }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
-            - { name: data, mountPath: /app/data }  # the RAG store (Chroma) until pgvector in phase 3
       volumes:
         - name: tmp
-          emptyDir: { sizeLimit: 1Gi }
-        - name: data
           emptyDir: { sizeLimit: 1Gi }

@@ -20,13 +20,11 @@ dependencies = [
     "langgraph>=1.0.10",
     "langchain-core>=1.2.16",
     "mcp>=1.26,<2",            # 2.x renames FastMCP
-    # Replaced later in v2 (see docs/v2/STACK.md)
-    "chromadb>=1.1.1",         # pgvector replaces it in phase 3
     "google-auth>=2.40",
     "kubernetes>=33",
     "langchain-google-genai>=4",  # Gemini on Vertex AI for the agents (ADR-0006, ADR-0007)
-    "langgraph-checkpoint-postgres>=3",
-    "psycopg[binary,pool]>=3.2",
+    "langgraph-checkpoint-postgres>=3",  # the Incident Commander's checkpoints (P3-T1)
+    "psycopg[binary,pool]>=3.2",         # its async Postgres driver
 ]
 
 [dependency-groups]
@@ -46,8 +44,7 @@ eval = [
 [tool.uv]
 package = false
 # deepeval 3.x pulls in sentry-sdk unbounded and passes options sentry-sdk 3 removed;
-# chromadb 1.5 calls Tokenizer.enable_truncation, which tokenizers 1.0 removed (RAG seeding and queries fail)
-constraint-dependencies = ["sentry-sdk<3", "tokenizers<1"]
+constraint-dependencies = ["sentry-sdk<3"]
 
 [tool.ruff]
 target-version = "py311"
@@ -76,11 +73,6 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
 explicit_package_bases = true
-
-[[tool.mypy.overrides]]
-# ChromaDB store is replaced by pgvector in phase 3; not worth typing against chromadb's stubs first
-module = ["rag.*"]
-ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

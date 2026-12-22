@@ -78,7 +78,7 @@ agents/          LangGraph agents (v2: commander, watcher, triage, diagnostician
                  policy_guard, executor, verifier, scribe)
 mcp_servers/     MCP tool servers
 backend/         FastAPI app, DB models, approvals, Alembic migrations
-rag/             incident memory
+policy/          policy as code (policy.toml)
 evaluation/      evals and red-team suites
 services/        demo microservices (removed in P2-T3; OpenTelemetry Demo replaces them)
 monitoring/      Prometheus, Loki, Grafana config (removed in P2-T4; Google Cloud Observability)

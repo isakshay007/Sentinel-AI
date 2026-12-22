@@ -146,6 +146,34 @@ async def test_9_second_incident_waits_for_the_service_lock(commander: Commander
     assert statuses(second)[-3:] == ["queued", "policy_check", "awaiting_approval"]
 
 
+# 14 ─ LLM provider outage ─────────────────────────────────────────────────────────────────────────────────
+
+
+async def test_14_every_model_down_runs_on_rules_and_still_fixes_it(open_commander: Any) -> None:
+    from tests.situations.ports import FakeModel
+
+    tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}})
+    model = FakeModel([RuntimeError("503 from Vertex AI (Flash-Lite and Flash)")])
+    async with open_commander(fake_ports(tools, model)) as c:
+        iid = await c.start(signal("cart", restarts=4.0))
+
+    assert incident(iid).status == "resolved"
+    assert tools.writes() == ["delete_pod"]
+    assert diagnosis_of(iid)["degraded"] is True  # rules-only mode, recorded on the decision
+    assert model.prompts  # the model was asked first
+
+
+def diagnosis_of(iid: str) -> dict[str, Any]:
+    import json
+
+    from backend.database import SessionLocal
+    from backend.models import AgentDecision
+
+    with SessionLocal() as s:
+        row = s.query(AgentDecision).filter_by(incident_id=iid, agent_name="diagnostician").first()
+        return json.loads(row.reasoning)
+
+
 # 15 ─ crash mid-incident ───────────────────────────────────────────────────────────────────────────────────
 
 

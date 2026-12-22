@@ -9,6 +9,7 @@ P3-T3: the maintenance calendar (Triage). P3-T7 adds the Guard's own checks.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -83,6 +84,14 @@ def parse(data: dict[str, Any]) -> Policy:
 def load(path: Path = POLICY_FILE) -> Policy:
     with path.open("rb") as f:
         return parse(tomllib.load(f))
+
+
+def injected(text: str, patterns: tuple[str, ...]) -> str | None:
+    """The first injection pattern ``text`` matches, or None (case-insensitive)."""
+    for p in patterns:
+        if re.search(p, text, flags=re.IGNORECASE):
+            return p
+    return None
 
 
 def decide(plan: Plan, *, human_approved: bool = False) -> PolicyDecision:

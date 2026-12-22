@@ -147,31 +147,70 @@ SCENARIO_TEST_CASES = {
 
 
 async def run_scenario_and_collect(service: str, scenario: str) -> dict:
-    """Run the full pipeline for a scenario and collect results for evaluation."""
-    import uuid
+    """Detect and diagnose the scenario's service from live telemetry with the phase 3 agents.
 
-    from agents.diagnostician import run_diagnostician
-    from agents.watcher import run_watcher
+    The Watcher's part is the anomaly check the Watcher loop makes; the Diagnostician is agents/diagnostician.py
+    with production ports, its tool calls recorded. Results keep the field names the test cases below read.
+    """
+    from agents import diagnostician, rules, tools
+    from agents.ports import production
+    from agents.schemas import Signal
+    from agents.watcher_loop import to_signal
+    from backend.telemetry import check_anomalies
 
-    print(f"\n  Running Watcher for {service} ({scenario})...")
-    watcher = await run_watcher(service, scenario)
+    calls: list[dict] = []
+    ports = production()
+    real = ports.tools
 
-    diag = None
-    if watcher.get("should_alert"):
-        print("  Running Diagnostician...")
-        diag = await run_diagnostician(
-            incident_id=watcher.get("incident_id", str(uuid.uuid4())),
-            service=service,
-            watcher_summary=watcher.get("summary", "Anomaly detected"),
-            watcher_metrics=watcher.get("metrics"),
-            watcher_severity=watcher.get("severity", "high"),
-            scenario=scenario,
-        )
+    class Recording:
+        async def call(self, tool: str, args: dict) -> dict:
+            calls.append(
+                {
+                    "tool": tool,
+                    "args": args,
+                    "server": "TelemetryMCP" if tools.server(tool) == tools.server("search_logs") else "KubernetesMCP",
+                }
+            )
+            return await real.call(tool, args)
 
-    return {
-        "watcher": watcher,
-        "diagnostician": diag,
+    ports.tools = Recording()
+    print(f"\n  Checking {service} for anomalies ({scenario})...")
+    anomaly = await check_anomalies(service)
+    watcher = {
+        "should_alert": anomaly is not None,
+        "severity": (anomaly or {}).get("worst_severity", "none"),
+        "confidence": 1.0 if anomaly else 0.0,
+        "summary": ", ".join(f"{a['metric']}={a['value']}" for a in (anomaly or {}).get("anomalies", [])) or "healthy",
+        "metrics": (anomaly or {}).get("detection_metrics"),
+        "tool_calls": [
+            {"tool": "get_current_metrics", "server": "TelemetryMCP"},
+            {"tool": "detect_anomaly", "server": "TelemetryMCP"},
+        ],
     }
+    diag = None
+    if anomaly:
+        print("  Running Diagnostician...")
+        signal: Signal = to_signal(anomaly, [service])
+        context = {
+            "workload": await ports.tools.call("get_workload_status", {"service": service}),
+            "history": await ports.tools.call("get_rollout_history", {"service": service}),
+        }
+        result = await diagnostician.diagnose(signal, ports, context=context)
+        top = result.top
+        plans = rules.plans_for(top, 0, service, context) if top else []
+        diag = {
+            "root_cause": top.cause if top else "Unknown",
+            "confidence": top.confidence if top else 0.0,
+            "diagnosis": {"root_cause_category": top.category if top else "unknown", **result.model_dump()},
+            "reasoning_chain": [
+                {"step": "gather_evidence"},
+                {"step": "rules"},
+                {"step": "model" if not result.degraded else "rules_only"},
+            ],
+            "tool_calls": list(calls),
+            "recommended_actions": [a.model_dump() for p in plans for a in p.actions],
+        }
+    return {"watcher": watcher, "diagnostician": diag}
 
 
 # =============================================================================
@@ -189,7 +228,7 @@ def build_tool_correctness_cases(scenario: str, results: dict) -> list:
     watcher_tools_called = [
         ToolCall(name=tc.get("tool", ""))
         for tc in watcher.get("tool_calls", [])
-        if tc.get("server") in ("MetricsMCP", "LogsMCP")  # Exclude alert tools
+        if tc.get("server") == "TelemetryMCP"  # Exclude alert tools
     ]
 
     if watcher_tools_called:

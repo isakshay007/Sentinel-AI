@@ -51,6 +51,7 @@ class Diagnosis(BaseModel):
     summary: str = ""
     missing_data: bool = False  # the evidence needed to decide is not available
     degraded: bool = False  # produced by rules because no model answered
+    quarantined: list[str] = Field(default_factory=list)  # evidence that tried to instruct the agents (not used)
 
     @property
     def top(self) -> Hypothesis | None:

@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T5 Diagnostician v2
+- Done: `agents/diagnostician.py` rewritten (parallel evidence, memory lookup, injection quarantine, rule
+  hypotheses, Gemini JSON with one repair, merge with rule alternatives, rules-only fallback); the v1 Watcher,
+  persistence modules, `full_pipeline`, `rag/` and `chromadb` deleted (P3-T4 complete); offline eval uses it.
+- Verified: Diagnostician tests; situation 14 (all models down) end to end; ruff, mypy clean.
+- Next: P3-T6 Strategist v2.
+
 ## 2026-12-22 — P3-T3 Triage
 - Done: `agents/triage.py` (maintenance windows and transient signals dismissed with a label for the detector;
   root = anomalous service with no anomalous dependency on the traces' graph; downstream alerts grouped under

@@ -32,7 +32,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
-from agents import executor, locks, policy, rules, scribe, triage, verifier
+from agents import diagnostician, executor, locks, policy, rules, scribe, triage, verifier
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
 from backend.database import SessionLocal
@@ -491,7 +491,13 @@ class Commander:
         await self._status(iid, "investigating")
         context = await self._gather(root, s)
         evidence = await self._root_signal(signal, root)
-        diagnosis = rules.diagnose(evidence, context, ruled_out=s.get("failed"))
+        diagnosis = await diagnostician.diagnose(
+            evidence,
+            self.ports,
+            TriageResult.model_validate(s["triage"]) if s.get("triage") else None,
+            context,
+            ruled_out=s.get("failed"),
+        )
         await self._status(iid, "diagnosed")
         top = diagnosis.top
         await _db(_decision, iid, "diagnostician", diagnosis.model_dump(mode="json"), top.confidence if top else 0.0)

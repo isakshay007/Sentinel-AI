@@ -129,15 +129,14 @@ A deterministic Policy Guard (argument rules, freeze windows, rate limits) arriv
 
 ## RAG Knowledge Base---
 
-## RAG Knowledge Base
+## Incident memory
 
-The **Diagnostician** uses a ChromaDB vector store of past incidents for similar-incident retrieval:
+The **Diagnostician** looks up past incidents like the current one in Sentinel's own Postgres (pgvector,
+`agents/memory.py`); the **Scribe** writes every outcome and postmortem back:
 
-- 15 synthetic historical incidents (seeded with `python -m rag.chroma_store --seed`)
-- Chroma's default MiniLM embeddings for semantic search
-- Incident types: `memory_leak`, `bad_deployment`, `api_timeout`, `cpu_spike`, `disk_full`, `ssl_expiry`, `connection_pool`, `data_consistency`, `misconfiguration`, `cascading_failure`
-- v2 replaces Chroma with pgvector in Postgres (phase 3)
-- Retrieved incidents inform hypothesis generation and remediation strategies
+- `gemini-embedding-001` embeddings (768 dimensions) from Vertex AI, cosine distance on an HNSW index
+- 15 synthetic past incidents (`agents/past_incidents.json`, written for the demo) seed an empty memory on startup
+- Without embeddings (no project, budget spent) memories are still stored and search matches words
 
 ---
 
@@ -213,7 +212,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Agents** | LangGraph, LangChain Core, Gemini 3.5 Flash-Lite on Vertex AI with Flash as fallback, cost per incident and budgets (`backend/llm.py`, ADR-0006, ADR-0007) |
 | **Backend** | Python 3.11, uv, FastAPI, SQLAlchemy 2 (typed models), Alembic, PostgreSQL |
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
-| **RAG** | ChromaDB |
+| **Memory** | pgvector in Postgres, Vertex AI embeddings |
 | **Protocols** | MCP (Model Context Protocol) |
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
 | **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
@@ -286,8 +285,8 @@ uv run uvicorn backend.main:app --reload --port 8000 --env-file .env
 # Terminal 2: Frontend
 cd frontend && npm install && npm run dev
 
-# Terminal 3: Seed RAG knowledge base
-uv run python -m rag.chroma_store --seed
+# Optional: seed incident memory now (the backend also does it on startup)
+uv run python -m agents.memory --seed
 ```
 
 To inject faults from the console, run the backend on your machine (the Compose image has no `kubectl`) with `SENTINEL_DEV_MODE=1 SENTINEL_FAULT_CONTEXT=<your kube context>`; it runs `kubectl` with your context, never Sentinel's. From a terminal: `uv run python -m faults inject payment-down --context <context>`.
@@ -298,12 +297,19 @@ To inject faults from the console, run the backend on your machine (the Compose 
 
 ```
 Sentinel-AI/
-├── agents/                  # LangGraph agent implementations
-│   ├── watcher.py           #   Anomaly detection agent (LangGraph)
-│   ├── diagnostician.py     #   Root cause analysis agent (ReAct + RAG)
-│   ├── strategist.py        #   Remediation planning agent
-│   ├── executor.py          #   Action dispatch (direct MCP calls, no LLM)
-│   ├── watcher_loop.py      #   Always-on monitoring loop
+├── agents/                  # The Incident Commander and its agents
+│   ├── commander.py         #   LangGraph state machine, Postgres checkpoints, locks, approvals
+│   ├── watcher_loop.py      #   Detector: liveness and telemetry → signals
+│   ├── triage.py            #   Noise, maintenance, root service, cascades, severity
+│   ├── diagnostician.py     #   Ranked hypotheses from evidence, memory and Gemini
+│   ├── strategist.py        #   Remediation plans
+│   ├── policy.py            #   Policy Guard (policy/policy.toml)
+│   ├── executor.py          #   Actions under idempotency keys
+│   ├── verifier.py          #   Before/after check
+│   ├── scribe.py            #   Notifications, postmortem, memory
+│   ├── memory.py            #   Incident memory on pgvector
+│   ├── rules.py             #   Rule diagnosis and plan catalog (rules-only mode)
+│   ├── ports.py, schemas.py #   Outside-world seam; what agents hand each other
 │   └── tools.py             #   Tool registry: MCP server and risk tier per tool
 ├── backend/
 │   ├── main.py              # FastAPI app entrypoint
@@ -322,8 +328,6 @@ Sentinel-AI/
 │   ├── telemetry_server.py  #   Metrics, logs and service graph (Google Cloud)
 │   ├── k8s_server.py        #   Kubernetes reads and actions (namespaced ServiceAccount)
 │   └── alert_server.py      #   Notifications and incident tickets
-├── rag/
-│   └── chroma_store.py      # ChromaDB vector store for past incidents
 ├── evaluation/
 │   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline

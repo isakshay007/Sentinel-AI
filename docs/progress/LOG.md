@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T11 Scribe
+- Done: notifications go to Slack in one thread per incident (approve and reject buttons on approvals) when
+  configured, always to the timeline; resolved incidents get a postmortem draft (model, or a template with every
+  fact) stored on the incident and in memory; chart has optional Slack settings.
+- Verified: Scribe tests against a fake Slack; full suite 383 passed.
+- Next: P3-T12 Self-failure handling.
+
 ## 2026-12-22 — P3-T10 Approvals
 - Done: `backend/slack.py` takes Slack button clicks (signed, replay-checked) through the console's decision
   path; approvals use the Ports clock; a reopen excludes the ineffective plan.

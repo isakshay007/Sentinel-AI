@@ -60,6 +60,17 @@ spec:
                 secretKeyRef: { name: {{ .secretName }}, key: {{ .secretKey }}, optional: true }
             {{- end }}
             {{- end }}
+            {{- with .Values.slack }}
+            {{- if .channel }}
+            - { name: SLACK_CHANNEL, value: {{ .channel | quote }} }
+            - name: SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ .secretName }}, key: bot-token, optional: true }
+            - name: SLACK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef: { name: {{ .secretName }}, key: signing-secret, optional: true }
+            {{- end }}
+            {{- end }}
             {{- range $name, $value := .Values.env }}
             - { name: {{ $name }}, value: {{ $value | quote }} }
             {{- end }}

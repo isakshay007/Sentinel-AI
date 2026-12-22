@@ -585,7 +585,14 @@ class Commander:
         approval_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}"))
         await _db(_request_approval, approval_id, iid, plan, self.ports.clock.now())
         await self._status(iid, "awaiting_approval", plan.title)
-        await scribe.announce(self.ports, iid, "approval", f"Approval needed ({plan.tier}): {plan.title}", plan=plan)
+        await scribe.announce(
+            self.ports,
+            iid,
+            "approval",
+            f"Approval needed ({plan.tier}): {plan.title}",
+            plan=plan,
+            approval_id=approval_id,
+        )
         return Command(update={"approval_id": approval_id}, goto="await_approval")
 
     async def _await_approval(self, s: IncidentState) -> Command[Node]:

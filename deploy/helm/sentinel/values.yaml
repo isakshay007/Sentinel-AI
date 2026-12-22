@@ -27,6 +27,12 @@ gitops:
   secretName: github-token
   secretKey: token
 
+# Slack updates and approval buttons (agents/ports.py, backend/slack.py). Empty channel: timeline only. The Secret
+# holds bot-token and signing-secret. Behind IAP Slack's button callbacks cannot reach the backend.
+slack:
+  channel: ""
+  secretName: slack
+
 watcher:
   enabled: true
   pollIntervalSeconds: 30

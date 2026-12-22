@@ -191,3 +191,23 @@ def test_watcher_status_reports_loop_state(client, db) -> None:
 
 def test_run_scenario_is_retired(client, db) -> None:
     assert client.post("/api/run-scenario/memory_leak").json()["status"] == "error"
+
+
+def test_tools_health_lists_open_breakers(client) -> None:
+    from types import SimpleNamespace
+
+    from agents import commander as commander_mod
+    from agents.ports import Breaker, McpTools
+
+    tools = McpTools()
+    breaker = tools.breakers.setdefault("mcp_servers.telemetry_server", Breaker())
+    for _ in range(3):
+        breaker.failure(0)
+    commander_mod.install(SimpleNamespace(ports=SimpleNamespace(tools=tools)))  # type: ignore[arg-type]
+    try:
+        assert client.get("/api/tools/health").json() == {
+            "degraded": ["telemetry_server"],
+            "servers": {"telemetry_server": "open"},
+        }
+    finally:
+        commander_mod.install(None)

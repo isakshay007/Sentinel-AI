@@ -648,6 +648,9 @@ class Commander:
         update: dict[str, Any] = {"verification": v.model_dump(mode="json")}
         if v.recovered:
             return Command(update={**update, "outcome": f"{plan.title}: {v.reason}"}, goto="resolve")
+        if v.unknown:  # cannot tell whether it worked: a human checks rather than another fix on top
+            update["escalation"] = f"Could not verify {plan.title}: {v.reason}. Telemetry degraded."
+            return Command(update=update, goto="escalate")
         update["tried"] = [*(s.get("tried") or []), plan.model_dump(mode="json")]
         if plan.rollback:  # the fix did not help: put back what it changed before trying anything else
             key = f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}/undo"

@@ -138,6 +138,18 @@ def get_dashboard_stats():
 # =============================================================================
 
 
+@router.get("/tools/health")
+def tools_health():
+    """Each MCP server's circuit breaker: closed (working) or open (degraded, calls fail fast). Servers not
+    called since startup are not listed."""
+    from agents.commander import current
+
+    c = current()
+    health = getattr(c.ports.tools, "health", None) if c else None
+    servers = health() if callable(health) else {}
+    return {"degraded": sorted(k for k, v in servers.items() if v == "open"), "servers": servers}
+
+
 @router.get("/incidents")
 def get_incidents(status: str | None = None, limit: int = 20):
     """status: 'open' = open+investigating (not resolved), 'resolved', or omit for all."""

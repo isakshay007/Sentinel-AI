@@ -101,6 +101,7 @@ class ActionResult(BaseModel):
 class Verification(BaseModel):
     recovered: bool
     worse: bool = False
+    unknown: bool = False  # no telemetry to judge by: neither recovered nor failed
     before: dict[str, Any] = Field(default_factory=dict)
     after: dict[str, Any] = Field(default_factory=dict)
     reason: str = ""

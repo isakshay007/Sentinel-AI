@@ -67,4 +67,4 @@ async def test_worse_when_the_service_went_down() -> None:
 )
 async def test_unknown_telemetry_is_not_recovery(reply: dict, reason: str) -> None:
     v = await check(reply)
-    assert not v.recovered and reason in v.reason
+    assert not v.recovered and v.unknown and reason in v.reason

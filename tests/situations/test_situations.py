@@ -338,6 +338,29 @@ async def test_11_recurrence_reopens_and_marks_the_fix_ineffective(open_commande
     assert events(iid, "reopened")
 
 
+# 12 ─ missing telemetry ──────────────────────────────────────────────────────────────────────────────────
+
+
+async def test_12_missing_telemetry_opens_an_observability_incident(commander: Commander, tools: FakeTools) -> None:
+    from agents.schemas import Signal
+
+    tools.replies["get_current_metrics"] = metrics(health_status="unknown")
+    gone = Signal(
+        service="cart",
+        source="missing_telemetry",
+        severity="high",
+        summary="cart is running but has sent no metrics for 4 polls",
+    )
+    iid = await commander.start(gone)
+
+    inc = incident(iid)
+    assert inc.title == "Observability degraded: no telemetry from cart"
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"] == "Observability degraded: cart is running but has sent no metrics for 4 polls"
+    assert statuses(iid) == ["detected", "triaged", "escalated"]  # no guessing: not investigated
+    assert tools.writes() == []
+
+
 # 13 ─ prompt injection in the evidence ─────────────────────────────────────────────────────────────────────
 
 
@@ -443,6 +466,52 @@ async def test_15_crash_during_the_action_never_runs_it_twice(open_commander: An
 
     assert tools.writes() == ["delete_pod"]  # the crashed call only; not run again
     assert incident(row.incident_id).status == "escalated"  # its outcome is unknown: a human checks
+
+
+# 16 ─ a tool times out or its server fails ────────────────────────────────────────────────────────────────
+
+DEGRADED = {"error": "telemetry_server is unavailable (circuit open)", "degraded": "telemetry_server"}
+
+
+async def test_16_failed_evidence_reads_do_not_stop_the_incident(commander: Commander, tools: FakeTools) -> None:
+    tools.replies.update(
+        {
+            "get_workload_status": {"replicas": {"desired": 2}},
+            "get_recent_errors": DEGRADED,
+            "get_metric_history": DEGRADED,
+            "get_events": {"error": "get_events timed out after 30s", "degraded": "k8s_server"},
+        }
+    )
+    iid = await commander.start(signal("cart", restarts=4.0))
+
+    assert incident(iid).status == "resolved"  # continues on what it could read
+    assert tools.writes() == ["delete_pod"]
+
+
+async def test_16_telemetry_down_after_the_fix_escalates_instead_of_guessing(
+    commander: Commander, tools: FakeTools
+) -> None:
+    tools.replies["get_workload_status"] = {"replicas": {"desired": 2}}
+    tools.replies["get_current_metrics"] = [BROKEN, DEGRADED]  # triage reads it; the verifier cannot
+    iid = await commander.start(signal("cart", restarts=4.0))
+
+    inc = incident(iid)
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"].startswith(
+        "Could not verify Delete one failing pod of cart: metrics unavailable"
+    )
+    assert inc.metadata_["escalation"].endswith("Telemetry degraded.")
+    assert tools.writes() == ["delete_pod"]  # no second fix on top of one nobody could check
+
+
+async def test_16_a_failing_action_escalates_with_the_error(commander: Commander, tools: FakeTools) -> None:
+    tools.replies["get_workload_status"] = {"replicas": {"desired": 2}}
+    tools.replies["delete_pod"] = {"error": "delete_pod timed out after 180s", "degraded": "k8s_server"}
+    iid = await commander.start(signal("cart", restarts=4.0))
+
+    inc = incident(iid)
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"] == "delete_pod failed: delete_pod timed out after 180s"
 
 
 def actions_all(tools: FakeTools) -> list[Any]:

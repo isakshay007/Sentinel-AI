@@ -54,18 +54,89 @@ class Clock(Protocol):
 # --- production ------------------------------------------------------------------------------------------
 
 
+class Breaker:
+    """A circuit breaker for one MCP server: open after ``threshold`` failed calls in a row, closed again after
+    one successful call once ``cooldown`` seconds have passed (half-open: a single trial call)."""
+
+    def __init__(self, threshold: int = 3, cooldown: float = 60.0) -> None:
+        self.threshold, self.cooldown = threshold, cooldown
+        self.failures = 0
+        self.opened_at: float | None = None
+
+    def allow(self, now: float) -> bool:
+        return self.opened_at is None or now - self.opened_at >= self.cooldown
+
+    def success(self) -> None:
+        self.failures, self.opened_at = 0, None
+
+    def failure(self, now: float) -> None:
+        self.failures += 1
+        if self.failures >= self.threshold:
+            self.opened_at = now  # (re)open; a failed half-open trial starts a new cooldown
+
+    @property
+    def state(self) -> str:
+        return "open" if self.opened_at is not None else "closed"
+
+
 class McpTools:
     """Each call starts the tool's MCP server over stdio, as the agents always have (ADR-0002: no network
-    hop, the servers run in the backend pod with its Workload Identity)."""
+    hop, the servers run in the backend pod with its Workload Identity).
+
+    Situation 16 (a tool times out or its server fails):
+    - every call has a timeout (longer for actions, which wait for their rollout);
+    - reads and dry runs are retried with exponential backoff; real actions never are, since one that timed out
+      may have happened (the Executor's idempotency key then reports it unknown and a human checks);
+    - a server that keeps failing opens its circuit breaker: calls to it fail at once with ``degraded`` set until
+      the cooldown has passed, so an incident moves on (or escalates) instead of waiting on a dead dependency.
+    Failures come back as ``{"error": ..., "degraded": <server>}``, never as an exception.
+    """
+
+    READ_TIMEOUT = 30.0
+    ACTION_TIMEOUT = 180.0  # the Kubernetes actions wait up to 120 s for their rollout
+    RETRIES = 3  # attempts in all, for reads and dry runs
+    BACKOFF = 0.5  # seconds, doubled after each failed attempt
+
+    def __init__(self, sleep: Callable[[float], Any] | None = None, monotonic: Callable[[], float] | None = None):
+        import time
+
+        self._sleep = sleep or asyncio.sleep
+        self._now = monotonic or time.monotonic
+        self.breakers: dict[str, Breaker] = {}
+
+    def health(self) -> dict[str, str]:
+        """Each server's breaker: closed (working) or open (degraded)."""
+        return {name.rsplit(".", 1)[-1]: b.state for name, b in self.breakers.items()}
 
     async def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         server = registry.server(tool)
         if server is None:
             return {"error": f"unknown tool {tool}", "tool": tool}
-        try:
-            return await _call_mcp(server, tool, args)
-        except Exception as exc:  # transport failure: the caller decides what it means
-            return {"error": str(exc) or type(exc).__name__, "tool": tool}
+        breaker = self.breakers.setdefault(server, Breaker())
+        name = server.rsplit(".", 1)[-1]
+        if not breaker.allow(self._now()):
+            return {"error": f"{name} is unavailable (circuit open)", "tool": tool, "degraded": name}
+        action = tool in registry.ACTIONS and not args.get("dry_run")
+        attempts = 1 if action else self.RETRIES
+        timeout = self.ACTION_TIMEOUT if action else self.READ_TIMEOUT
+        error = ""
+        for attempt in range(attempts):
+            if attempt:
+                await self._sleep(self.BACKOFF * 2 ** (attempt - 1))
+            try:
+                out = await asyncio.wait_for(_call_mcp(server, tool, args), timeout)
+            except TimeoutError:
+                error = f"{tool} timed out after {timeout:.0f}s"
+            except Exception as exc:  # transport failure: the server did not start or broke the protocol
+                error = str(exc) or type(exc).__name__
+            else:
+                breaker.success()
+                return out
+            logger.warning("[TOOLS] %s attempt %d/%d failed: %s", tool, attempt + 1, attempts, error[:160])
+            breaker.failure(self._now())
+            if not breaker.allow(self._now()):
+                break
+        return {"error": error, "tool": tool, "degraded": name}
 
 
 async def _call_mcp(server: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:

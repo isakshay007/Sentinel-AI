@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T12 Self-failure handling
+- Done: MCP tool calls have timeouts, retries with backoff (reads and dry runs only) and a circuit breaker per
+  server; an unverifiable fix escalates instead of stacking another; `GET /api/tools/health`.
+- Verified: tool-layer tests; situations 12 and 16 end to end; all 16 situations covered; full suite 395 passed.
+- Next: GKE live check of the new Commander, then finish phase 3.
+
 ## 2026-12-22 — P3-T11 Scribe
 - Done: notifications go to Slack in one thread per incident (approve and reject buttons on approvals) when
   configured, always to the timeline; resolved incidents get a postmortem draft (model, or a template with every

@@ -85,7 +85,7 @@ Implements the state machine and 8 agents in `docs/v2/ARCHITECTURE.md`.
 - [x] P3-T9 Verifier: before/after SLO check, undo on regression, max 3 retries
 - [x] P3-T10 Approvals via LangGraph `interrupt` in the console and Slack; escalation, timeout, reopen-on-recurrence
 - [x] P3-T11 Scribe: Slack updates, timeline, postmortem draft into memory
-- [ ] P3-T12 Self-failure handling: model fallback, rules-only mode, tool retries + circuit breaker, crash resume
+- [x] P3-T12 Self-failure handling: model fallback, rules-only mode, tool retries + circuit breaker, crash resume
 
 Exit: each of the 16 situations in ARCHITECTURE.md has an automated end-to-end test.
 

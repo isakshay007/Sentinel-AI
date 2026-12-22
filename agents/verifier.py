@@ -2,7 +2,8 @@
 
 Waits the plan's verification window, reads the service's metrics again and compares them with what the
 Watcher saw at detection. Recovered: no threshold breached and the service is up. Worse: the plan's metric
-grew by more than a quarter, or the service went down. Unknown telemetry is not recovery.
+grew by more than a quarter, or the service went down. Unknown telemetry is neither: the Commander escalates
+rather than calling the fix a failure and trying another (situation 16).
 """
 
 from __future__ import annotations
@@ -41,10 +42,12 @@ async def verify(plan: Plan, signal: Signal, service: str, ports: Ports) -> Veri
     out = await ports.tools.call("get_current_metrics", {"service": service})
     before = dict(signal.metrics)
     if out.get("error"):
-        return Verification(recovered=False, before=before, reason=f"metrics unavailable: {out['error']}")
+        return Verification(recovered=False, unknown=True, before=before, reason=f"metrics unavailable: {out['error']}")
     after = _metrics(out)
     if after.get("health_status") == "unknown":
-        return Verification(recovered=False, before=before, after=after, reason="no telemetry after the fix")
+        return Verification(
+            recovered=False, unknown=True, before=before, after=after, reason="no telemetry after the fix"
+        )
     metric = plan.verification.metric
     b, a = before.get(metric), after.get(metric)
     worse = after.get("up") == 0 and before.get("up") != 0

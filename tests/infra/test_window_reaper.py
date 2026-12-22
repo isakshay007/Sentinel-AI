@@ -55,3 +55,61 @@ def test_without_a_cluster_leftover_volume_disks_and_window_policies_go() -> Non
 
 def test_nothing_left_means_nothing_to_do() -> None:
     assert run() == []
+
+
+def lb(collection: str, name: str, zone: str | None = None) -> dict:
+    scope = f"zones/{zone}" if zone else "global"
+    return {"name": name, "selfLink": f"https://www.googleapis.com/compute/v1/projects/p/{scope}/{collection}/{name}"}
+
+
+LOAD_BALANCER = [
+    lb("forwardingRules", "k8s2-fs-abc"),
+    lb("forwardingRules", "k8s2-fr-abc"),
+    lb("targetHttpsProxies", "k8s2-ts-abc"),
+    lb("targetHttpProxies", "k8s2-tp-abc"),
+    lb("urlMaps", "k8s2-um-abc"),
+    lb("backendServices", "k8s1-abc-sentinel-sentinel-console-3000-x"),
+    lb("healthChecks", "k8s1-abc-sentinel-sentinel-console-3000-x"),
+    lb("sslCertificates", "mcrt-1234"),
+    lb("networkEndpointGroups", "k8s1-abc-sentinel-sentinel-console-3000-x", zone="us-central1-a"),
+]
+
+
+def address(status: str, labels: dict | None = None) -> dict:
+    link = "https://www.googleapis.com/compute/v1/projects/p/global/addresses/sentinel-console"
+    return {"name": "sentinel-console", "selfLink": link, "status": status, "labels": labels or {}}
+
+
+def test_load_balancer_waits_for_the_cluster_to_go() -> None:
+    assert run(clusters=[cluster(10.2)], lb_resources=LOAD_BALANCER)[1:] == []
+
+
+def test_load_balancer_goes_one_layer_per_run_forwarding_rules_first() -> None:
+    remaining = list(LOAD_BALANCER)
+    layers = []
+    while actions := run(lb_resources=remaining):
+        layers.append(sorted(a.target.split("/")[1] for a in actions))
+        gone = {a.target for a in actions}
+        remaining = [r for r in remaining if r["selfLink"].split("/projects/p/")[1] not in gone]
+    assert layers == [
+        ["forwardingRules", "forwardingRules"],
+        ["targetHttpProxies", "targetHttpsProxies"],
+        ["urlMaps"],
+        ["backendServices"],
+        ["healthChecks", "sslCertificates", "us-central1-a"],
+    ]
+    assert run(lb_resources=[LOAD_BALANCER[-1]])[0].target == (
+        "zones/us-central1-a/networkEndpointGroups/k8s1-abc-sentinel-sentinel-console-3000-x"
+    )
+
+
+def test_only_gke_named_load_balancer_pieces_are_touched() -> None:
+    assert run(lb_resources=[lb("forwardingRules", "my-own-lb"), lb("urlMaps", "website")]) == []
+
+
+def test_window_address_is_released_once_unused() -> None:
+    assert run(addresses=[address("IN_USE", {"window": "true"})]) == []
+    assert run(addresses=[address("RESERVED")]) == []  # not a window address
+    assert [(a.kind, a.target) for a in run(addresses=[address("RESERVED", {"window": "true"})])] == [
+        ("address", "global/addresses/sentinel-console")
+    ]

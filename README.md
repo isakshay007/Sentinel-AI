@@ -243,11 +243,15 @@ On GKE, also run `gcloud auth application-default login` and copy `~/.config/gcl
 
 ### 4. Launch Sentinel
 
+On GKE nothing more is needed: Argo CD deploys Sentinel from `main`, and once the project's IAP OAuth client is in Secret Manager (one-time, [P2-T8](docs/v2/tasks/P2-T8.md)) `up.sh` prints the console's address, `https://<address with dashes>.nip.io`, which only the project owner can open (Google sign-in through Identity-Aware Proxy).
+
+Locally (development only):
+
 ```bash
 docker compose up --build
 ```
 
-This starts **3 containers**: PostgreSQL, the API (with the Watcher loop) and the console. Migrations run automatically on backend startup.
+This starts **3 containers**, reachable from this machine only: PostgreSQL, the API (with the Watcher loop, reloading on code changes) and the console. Migrations run automatically on backend startup.
 
 | Service | URL |
 |---------|-----|

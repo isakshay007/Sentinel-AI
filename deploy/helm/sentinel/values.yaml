@@ -33,3 +33,18 @@ resources:
 
 nodeSelector: {}
 tolerations: []
+
+# The console (frontend/), from the same commit: CI publishes console:<sha> next to backend:<sha>.
+console:
+  repository: us-central1-docker.pkg.dev/sentinel-ai-v2/sentinel/console
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+# The public address (P2-T8): one HTTPS host for the console and its API, behind Identity-Aware Proxy.
+# Empty: no Ingress, nothing reachable from outside the cluster. infra/env/up.sh sets the host only after it
+# has created the IAP OAuth Secret, so the load balancer never exists without IAP.
+ingress:
+  host: ""  # <address with dashes>.nip.io
+  staticIpName: sentinel-console  # infra/env/main.tf, google_compute_global_address.console
+  iapSecretName: iap-oauth  # client_id and client_secret of the owner's OAuth client

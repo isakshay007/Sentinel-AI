@@ -94,6 +94,13 @@ jobs:
           helm lint deploy/helm/sentinel --set image.tag="$GITHUB_SHA"
           helm template sentinel deploy/helm/sentinel -n sentinel --set image.tag="$GITHUB_SHA" > /dev/null
           ! helm template sentinel deploy/helm/sentinel > /dev/null 2>&1  # no image tag: refuses to render
+          # P2-T8, fail closed: no host, no public address; with one, IAP guards both backends
+          out=$(helm template sentinel deploy/helm/sentinel -n sentinel --set image.tag="$GITHUB_SHA")
+          ! grep -q '^kind: Ingress' <<<"$out"
+          out=$(helm template sentinel deploy/helm/sentinel -n sentinel --set image.tag="$GITHUB_SHA" \
+            --set ingress.host=203-0-113-7.nip.io)
+          grep -A1 '^  iap:' <<<"$out" | grep -q 'enabled: true'
+          test "$(grep -c 'cloud.google.com/backend-config:.*sentinel-iap' <<<"$out")" = 2
           helm template argocd argo-cd --repo https://argoproj.github.io/argo-helm \
             --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/argocd/install.sh)" \
             -f deploy/argocd/values.yaml > /dev/null
@@ -102,7 +109,7 @@ jobs:
         run: for f in infra/*/*.sh scripts/*.sh deploy/*/*.sh; do bash -n "$f"; done
 
   docker:
-    name: Backend image
+    name: Images
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -116,8 +123,19 @@ jobs:
           docker run --rm sentinel-backend:ci python -c "import backend.main, backend.llm"
           test "$(docker run --rm sentinel-backend:ci id -u)" = 10001  # runs as non-root
 
+      # next build also type-checks the console
+      - name: Build console
+        run: docker build -t sentinel-console:ci frontend
+
+      - name: Smoke test console
+        run: |
+          test "$(docker run --rm sentinel-console:ci id -u)" = 10001
+          docker run -d --name console --read-only --tmpfs /tmp --tmpfs /app/.next/cache -p 3000:3000 sentinel-console:ci
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://localhost:3000/
+          ! docker exec console grep -rq "localhost:8000" .next/static  # same-origin API calls
+
   publish:
-    name: Publish image
+    name: Publish images
     needs: [checks, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -127,7 +145,7 @@ jobs:
       id-token: write # GitHub's OIDC token, exchanged for a short-lived Google token: no key stored anywhere
     env:
       # Tagged with the commit: Argo CD deploys the image of the commit it syncs (deploy/argocd/sentinel.yaml)
-      IMAGE: us-central1-docker.pkg.dev/sentinel-ai-v2/sentinel/backend:${{ github.sha }}
+      REGISTRY: us-central1-docker.pkg.dev/sentinel-ai-v2/sentinel
     steps:
       - uses: actions/checkout@v4
 
@@ -144,5 +162,7 @@ jobs:
           TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           echo "$TOKEN" | docker login -u oauth2accesstoken --password-stdin https://us-central1-docker.pkg.dev
-          docker build -f docker/Dockerfile.backend -t "$IMAGE" .
-          docker push "$IMAGE"
+          docker build -f docker/Dockerfile.backend -t "$REGISTRY/backend:$GITHUB_SHA" .
+          docker build -t "$REGISTRY/console:$GITHUB_SHA" frontend
+          docker push "$REGISTRY/backend:$GITHUB_SHA"
+          docker push "$REGISTRY/console:$GITHUB_SHA"

@@ -20,3 +20,8 @@ output "ci_workload_identity_provider" {
 output "ci_service_account" {
   value = google_service_account.ci_images.email
 }
+
+output "console_ip" {
+  description = "The console's address for this window; its hostname is <ip with dashes>.nip.io."
+  value       = var.cluster ? google_compute_global_address.console[0].address : null
+}

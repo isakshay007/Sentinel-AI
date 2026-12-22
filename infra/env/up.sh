@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Open a GKE work window: create the cluster (one Spot node, ADR-0004); deploy Postgres, the OTel Demo,
-# Chaos Mesh and Argo CD, which deploys Sentinel from main (P2-T7).
+# Chaos Mesh and Argo CD, which deploys Sentinel from main (P2-T7) and, once the owner's IAP OAuth client is in
+# Secret Manager, serves the console at https://<address with dashes>.nip.io behind IAP (P2-T8).
 # Every window costs credit (ADR-0003). Close it with infra/env/down.sh as soon as you are done.
 #
 #   GCP_OWNER=<project owner's Google login> infra/env/up.sh
@@ -19,7 +20,7 @@ cd "$ROOT/infra/env"
 terraform init -input=false -backend-config="bucket=${PROJECT}-tfstate" >/dev/null
 tf_apply() {
   terraform -chdir="$ROOT/infra/env" apply -input=false -auto-approve -var project_id="$PROJECT" -var region="$REGION" \
-    -var zone="$ZONE" -var cluster=true -var alert_email="${ALERT_EMAIL:-$GCP_OWNER}" "$@"
+    -var zone="$ZONE" -var cluster=true -var alert_email="${ALERT_EMAIL:-$GCP_OWNER}" -var iap_user="$GCP_OWNER" "$@"
 }
 tf_apply -var slos=false
 
@@ -28,13 +29,27 @@ kubectl --context "$CTX" create namespace sentinel --dry-run=client -o yaml | ku
 gcloud secrets versions access latest --secret=db-password |
   kubectl --context "$CTX" -n sentinel create secret generic postgres --from-file=password=/dev/stdin \
     --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
+# The console's IAP OAuth client (docs/v2/tasks/P2-T8.md). Without it there is no Ingress, so no public address
+# (fail closed): the backend still runs and acts; only the console has no address. The values go from Secret Manager to the cluster
+# through pipes, never through arguments or files.
+HOST=""
+has_version() { [ -n "$(gcloud secrets versions list "$1" --filter=state:ENABLED --limit=1 --format='value(name)' 2>/dev/null)" ]; }
+if has_version iap-client-id && has_version iap-client-secret; then
+  kubectl --context "$CTX" -n sentinel create secret generic iap-oauth \
+    --from-file=client_id=<(gcloud secrets versions access latest --secret=iap-client-id) \
+    --from-file=client_secret=<(gcloud secrets versions access latest --secret=iap-client-secret) \
+    --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
+  HOST="$(terraform output -raw console_ip | tr . -).nip.io"
+else
+  echo "No IAP OAuth client in Secret Manager (iap-client-id, iap-client-secret): the console stays private." >&2
+fi
 kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/gke"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=15m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
-# Argo CD deploys Sentinel (deploy/helm/sentinel: backend, ServiceAccount, Role) from main; after the demo, whose
-# namespace holds the Role.
-"$ROOT/deploy/argocd/install.sh" "$CTX"
+# Argo CD deploys Sentinel (deploy/helm/sentinel: backend, console, ServiceAccount, Role, and with a host the
+# Ingress) from main; after the demo, whose namespace holds the Role.
+"$ROOT/deploy/argocd/install.sh" "$CTX" "$HOST"
 
 # SLOs and burn-rate alerts (infra/env/observability.tf): Cloud Monitoring accepts an SLO only once the demo's
 # span metrics exist in Managed Prometheus, a minute or two after the collector starts exporting.
@@ -50,6 +65,11 @@ for attempt in $(seq 1 10); do
 done
 
 echo "Window open since $(date -u +%FT%TZ). Smoke checks: scripts/k8s_smoke.sh $CTX; scripts/otel_demo_smoke.sh $CTX"
+if [ -n "$HOST" ]; then
+  echo "Console: https://$HOST (IAP, $GCP_OWNER only); the certificate takes 15-60 min after the Ingress appears."
+else
+  echo "Console: no public address without the IAP OAuth client (docs/v2/tasks/P2-T8.md)."
+fi
 created=$(gcloud container clusters describe sentinel --zone "$ZONE" --format='value(createTime)')
 echo "Close it with: GCP_OWNER=$GCP_OWNER infra/env/down.sh"
 echo "Safety net: the window reaper deletes the cluster 10 hours after ${created} (infra/window_reaper)."

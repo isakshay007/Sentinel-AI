@@ -5,7 +5,7 @@ kind: Role
 metadata:
   name: sentinel-operator
   namespace: {{ .Values.targetNamespace }}
-  labels: {{- include "sentinel.labels" . | nindent 4 }}
+  labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
@@ -25,7 +25,7 @@ kind: RoleBinding
 metadata:
   name: sentinel-operator
   namespace: {{ .Values.targetNamespace }}
-  labels: {{- include "sentinel.labels" . | nindent 4 }}
+  labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

@@ -6,16 +6,16 @@ kind: Deployment
 metadata:
   name: sentinel-backend
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "sentinel.labels" . | nindent 4 }}
+  labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
 spec:
   replicas: 1  # the Watcher loop runs in the process: two replicas would open every incident twice
   strategy:
     type: Recreate  # same reason: never two Watchers during a rollout
   selector:
-    matchLabels: {{- include "sentinel.selector" . | nindent 6 }}
+    matchLabels: {{- include "sentinel.selector" (list . "backend") | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "sentinel.labels" . | nindent 8 }}
+      labels: {{- include "sentinel.labels" (list . "backend") | nindent 8 }}
     spec:
       serviceAccountName: sentinel
       automountServiceAccountToken: true  # the Kubernetes tools act as this ServiceAccount

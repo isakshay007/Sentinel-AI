@@ -16,7 +16,7 @@ import functions_framework
 import google.auth
 from cloudevents.http import CloudEvent
 from google.auth.transport.requests import AuthorizedSession
-from reaper import plan
+from reaper import LB_LAYERS, plan
 
 PROJECT_ID = os.environ["PROJECT_ID"]
 MAX_HOURS = float(os.environ["MAX_HOURS"])
@@ -28,6 +28,16 @@ MONITORING = "https://monitoring.googleapis.com/v3"
 
 def log(severity: str, message: str) -> None:
     print(json.dumps({"severity": severity, "message": message, "component": "window_reaper"}), flush=True)
+
+
+def _items(session: AuthorizedSession, collection: str) -> list[dict[str, Any]]:
+    """A compute collection: `global/<name>`, or every zone's for an aggregated one."""
+    body = _get(session, f"{COMPUTE}/{collection}")
+    if collection.startswith("aggregated/"):
+        key = collection.split("/", 1)[1]
+        return [i for scope in body.get("items", {}).values() for i in scope.get(key, [])]
+    items: list[dict[str, Any]] = body.get("items", [])
+    return items
 
 
 def _get(session: AuthorizedSession, url: str) -> dict[str, Any]:
@@ -50,8 +60,23 @@ def on_tick(event: CloudEvent) -> None:
     ]
     policies = _get(session, f"{MONITORING}/projects/{PROJECT_ID}/alertPolicies").get("alertPolicies", [])
 
+    lb_resources: list[dict[str, Any]] = []
+    addresses: list[dict[str, Any]] = []
+    if not clusters:  # the load balancer and address matter only once the cluster is gone
+        for layer in LB_LAYERS:
+            for name in layer:
+                scope = "aggregated" if name == "networkEndpointGroups" else "global"
+                lb_resources += _items(session, f"{scope}/{name}")
+        addresses = _items(session, "global/addresses")
+
     actions = plan(
-        clusters=clusters, disks=disks, alert_policies=policies, now=dt.datetime.now(dt.UTC), max_hours=MAX_HOURS
+        clusters=clusters,
+        disks=disks,
+        alert_policies=policies,
+        now=dt.datetime.now(dt.UTC),
+        max_hours=MAX_HOURS,
+        lb_resources=lb_resources,
+        addresses=addresses,
     )
     if not actions:
         log("INFO", f"nothing to close: {len(clusters)} cluster(s), limit {MAX_HOURS:g} h")
@@ -60,6 +85,8 @@ def on_tick(event: CloudEvent) -> None:
         url = {
             "cluster": f"{CONTAINER}/{a.target}",
             "disk": f"{COMPUTE}/{a.target}",
+            "load_balancer": f"{COMPUTE}/{a.target}",
+            "address": f"{COMPUTE}/{a.target}",
             "alert_policy": f"{MONITORING}/{a.target}",
         }[a.kind]
         resp = session.delete(url, timeout=30)

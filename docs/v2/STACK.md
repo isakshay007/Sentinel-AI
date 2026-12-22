@@ -94,5 +94,5 @@ relational, and a second database would add cost and failure modes for no gain.
 | `evaluation/` | Keep and extend | DeepEval with a stronger judge; scenario generator; red-team cases in the same harness |
 | `services/`, `monitoring/` | Remove | OTel Demo, Chaos Mesh, Google Cloud Observability |
 | `frontend/` | Keep | Add SLO, eval and approval pages |
-| `docker-compose.yml` | Slim down | Local dev only: Postgres + pgvector, backend, frontend, replay fixtures |
+| `docker-compose.yml` | Slim down | Local dev only (P2-T8: ports on 127.0.0.1, reload): Postgres + pgvector, backend, frontend, replay fixtures |
 | `render.yaml`, `railway.toml`, `test_llm.py`, `test_chain.py` | Remove | |

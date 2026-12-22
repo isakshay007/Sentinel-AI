@@ -1,4 +1,6 @@
-# Local Sentinel: Postgres, the API (with the Watcher loop) and the console. The target system is the
+# Local development only: Postgres, the API (with the Watcher loop, reloading on code changes) and the console,
+# reachable from this machine alone (ports bound to 127.0.0.1). In a GKE window Argo CD deploys Sentinel from main
+# and the console is served behind IAP (deploy/helm/sentinel, P2-T8); nothing here is used there. The target system is the
 # OpenTelemetry Demo on GKE or kind (infra/env/up.sh, infra/kind/up.sh); Sentinel reads its telemetry from
 # Google Cloud and acts on it through its own ServiceAccount (ADR-0005).
 #
@@ -16,7 +18,7 @@ services:
       POSTGRES_PASSWORD: sentinel
       POSTGRES_DB: sentinelai
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -39,27 +41,27 @@ services:
       WATCHER_ENABLED: "1"
       WATCHER_POLL_INTERVAL: "30"
       CORS_ORIGINS: "http://localhost:3000"
+    command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     volumes:
       - .:/app
       - ${SENTINEL_CONFIG_DIR:-${HOME}/.config/sentinel}:/run/sentinel:ro
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     networks:
       - sentinel-net
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      args:
+        # Inlined into the browser bundle at build time, so it must be reachable from the browser: the API
+        # published on this machine. (The GKE image is built without it and calls the API on its own origin.)
+        NEXT_PUBLIC_API_URL: http://localhost:8000
     container_name: sentinel-frontend
-    environment:
-      # This value is embedded into the client-side bundle. It MUST be reachable
-      # from the user's browser, so we point it at localhost:8000 on the host.
-      NEXT_PUBLIC_API_URL: http://localhost:8000
     depends_on:
       - backend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     networks:
       - sentinel-net
 

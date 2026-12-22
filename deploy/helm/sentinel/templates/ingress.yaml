@@ -1,0 +1,62 @@
+{{- /*
+The public address (P2-T8): a global external Application Load Balancer with a Google-managed certificate,
+Identity-Aware Proxy on every backend, HTTP redirected to HTTPS. Rendered only with ingress.host, which
+infra/env/up.sh sets after creating the IAP Secret; IAP cannot be turned off here.
+*/ -}}
+{{- with .Values.ingress }}
+{{- if .host }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sentinel
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list $ "console") | nindent 4 }}
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.global-static-ip-name: {{ .staticIpName }}
+    networking.gke.io/managed-certificates: sentinel
+    networking.gke.io/v1beta1.FrontendConfig: sentinel
+spec:
+  defaultBackend:
+    service: { name: sentinel-console, port: { number: 3000 } }
+  rules:
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - { path: /api, pathType: Prefix, backend: { service: { name: sentinel-backend, port: { number: 8000 } } } }
+          - { path: /health, pathType: Prefix, backend: { service: { name: sentinel-backend, port: { number: 8000 } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: sentinel-console, port: { number: 3000 } } } }
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: sentinel
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list $ "console") | nindent 4 }}
+spec:
+  domains: [{{ .host | quote }}]
+---
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: sentinel
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list $ "console") | nindent 4 }}
+spec:
+  redirectToHttps: { enabled: true }
+  sslPolicy: sentinel-modern-tls  # infra/env/main.tf: TLS 1.2+ with modern ciphers
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: sentinel-iap
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list $ "console") | nindent 4 }}
+spec:
+  iap:
+    enabled: true
+    oauthclientCredentials:
+      secretName: {{ .iapSecretName }}
+  timeoutSec: 60
+{{- end }}
+{{- end }}

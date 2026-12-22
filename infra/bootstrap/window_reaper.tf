@@ -26,10 +26,28 @@ resource "google_cloud_scheduler_job" "reaper" {
 resource "google_project_iam_custom_role" "reaper" {
   role_id     = "windowReaper"
   title       = "Window reaper"
-  description = "Delete a forgotten GKE cluster, its leftover volume disks and window alert policies"
+  description = "Delete a forgotten GKE cluster and what it leaves: volume disks, alert policies, load balancer"
   permissions = [
+    "compute.backendServices.delete",
+    "compute.backendServices.list",
     "compute.disks.delete",
     "compute.disks.list",
+    "compute.globalAddresses.delete",
+    "compute.globalAddresses.list",
+    "compute.globalForwardingRules.delete",
+    "compute.globalForwardingRules.list",
+    "compute.healthChecks.delete",
+    "compute.healthChecks.list",
+    "compute.networkEndpointGroups.delete",
+    "compute.networkEndpointGroups.list",
+    "compute.sslCertificates.delete",
+    "compute.sslCertificates.list",
+    "compute.targetHttpProxies.delete",
+    "compute.targetHttpProxies.list",
+    "compute.targetHttpsProxies.delete",
+    "compute.targetHttpsProxies.list",
+    "compute.urlMaps.delete",
+    "compute.urlMaps.list",
     "container.clusters.delete",
     "container.clusters.get",
     "container.clusters.list",

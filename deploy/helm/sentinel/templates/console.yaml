@@ -1,0 +1,70 @@
+# The console: a Next.js server with no credentials of its own. The browser calls the API on the same origin,
+# which the Ingress routes to sentinel-backend.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-console
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list . "console") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "sentinel.selector" (list . "console") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sentinel.labels" (list . "console") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: console
+          image: "{{ .Values.console.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:  # also the load balancer's health check
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 20
+          resources: {{- toYaml .Values.console.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: cache, mountPath: /app/.next/cache }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: cache
+          emptyDir: { sizeLimit: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-console
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list . "console") | nindent 4 }}
+  {{- with include "sentinel.lbAnnotations" . | trim }}
+  annotations: {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  selector: {{- include "sentinel.selector" (list . "console") | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

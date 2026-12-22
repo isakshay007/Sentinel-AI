@@ -3,9 +3,12 @@ kind: Service
 metadata:
   name: sentinel-backend
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "sentinel.labels" . | nindent 4 }}
+  labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
+  {{- with include "sentinel.lbAnnotations" . | trim }}
+  annotations: {{- . | nindent 4 }}
+  {{- end }}
 spec:
-  selector: {{- include "sentinel.selector" . | nindent 4 }}
+  selector: {{- include "sentinel.selector" (list . "backend") | nindent 4 }}
   ports:
     - name: http
       port: 8000

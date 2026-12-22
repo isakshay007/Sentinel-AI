@@ -9,6 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   api,
+  API_BASE,
   type DashboardStats,
   type ServiceHealthResponse,
   type ServiceHealth,
@@ -510,7 +511,7 @@ export default function DashboardPage() {
             <ServerCrash className="h-10 w-10 text-red-400 mx-auto" />
             <p className="text-base font-semibold text-red-400">Cannot reach backend</p>
             <p className="text-sm text-slate-400">{error}</p>
-            <p className="text-[11px] text-slate-600 font-mono">docker compose up -d && open http://localhost:8000/health</p>
+            <p className="text-[11px] text-slate-600 font-mono">Check {API_BASE}/health (locally: docker compose up -d)</p>
           </CardContent>
         </Card>
       </div>

@@ -60,3 +60,9 @@ variable "github_repository_id" {
   type        = string
   default     = "1169552283"
 }
+
+variable "iap_user" {
+  description = "Google account allowed through IAP to the console (up.sh passes GCP_OWNER). Empty: nobody."
+  type        = string
+  default     = ""
+}

@@ -9,6 +9,7 @@ locals {
     "cloudtrace.googleapis.com",
     "container.googleapis.com",
     "iamcredentials.googleapis.com", # CI's federated tokens (P2-T7)
+    "iap.googleapis.com",            # the console's login (P2-T8)
     "monitoring.googleapis.com",
     "secretmanager.googleapis.com",
     "sts.googleapis.com", # GitHub OIDC → Google token exchange (P2-T7)
@@ -100,6 +101,17 @@ resource "google_secret_manager_secret_version" "db_password" {
 # Value added by hand in P2-T6 (gcloud secrets versions add gemini-api-key --data-file=-); never in Terraform.
 resource "google_secret_manager_secret" "gemini_api_key" {
   secret_id = "gemini-api-key"
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.enabled]
+}
+
+# The console's IAP OAuth client (P2-T8). Google no longer lets tools create one: the owner creates it in the
+# Cloud Console and adds its id and secret as versions by hand (docs/v2/tasks/P2-T8.md). Never in Terraform.
+resource "google_secret_manager_secret" "iap_client" {
+  for_each  = toset(["iap-client-id", "iap-client-secret"])
+  secret_id = each.value
   replication {
     auto {}
   }
@@ -200,6 +212,32 @@ resource "google_service_account_iam_member" "ci_images_federation" {
   service_account_id = google_service_account.ci_images.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id/${var.github_repository_id}"
+}
+
+# --- The console's address and who may open it (P2-T8). The address exists only during a window: a reserved
+# IP kept between windows costs about $7 a month. IAP admits only var.iap_user (the owner, from up.sh).
+
+resource "google_compute_global_address" "console" {
+  count      = var.cluster ? 1 : 0
+  name       = "sentinel-console"
+  labels     = { window = "true" } # the window reaper releases it if a window is never closed
+  depends_on = [google_project_service.enabled]
+}
+
+# TLS 1.2 or newer with modern ciphers on the console's load balancer (the chart's FrontendConfig). Free.
+resource "google_compute_ssl_policy" "console" {
+  name            = "sentinel-modern-tls"
+  profile         = "MODERN"
+  min_tls_version = "TLS_1_2"
+  depends_on      = [google_project_service.enabled]
+}
+
+resource "google_iap_web_iam_member" "console" {
+  count      = var.iap_user == "" ? 0 : 1
+  project    = var.project_id
+  role       = "roles/iap.httpsResourceAccessor"
+  member     = "user:${var.iap_user}"
+  depends_on = [google_project_service.enabled]
 }
 
 # --- Cluster: only during a work window (ADR-0004: Standard, zonal, one Spot node) -------------------

@@ -181,3 +181,24 @@ async def test_old_resolution_opens_a_new_incident(db: None) -> None:
 def test_to_signal_marks_warning_as_high() -> None:
     sig = watcher_loop.to_signal({**anomaly(), "worst_severity": "warning"}, [SVC, "ad"])
     assert sig.severity == "high" and sig.related == ["ad"] and sig.summary == "memory_percent=95.0"
+
+
+def add_grouped(service: str, parent: str) -> str:
+    with SessionLocal() as db:
+        inc = Incident(title="x", status="grouped", metadata_={"service": service, "parent_incident_id": parent})
+        db.add(inc)
+        db.commit()
+        return inc.id
+
+
+def test_a_symptom_grouped_under_an_open_cascade_is_covered(db: None) -> None:
+    """Live run (P3): every poll opened another grouped incident for frontend while its upstream was open."""
+    parent = add_incident("awaiting_approval", service="cart")
+    add_grouped("frontend", parent)
+    assert watcher_loop.get_open_incident_for_service("frontend").id == parent  # type: ignore[union-attr]
+
+
+def test_a_grouping_whose_parent_is_closed_covers_nothing(db: None) -> None:
+    parent = add_incident("resolved", service="cart")
+    add_grouped("frontend", parent)
+    assert watcher_loop.get_open_incident_for_service("frontend") is None

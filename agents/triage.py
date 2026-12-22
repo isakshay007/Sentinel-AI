@@ -88,6 +88,15 @@ def _severity(signal: Signal, affected: list[str]) -> Severity:
     return signal.severity
 
 
+async def _healthy(ports: Ports, service: str) -> bool:
+    """Confirmed healthy now. An open incident whose root has recovered (say, escalated and waiting for a person)
+    is not the cause of a new symptom downstream; when its state cannot be read, assume it still is."""
+    now = await ports.tools.call("get_current_metrics", {"service": service})
+    if now.get("error") or now.get("health_status") == "unknown":
+        return False
+    return not breaches(service, {**(now.get("metrics") or {}), "up": now.get("up")})
+
+
 async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | None = None) -> TriageResult:
     """``active``: the other incidents still open, as ``{"id": ..., "root_service": ...}``."""
     from agents.policy import load
@@ -123,7 +132,7 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
 
     for inc in active or []:
         other = inc.get("root_service")
-        if other and other != service and other in callees(graph, service):
+        if other and other != service and other in callees(graph, service) and not await _healthy(ports, other):
             return TriageResult(
                 real=True,
                 reason=f"{service} depends on {other}, already incident {str(inc['id'])[:8]}: a cascade",

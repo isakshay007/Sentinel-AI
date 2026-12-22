@@ -82,7 +82,8 @@ async def _check_service_liveness(service: str) -> dict[str, Any] | None:
 
 
 def get_open_incident_for_service(service: str) -> Incident | None:
-    """The newest active incident (any state that is not done) for the service."""
+    """The newest active incident (any state that is not done) for the service, or the active incident its
+    latest alert was grouped under: a symptom already part of an open cascade raises nothing new."""
     db = SessionLocal()
     try:
         rows = db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).order_by(Incident.detected_at.desc()).all()
@@ -91,6 +92,16 @@ def get_open_incident_for_service(service: str) -> Incident | None:
             if service in (meta.get("service"), meta.get("root_service")):
                 db.expunge(inc)
                 return inc
+        active = {inc.id: inc for inc in rows}
+        grouped = db.query(Incident).filter(Incident.status == "grouped").order_by(Incident.detected_at.desc()).all()
+        for g in grouped:
+            meta = g.metadata_ or {}
+            if meta.get("service") == service:
+                parent = active.get(str(meta.get("parent_incident_id")))
+                if parent is not None:
+                    db.expunge(parent)
+                    return parent
+                break  # its newest grouping is over: nothing open for it
     finally:
         db.close()
     return None

@@ -7,7 +7,7 @@ min_confidence = 0.5          # below this the best hypothesis goes to a human w
 
 [verify]
 max_attempts = 3              # fixes tried per incident before escalating
-window_seconds = 120          # how long the Verifier waits before comparing
+window_seconds = 180          # how long the Verifier waits; it then reads the last 2 minutes (telemetry lags ~1)
 
 [approval]
 timeout_minutes = 15          # an unanswered approval counts as rejected

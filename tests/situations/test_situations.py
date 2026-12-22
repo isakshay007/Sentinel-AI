@@ -86,6 +86,25 @@ async def test_3_bad_deploy_is_rolled_back_with_a_pr_after_approval(commander: C
     assert (pr["from_images"], pr["to_images"], pr["incident_id"]) == (["cart:v3"], ["cart:v2"], iid)
 
 
+async def test_3_a_config_only_redeploy_over_the_initial_revision_is_rolled_back(
+    commander: Commander, tools: FakeTools
+) -> None:
+    """Live run (P3): the bad revision changed only configuration and the good one was the "initial" revision."""
+    tools.replies["get_rollout_history"] = {
+        "current_revision": 4,
+        "recent_deploy": True,
+        "revisions": [
+            {"revision": 4, "current": True, "change": "deploy", "images": ["demo:checkout"]},
+            {"revision": 3, "current": False, "change": "initial", "images": ["demo:checkout"]},
+        ],
+    }
+    iid = await commander.start(signal("cart", error_rate=0.3))
+    await commander.resume(iid, {"approved": True})
+
+    assert incident(iid).status == "resolved"
+    assert tools.writes() == ["open_rollback_pr", "rollback_workload"]
+
+
 async def test_3_a_failed_dry_run_starts_nothing_and_escalates(commander: Commander, tools: FakeTools) -> None:
     tools.replies["get_rollout_history"] = BAD_DEPLOY
     tools.replies["rollback_workload:dry_run"] = {"status": "refused", "error": "no previous revision"}
@@ -194,6 +213,17 @@ async def test_7_failed_fix_is_undone_and_the_next_hypothesis_fixes_it(commander
     assert statuses(iid).count("investigating") == 2
 
 
+async def test_7_a_hypothesis_stands_while_it_has_an_untried_fix(commander: Commander, tools: FakeTools) -> None:
+    """Live run (P3): a failed restart ruled out "bad deploy" before its rollback was tried."""
+    tools.replies["get_workload_status"] = {"replicas": {"desired": 2}}
+    tools.replies["get_current_metrics"] = lambda _a: metrics() if tools.called("restart_workload") else BROKEN
+    iid = await commander.start(signal("cart", restarts=4.0))  # crash_loop only: delete a pod, else restart
+    await approve_all(commander, iid)
+
+    assert incident(iid).status == "resolved"
+    assert tools.writes() == ["delete_pod", "restart_workload"]
+
+
 async def test_7_three_failed_fixes_escalate(open_commander: Any) -> None:
     tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}, "get_current_metrics": BROKEN})
     async with open_commander(fake_ports(tools)) as c:
@@ -203,8 +233,8 @@ async def test_7_three_failed_fixes_escalate(open_commander: Any) -> None:
     inc = incident(iid)
     assert inc.status == "escalated"
     assert inc.metadata_["escalation"].startswith("3 fixes tried, none worked")
-    # crash_loop → delete a pod; cpu_overload → scale 2→3 (undone); latency_spike → restart (scale already tried)
-    assert tools.writes() == ["delete_pod", "scale_workload", "scale_workload", "restart_workload"]
+    # crash_loop → delete a pod, then its other fix, a restart; cpu_overload → scale 2→3 (undone): three fixes
+    assert tools.writes() == ["delete_pod", "restart_workload", "scale_workload", "scale_workload"]
 
 
 # 8 ─ cascading failure ─────────────────────────────────────────────────────────────────────────────────────
@@ -234,6 +264,19 @@ async def test_8_alert_downstream_of_an_open_incident_is_grouped_under_it(
     assert incident(child).status == "grouped"
     assert incident(child).metadata_["parent_incident_id"] == parent
     assert approvals(child) == []
+
+
+async def test_8_an_open_incident_whose_root_recovered_does_not_absorb_new_alerts(
+    commander: Commander, tools: FakeTools
+) -> None:
+    parent = await commander.start(signal("cart", cpu_percent=97.0))  # waits for approval on cart
+    # cart is fine again (the incident is still open, waiting for a person); checkout now has its own problem
+    tools.replies["get_current_metrics"] = lambda a: metrics() if a["service"] == "cart" else BROKEN
+    child = await commander.start(signal("checkout", error_rate=0.4, cpu_percent=97.0))
+
+    assert incident(child).status != "grouped"
+    assert incident(child).metadata_.get("parent_incident_id") is None
+    assert incident(parent).status == "awaiting_approval"
 
 
 def commander_state_triage(inc: Any) -> dict[str, Any]:

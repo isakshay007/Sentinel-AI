@@ -47,9 +47,10 @@ line is JSON with its own severity. The service graph is the collector's `servic
 
 ### get_current_metrics
 ```
-Args:    service: str
+Args:    service: str, window_minutes: int = 5 (1-15; rates, latency and restarts over that window)
 Returns: { service, health_status, up, metrics: { cpu_percent, memory_percent, response_time_ms, error_rate,
            restarts }, thresholds: {...} }
+The Verifier asks for a short window that starts after its fix, so the fault's minutes do not count against it.
 ```
 
 ### get_metric_history
@@ -83,8 +84,10 @@ Returns: { results: [...], summary: { total_entries, by_level: { <level>: count 
 ```
 Args:    none
 Returns: { source: "traces" | "static", graph: { <caller>: [<callee>, ...] } }
-Edges seen in the last 15 minutes. "static" is the OpenTelemetry Demo's architecture, used until traces have
-produced a graph (or when Managed Prometheus cannot be read).
+Edges seen in the last 15 minutes between the demo's watched services (span names such as `redis` map to
+`valkey-cart`), joined with the demo's known architecture so a call path quiet in that window is not lost.
+"static" is the known architecture alone, used until traces have produced a graph (or when Managed Prometheus
+cannot be read).
 ```
 
 Thresholds: CPU 80 %, memory 85 %, error rate 10 %, p95 latency 500 ms (per-service where the demo's normal

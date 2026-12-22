@@ -24,7 +24,10 @@ pvc_disks() { gcloud compute disks list --filter="name~^pvc-" --format="value(na
 if gcloud container clusters describe sentinel --zone "$ZONE" >/dev/null 2>&1; then
   gcloud container clusters get-credentials sentinel --zone "$ZONE" >/dev/null 2>&1
   # Stop Argo CD from recreating what is deleted below (no finalizer: deleting the Application deletes nothing).
-  kubectl --context "$CTX" -n argocd delete application sentinel --ignore-not-found --wait=true
+  # Skipped when Argo CD never got installed (an up.sh that stopped early): the resource type does not exist.
+  if kubectl --context "$CTX" get crd applications.argoproj.io >/dev/null 2>&1; then
+    kubectl --context "$CTX" -n argocd delete application sentinel --ignore-not-found --wait=true
+  fi
   # The console's load balancer outlives a deleted cluster. Deleting the Ingress first lets GKE remove it
   # (forwarding rule, proxies, URL map, backends, certificate) and release the address for Terraform.
   kubectl --context "$CTX" -n sentinel delete ingress sentinel --ignore-not-found --wait=true --timeout=10m

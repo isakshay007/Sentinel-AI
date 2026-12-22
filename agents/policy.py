@@ -42,7 +42,7 @@ class Window:
 class Policy:
     min_confidence: float = 0.5
     max_attempts: int = 3
-    verify_window_seconds: int = 120
+    verify_window_seconds: int = 180
     approval_timeout_minutes: int = 15
     actions_per_service_per_hour: int = 3
     actions_per_hour: int = 10
@@ -72,7 +72,7 @@ def parse(data: dict[str, Any]) -> Policy:
     return Policy(
         min_confidence=float(data.get("diagnosis", {}).get("min_confidence", 0.5)),
         max_attempts=int(data.get("verify", {}).get("max_attempts", 3)),
-        verify_window_seconds=int(data.get("verify", {}).get("window_seconds", 120)),
+        verify_window_seconds=int(data.get("verify", {}).get("window_seconds", 180)),
         approval_timeout_minutes=int(data.get("approval", {}).get("timeout_minutes", 15)),
         actions_per_service_per_hour=int(data.get("rate_limits", {}).get("actions_per_service_per_hour", 3)),
         actions_per_hour=int(data.get("rate_limits", {}).get("actions_per_hour", 10)),

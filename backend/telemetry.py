@@ -209,9 +209,12 @@ def _container(service: str) -> str:
     return f'namespace_name="{NAMESPACE}",container_name="{service}"'
 
 
-def queries(service: str) -> dict[str, str]:
-    """PromQL for each health metric of one service."""
+def queries(service: str, window_minutes: int | None = None) -> dict[str, str]:
+    """PromQL for each health metric of one service. ``window_minutes`` narrows the latency, error-rate and
+    restart windows (default 5): the Verifier reads only the minutes since a fix, not the outage before it."""
     check_service(service)
+    w = f"{max(1, min(int(window_minutes), 15))}m" if window_minutes else "5m"
+    restarts = w if window_minutes else RESTART_WINDOW
     server = f'{_job(service)},span_kind="SPAN_KIND_SERVER"'
     cpu_used = f"sum(rate(kubernetes_io:container_cpu_core_usage_time{{{_container(service)}}}[{CPU_WINDOW}]))"
     # CPU counts against the limit only: requests are small (50m) and bursting past them is normal, so a
@@ -226,14 +229,14 @@ def queries(service: str) -> dict[str, str]:
         "up": f'sum(k8s_deployment_available{{k8s_namespace_name="{NAMESPACE}",k8s_deployment_name="{service}"}})',
         "cpu_percent": f"100 * {cpu_used} / {cpu_cap}",
         "memory_percent": f"100 * {mem_used} / {mem_cap}",
-        "restarts": f"sum(increase(kubernetes_io:container_restart_count{{{_container(service)}}}[{RESTART_WINDOW}]))",
+        "restarts": f"sum(increase(kubernetes_io:container_restart_count{{{_container(service)}}}[{restarts}]))",
         "response_time_ms": (
             "histogram_quantile(0.95, sum by (le) "
-            f"(rate(traces_span_metrics_duration_milliseconds_bucket{{{server}}}[5m])))"
+            f"(rate(traces_span_metrics_duration_milliseconds_bucket{{{server}}}[{w}])))"
         ),
         "error_rate": (
-            f'sum(rate(traces_span_metrics_calls_total{{{server},status_code="STATUS_CODE_ERROR"}}[5m]))'
-            f" / sum(rate(traces_span_metrics_calls_total{{{server}}}[5m]))"
+            f'sum(rate(traces_span_metrics_calls_total{{{server},status_code="STATUS_CODE_ERROR"}}[{w}]))'
+            f" / sum(rate(traces_span_metrics_calls_total{{{server}}}[{w}]))"
         ),
     }
 
@@ -372,9 +375,9 @@ def _health(service: str, values: dict[str, float | None]) -> dict[str, Any]:
     return health
 
 
-async def get_service_health(service: str) -> dict[str, Any]:
+async def get_service_health(service: str, window_minutes: int | None = None) -> dict[str, Any]:
     """One service's health snapshot; the shape the console and agents use."""
-    return _health(service, {name: await prom_query(q) for name, q in queries(service).items()})
+    return _health(service, {name: await prom_query(q) for name, q in queries(service, window_minutes).items()})
 
 
 CACHE_SECONDS = 10.0
@@ -517,20 +520,29 @@ async def search_logs(
 SERVICE_GRAPH_QUERY = "sum by (client, server) (rate(traces_service_graph_request_total[15m])) > 0"
 
 
+# Spans name some peers by protocol, not by workload: the cart's cache is "redis" in its client spans.
+GRAPH_ALIASES = {"redis": "valkey-cart", "valkey": "valkey-cart"}
+
+
 async def service_graph() -> tuple[dict[str, list[str]], str]:
-    """Who calls whom: ``({caller: [callees]}, source)``. From the traces' service graph (edges seen in the last
-    15 minutes) when it has data, else the static DEPENDENCIES."""
+    """Who calls whom: ``({caller: [callees]}, source)``, between the demo's services only. The traces' service
+    graph (edges seen in the last 15 minutes) when it has data, joined with the static DEPENDENCIES so a call
+    path that was quiet in that window is not lost; else the static DEPENDENCIES alone."""
     edges: dict[str, set[str]] = {}
+    known = set(SERVICES)
     try:
         async with await _async_client() as client:
             r = await _send(client, "GET", f"{_prom_base()}/query", params={"query": SERVICE_GRAPH_QUERY})
             for row in r.json().get("data", {}).get("result", []):
                 labels = row.get("metric", {})
-                caller, callee = labels.get("client"), labels.get("server")
-                if caller and callee and caller != callee:
+                caller = GRAPH_ALIASES.get(labels.get("client", ""), labels.get("client"))
+                callee = GRAPH_ALIASES.get(labels.get("server", ""), labels.get("server"))
+                if caller in known and callee in known and caller != callee:
                     edges.setdefault(caller, set()).add(callee)
     except Exception as exc:
         logger.debug("service graph unavailable: %s", exc)
-    if edges:
-        return {k: sorted(v) for k, v in edges.items()}, "traces"
-    return {k: list(v) for k, v in DEPENDENCIES.items()}, "static"
+    if not edges:
+        return {k: list(v) for k, v in DEPENDENCIES.items()}, "static"
+    for caller, callees in DEPENDENCIES.items():
+        edges.setdefault(caller, set()).update(callees)
+    return {k: sorted(v) for k, v in edges.items()}, "traces"

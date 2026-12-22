@@ -40,12 +40,16 @@ def _out(tool: str, **fields: Any) -> str:
 
 
 @mcp.tool()
-async def get_current_metrics(service: str) -> str:
+async def get_current_metrics(service: str, window_minutes: int = 5) -> str:
     """Latest metrics of one service: CPU and memory percent of its limit, p95 latency (ms), error rate,
     container restarts in the last minutes, whether it has an available replica (up), and a health status
-    (healthy, warning, critical, or unknown when there is no telemetry)."""
+    (healthy, warning, critical, or unknown when there is no telemetry). `window_minutes` (1-15, default 5) is
+    how far back latency, errors and restarts look: a short one shows only what happened since a change."""
     try:
-        health = await telemetry.get_service_health(service)
+        if window_minutes == 5:
+            health = await telemetry.get_service_health(service)
+        else:
+            health = await telemetry.get_service_health(service, window_minutes)
     except Exception as e:
         return _out("get_current_metrics", service=service, error=str(e))
     return _out(

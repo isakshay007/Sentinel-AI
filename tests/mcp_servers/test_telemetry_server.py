@@ -150,8 +150,11 @@ async def test_service_graph_from_traces(monkeypatch: pytest.MonkeyPatch) -> Non
     rows = [
         {"metric": {"client": "frontend", "server": "cart"}},
         {"metric": {"client": "frontend", "server": "ad"}},
-        {"metric": {"client": "cart", "server": "valkey-cart"}},
+        {"metric": {"client": "cart", "server": "redis"}},  # the cache, as its client spans name it
         {"metric": {"client": "cart", "server": "cart"}},  # self-calls are not edges
+        {"metric": {"client": "cart", "server": "unknown"}},  # not a demo service
+        {"metric": {"client": "frontend", "server": "currency"}},
+        {"metric": {"client": "load-generator", "server": "frontend-proxy"}},
     ]
 
     class Resp:
@@ -177,7 +180,11 @@ async def test_service_graph_from_traces(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(telemetry, "_prom_base", lambda: "https://prom")
     out = await call(ts.get_service_graph)
     assert out["source"] == "traces"
-    assert out["graph"] == {"frontend": ["ad", "cart"], "cart": ["valkey-cart"]}
+    graph = out["graph"]
+    assert graph["cart"] == ["valkey-cart"]
+    assert "load-generator" not in graph
+    assert {"ad", "cart", "currency"} <= set(graph["frontend"])
+    assert graph["shipping"] == ["quote"]  # a path quiet in the window still comes from the static map
 
 
 async def test_service_graph_falls_back_to_the_known_architecture(monkeypatch: pytest.MonkeyPatch) -> None:

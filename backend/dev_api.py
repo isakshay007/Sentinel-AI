@@ -28,10 +28,21 @@ def dev_reset():
 
     from backend.approval import clear_approval_store
     from backend.database import SessionLocal
-    from backend.models import AgentDecision, Approval, AuditLog, EvalResult, Incident, IncidentEvent
+    from backend.models import (
+        AgentDecision,
+        Approval,
+        AuditLog,
+        EvalResult,
+        ExecutedAction,
+        Incident,
+        IncidentEvent,
+        ServiceLock,
+    )
 
     db = SessionLocal()
     try:
+        db.query(ServiceLock).delete()  # a lock left by a wiped incident would queue the next one forever
+        db.query(ExecutedAction).delete()
         db.query(IncidentEvent).delete()
         db.query(Approval).delete()
         db.query(AuditLog).delete()

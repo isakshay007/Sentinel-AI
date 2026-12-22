@@ -662,7 +662,16 @@ class Commander:
                 return Command(update=update, goto="escalate")
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
         h = diagnosis.hypotheses[plan.hypothesis] if plan.hypothesis < len(diagnosis.hypotheses) else None
-        update["failed"] = [*(s.get("failed") or []), *([h.category] if h else [])]
+        tried = [Plan.model_validate(p) for p in update["tried"]]
+        untried = [
+            p
+            for p in (Plan.model_validate(x) for x in s.get("plans") or [])
+            if p.hypothesis == plan.hypothesis and all(p.actions != t.actions for t in tried)
+        ]
+        # One failed fix disproves its hypothesis only when no other fix for it is left: a restart that did not
+        # cure a bad deploy says nothing about the rollback (live run, P3).
+        if h and not untried:
+            update["failed"] = [*(s.get("failed") or []), h.category]
         if int(s.get("attempts", 0)) >= self.policy.max_attempts:
             update["escalation"] = f"{self.policy.max_attempts} fixes tried, none worked; last: {v.reason}"
             return Command(update=update, goto="escalate")

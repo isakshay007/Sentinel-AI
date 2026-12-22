@@ -112,3 +112,23 @@ def test_the_next_fault_waits_until_incidents_close_and_services_are_healthy(mon
     monkeypatch.setattr(live_eval.time, "sleep", sleeps.append)
     assert live_eval._wait_for_stabilisation(45) is True
     assert sleeps == [45, 30, 30, 30]
+
+
+def test_actions_come_from_the_incidents_audit_log_oldest_first(monkeypatch) -> None:
+    asked: list[str] = []
+
+    def api_get(path: str) -> dict:
+        asked.append(path)
+        return {"logs": [{"tool_name": "rollback_workload"}, {"tool_name": None}, {"tool_name": "restart_workload"}]}
+
+    monkeypatch.setattr(live_eval, "api_get", api_get)
+    assert live_eval._tools_used("inc-1") == ["restart_workload", "rollback_workload"]
+    assert "incident_id=inc-1" in asked[0]
+
+
+def test_one_action_that_resolves_scores_best() -> None:
+    base = {"incident_detected": True, "resolution_status": "resolved", "resolution_time_s": 100}
+    one = live_eval.score_scenario({**base, "tool_count": 1})
+    assert (
+        one > live_eval.score_scenario({**base, "tool_count": 3}) > live_eval.score_scenario({**base, "tool_count": 5})
+    )

@@ -463,3 +463,12 @@ def test_cpu_uses_the_short_window_and_traffic_the_long_one() -> None:
     single = tm.queries("frontend")
     assert f"[{tm.CPU_WINDOW}]" in single["cpu_percent"] and tm.CPU_WINDOW == "2m"
     assert "[5m]" in single["response_time_ms"] and "[5m]" in single["error_rate"]
+
+
+def test_a_short_window_narrows_latency_errors_and_restarts() -> None:
+    """The Verifier reads only the minutes since a fix (live run, P3: 5-minute windows still held the outage)."""
+    default, short = tm.queries("checkout"), tm.queries("checkout", 2)
+    for metric in ("response_time_ms", "error_rate", "restarts"):
+        assert "[5m]" in default[metric] and "[2m]" in short[metric] and "[5m]" not in short[metric]
+    assert short["cpu_percent"] == default["cpu_percent"] and short["up"] == default["up"]
+    assert "[15m]" in tm.queries("checkout", 99)["error_rate"]

@@ -111,24 +111,22 @@ def replicas_of(context: dict[str, Any]) -> int | None:
     return int(r) if isinstance(r, int | float) else None
 
 
+SPECS = ("deploy", "initial")  # revisions that brought a pod spec (a restart only re-runs one)
+
+
 def revisions_of(context: dict[str, Any]) -> int:
-    """Distinct deploys in get_rollout_history: revisions made by a restart only have nothing to roll back to."""
+    """Distinct pod specs in get_rollout_history (the first one and each deploy): revisions made only by a restart
+    add nothing to roll back to. A spec deployed again reuses its old revision, which may be the "initial" one."""
     revs = (context.get("history") or {}).get("revisions") or []
-    return sum(1 for r in revs if r.get("change", "deploy") == "deploy")
+    return sum(1 for r in revs if r.get("change", "deploy") in SPECS)
 
 
 def _images(context: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """(images running now, images of the previous deploy) from get_rollout_history, newest first."""
+    """(images running now, images of the previous pod spec) from get_rollout_history, newest first. A deploy may
+    change only configuration, so the images can be the same."""
     revs = (context.get("history") or {}).get("revisions") or []
     now: dict[str, Any] = next((r for r in revs if r.get("current")), revs[0] if revs else {})
-    before: dict[str, Any] = next(
-        (
-            r
-            for r in revs
-            if r is not now and r.get("change", "deploy") == "deploy" and r.get("images") != now.get("images")
-        ),
-        {},
-    )
+    before: dict[str, Any] = next((r for r in revs if r is not now and r.get("change", "deploy") in SPECS), {})
     return list(now.get("images") or []), list(before.get("images") or [])
 
 

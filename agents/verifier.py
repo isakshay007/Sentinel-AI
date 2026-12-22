@@ -2,12 +2,15 @@
 
 Waits the plan's verification window, reads the service's metrics again and compares them with what the
 Watcher saw at detection. Recovered: no threshold breached and the service is up. Worse: the plan's metric
-grew by more than a quarter, or the service went down. Unknown telemetry is neither: the Commander escalates
+grew by more than a quarter, or the service went down. ``restarts`` is a five-minute counter that still holds
+the restarts from before the fix, so when it is the only breach the pods decide: all ready, none waiting, none
+restarted since the fix. Unknown telemetry is neither: the Commander escalates
 rather than calling the fix a failure and trying another (situation 16).
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from agents.ports import Ports
@@ -37,9 +40,33 @@ def breaches(service: str, metrics: dict[str, Any]) -> list[str]:
     return out
 
 
+def _started(pod: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(pod.get("started_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def settled(workload: dict[str, Any], fixed_at: datetime) -> bool:
+    """Every pod ready and running, and none that started after the fix has restarted since."""
+    pods = workload.get("pods") or []
+    if workload.get("error") or not pods:
+        return False
+    for p in pods:
+        if not p.get("ready") or p.get("waiting_reason"):
+            return False
+        started = _started(p)
+        if started is not None and started >= fixed_at and (p.get("restarts") or 0) > 0:
+            return False
+    return True
+
+
 async def verify(plan: Plan, signal: Signal, service: str, ports: Ports) -> Verification:
+    fixed_at = ports.clock.now()
     await ports.clock.sleep(plan.verification.window_seconds)
-    out = await ports.tools.call("get_current_metrics", {"service": service})
+    # Only the minutes since the fix: the default five-minute windows would still average in the outage.
+    minutes = max(1, min(5, plan.verification.window_seconds // 60 - 1))
+    out = await ports.tools.call("get_current_metrics", {"service": service, "window_minutes": minutes})
     before = dict(signal.metrics)
     if out.get("error"):
         return Verification(recovered=False, unknown=True, before=before, reason=f"metrics unavailable: {out['error']}")
@@ -54,6 +81,11 @@ async def verify(plan: Plan, signal: Signal, service: str, ports: Ports) -> Veri
     if isinstance(b, int | float) and isinstance(a, int | float) and b > 0 and a > b * WORSE_FACTOR:
         worse = True
     still = breaches(service, after)
+    if still and all(b.startswith("restarts ") for b in still):
+        workload = await ports.tools.call("get_workload_status", {"service": service})
+        if settled(workload, fixed_at):
+            reason = f"{service} back under every threshold; its pods are ready and none restarted since the fix"
+            return Verification(recovered=True, before=before, after=after, reason=reason)
     if not still:
         return Verification(recovered=True, before=before, after=after, reason=f"{service} back under every threshold")
     reason = ("worse: " if worse else "not recovered: ") + "; ".join(still)

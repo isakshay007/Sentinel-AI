@@ -108,7 +108,7 @@ for _s in LIVE_SCENARIOS:
 DETECTION_TIMEOUT = 420  # seconds: Google Cloud metrics arrive about once a minute and lag 1-2 more; the
 # Watcher wants 2 bad polls 30 s apart; flag and rollout faults take a minute or two to apply
 DIAGNOSIS_TIMEOUT = 120  # seconds to wait for diagnosis decision
-RESOLUTION_TIMEOUT = 180  # seconds to wait for incident resolution
+RESOLUTION_TIMEOUT = 420  # seconds: each fix waits for its rollout, then the Verifier's 120 s window
 APPROVAL_POLL_INTERVAL = 5  # seconds between approval checks
 STABILISE_WAIT = 45  # seconds to wait between scenarios
 QUIET_TIMEOUT = 600  # seconds to wait for every incident to close and every service to be healthy before the
@@ -263,8 +263,13 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
             with contextlib.suppress(json.JSONDecodeError, TypeError):
                 reasoning = json.loads(reasoning)
 
-        if isinstance(reasoning, dict):
-            # diagnostician_db stores: {root_cause, diagnosis: {root_cause_category, ...}, ...}
+        if isinstance(reasoning, dict) and reasoning.get("hypotheses"):
+            # Diagnostician v2 (P3-T5): ranked hypotheses, best first
+            top = reasoning["hypotheses"][0]
+            result["root_cause_found"] = top.get("category") or top.get("cause") or "unknown"
+            result["degraded"] = bool(reasoning.get("degraded"))
+        elif isinstance(reasoning, dict):
+            # v1 diagnostician_db stored: {root_cause, diagnosis: {root_cause_category, ...}, ...}
             diag_inner = reasoning.get("diagnosis")
             if isinstance(diag_inner, dict):
                 result["root_cause_found"] = (
@@ -300,19 +305,6 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
     else:
         logger.warning("[%s] Diagnosis timeout after %ds", name, DIAGNOSIS_TIMEOUT)
         result["errors"].append("Diagnosis timeout")
-
-    # -- Step 4: Collect tool calls -------------------------------------------
-    all_decisions = api_get("/api/agent-decisions?limit=50")
-    tools = []
-    for d in all_decisions.get("decisions", []):
-        if d.get("incident_id") == incident_id:
-            for tc in d.get("tool_calls") or []:
-                if isinstance(tc, dict):
-                    tools.append(tc.get("tool", "unknown"))
-                elif isinstance(tc, str):
-                    tools.append(tc)
-    result["tools_used"] = tools
-    result["tool_count"] = len(tools)
 
     # -- Step 5: Auto-approve pending actions ---------------------------------
     approval_count = 0
@@ -351,6 +343,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         logger.info("[%s] Auto-approved %d action(s)", name, approval_count)
 
     # -- Step 6: Wait for resolution ------------------------------------------
+    # A fix that did not work leads to the next hypothesis, whose plan may need its own approval.
     t_pre_resolve = time.time()
     deadline = time.time() + RESOLUTION_TIMEOUT
     resolved = False
@@ -359,11 +352,18 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         incidents = api_get("/api/incidents")
         for inc in incidents.get("incidents", []):
             if inc.get("id") == incident_id:
+                result["final_status"] = inc.get("status")
                 if inc.get("status") == "resolved":
                     resolved = True
                 break
-        if resolved:
+        if resolved or result.get("final_status") in ("escalated", "dismissed", "grouped"):
             break
+        for a in api_get("/api/approvals").get("approvals", []):
+            if a.get("incident_id") == incident_id and a.get("status") == "pending":
+                logger.info("[%s] Auto-approving the next plan: %s", name, a.get("tool", "?"))
+                if "error" not in api_post(f"/api/approve/{a['id']}", {"decided_by": "live_eval"}):
+                    approval_count += 1
+                    result["approval_count"] = approval_count
 
     t_resolved = time.time()
     if resolved:
@@ -375,6 +375,10 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         result["errors"].append("Resolution timeout")
         logger.warning("[%s] Resolution timeout", name)
 
+    # Tool calls of the whole incident, read once it is over (the Executor runs only after an approval).
+    result["tools_used"] = _tools_used(incident_id)
+    result["tool_count"] = len(result["tools_used"])
+
     # -- Step 7: Recover the fault -------------------------------------------
     _recover(fault, kubectl, name)
 
@@ -382,6 +386,12 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
     result["completed_at"] = ts().isoformat()
 
     return result
+
+
+def _tools_used(incident_id: str) -> list[str]:
+    """The incident's tool calls in order, from the audit log (every MCP call the Executor makes is there)."""
+    logs = api_get(f"/api/audit-logs?incident_id={incident_id}&limit=200").get("logs", [])
+    return [entry["tool_name"] for entry in reversed(logs) if entry.get("tool_name")]
 
 
 def _recover(fault: catalog.Fault, kubectl: runner.Kubectl, scenario_name: str) -> None:
@@ -493,7 +503,7 @@ Write the report in this format:
 - **Diagnosis Time:** [Xs]
 - **Resolution Time:** [Xs]
 - **Root Cause Accuracy:** [correct/incorrect - expected vs found]
-- **Tools Used:** [count]
+- **Actions run:** [count]
 - **Auto-Approved Actions:** [count]
 - **Status:** RESOLVED / FAILED
 
@@ -555,7 +565,7 @@ def _template_report(results: list[dict], overall: dict) -> str:
                 f"- **Diagnosis Time:** {r.get('diagnosis_time_s', '?')}s",
                 f"- **Resolution Time:** {r.get('resolution_time_s', '?')}s",
                 f"- **Root Cause:** {r.get('root_cause_found', '?')} ({accuracy})",
-                f"- **Tools Used:** {r.get('tool_count', 0)}",
+                f"- **Actions run:** {r.get('tool_count', 0)} ({', '.join(r.get('tools_used') or []) or 'none'})",
                 f"- **Status:** {status}",
                 "",
             ]
@@ -608,16 +618,10 @@ def score_scenario(result: dict) -> float:
             score += 0.15
     weights += 0.25
 
-    # Tools efficiency (15% weight)
+    # Action economy (15% weight): write actions the Executor ran (audit log); one fix that holds is best.
     tc = result.get("tool_count", 0)
-    if tc > 0:
-        # Optimal is 6-12 tool calls (watcher + diagnostician + executor)
-        if 4 <= tc <= 15:
-            score += 0.15
-        elif tc < 4:
-            score += 0.05  # Too few tools
-        else:
-            score += 0.10  # Too many but still working
+    if tc > 0 and result.get("resolution_status") == "resolved":
+        score += 0.15 if tc == 1 else 0.10 if tc <= 3 else 0.05
     weights += 0.15
 
     return round(score / weights if weights > 0 else 0, 3)

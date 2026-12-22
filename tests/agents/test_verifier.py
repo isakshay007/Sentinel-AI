@@ -68,3 +68,32 @@ async def test_worse_when_the_service_went_down() -> None:
 async def test_unknown_telemetry_is_not_recovery(reply: dict, reason: str) -> None:
     v = await check(reply)
     assert not v.recovered and v.unknown and reason in v.reason
+
+
+def pod(ready: bool = True, restarts: int = 0, started: str = "2027-03-10T12:01:00+00:00", waiting: str | None = None):
+    return {"ready": ready, "restarts": restarts, "started_at": started, "waiting_reason": waiting}
+
+
+@pytest.mark.parametrize(
+    ("pods", "recovered"),
+    [
+        ([pod()], True),  # new pod after a restart: the counter only remembers the OOM kill before the fix
+        ([pod(restarts=2, started="2027-03-10T11:00:00+00:00"), pod()], True),  # old pod's restarts predate it
+        ([pod(restarts=1)], False),  # restarted again since the fix
+        ([pod(ready=False)], False),
+        ([pod(waiting="CrashLoopBackOff")], False),
+        ([], False),
+    ],
+)
+async def test_a_lagging_restart_counter_defers_to_the_pods(pods: list, recovered: bool) -> None:
+    replies = {"get_current_metrics": metrics(restarts=1.0), "get_workload_status": {"pods": pods}}
+    plan = PLAN.model_copy(update={"verification": Check(metric="restarts", max_value=0.5, window_seconds=120)})
+    v = await verifier.verify(plan, signal("cart", restarts=3.0), "cart", fake_ports(FakeTools(replies)))
+    assert v.recovered is recovered
+
+
+async def test_the_verifier_reads_only_the_minutes_since_the_fix() -> None:
+    tools = FakeTools({"get_current_metrics": metrics()})
+    plan = PLAN.model_copy(update={"verification": Check(metric="error_rate", max_value=0.1, window_seconds=180)})
+    await verifier.verify(plan, BEFORE, "cart", fake_ports(tools))
+    assert tools.called("get_current_metrics") == [{"service": "cart", "window_minutes": 2}]

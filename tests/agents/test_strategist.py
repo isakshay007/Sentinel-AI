@@ -158,3 +158,14 @@ async def test_out_of_range_ranks_are_ignored() -> None:
 
 async def test_no_plan_without_a_hypothesis() -> None:
     assert await strategist.plan(diagnosis(), ROOT, fake_ports(model=FakeModel([{}])), context=ctx()) == []
+
+
+async def test_a_plan_that_already_failed_is_not_offered_again() -> None:
+    d = diagnosis("latency_spike")
+    [scale, restart] = strategist.candidates(d, ROOT, None, ctx(replicas=1))
+    plans = await strategist.plan(d, ROOT, fake_ports(), context=ctx(replicas=1), tried=[scale])
+    assert [p.title for p in plans] == [restart.title]
+    proposal = {"title": "again", "actions": [a.model_dump() for a in scale.actions]}
+    model = FakeModel([{"ranking": [0], "proposed": proposal}])
+    plans = await strategist.plan(d, ROOT, fake_ports(model=model), context=ctx(replicas=1), tried=[scale])
+    assert [p.title for p in plans] == [restart.title]  # the model cannot bring it back either

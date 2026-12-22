@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-22 — P3-T9 Verifier
+- Done: any reversible fix that did not work is undone before the next try (an undo that fails escalates); a
+  tried plan is never offered again; undos do not count against rate limits; Verifier unit tests.
+- Verified: situations 6 and 7 (fix undone then next hypothesis resolves; three failures escalate); full suite.
+- Next: P3-T10 Approvals.
+
 ## 2026-12-22 — P3-T8 Executor and GitOps
 - Done: every Kubernetes write tool takes `dry_run` (server-side); the Executor dry-runs a whole plan before
   running any action; `mcp_servers/gitops_server.py` opens a rollback pull request through GitHub REST (record

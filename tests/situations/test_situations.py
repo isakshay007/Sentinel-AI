@@ -156,6 +156,57 @@ async def test_5_freeze_blocks_every_write_and_escalates_with_notice(open_comman
         assert incident(iid).status == "escalated"
 
 
+# 6 ─ low confidence or novel ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_6_low_confidence_hands_over_ranked_hypotheses_without_acting(
+    commander: Commander, tools: FakeTools
+) -> None:
+    iid = await commander.start(signal("cart", error_rate=0.3))  # errors alone: the rules are 45% sure
+
+    inc = incident(iid)
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"].startswith("low confidence; ranked hypotheses: cart returns errors (45%)")
+    assert tools.writes() == []
+    assert await commander.waiting_on(iid) == {"type": "escalation", "reason": inc.metadata_["escalation"], "plans": 0}
+
+
+# 7 ─ the fix did not work ─────────────────────────────────────────────────────────────────────────────────
+
+
+async def approve_all(c: Commander, iid: str) -> None:
+    while (w := await c.waiting_on(iid)) and w["type"] == "approval":
+        await c.resume(iid, {"approved": True, "by": "akshay"})
+
+
+async def test_7_failed_fix_is_undone_and_the_next_hypothesis_fixes_it(commander: Commander, tools: FakeTools) -> None:
+    # only a restart helps; scaling does not
+    tools.replies["get_current_metrics"] = lambda _a: metrics() if tools.called("restart_workload") else BROKEN
+    iid = await commander.start(signal("cart", cpu_percent=97.0, response_time_ms=900.0))
+    await approve_all(commander, iid)
+
+    assert incident(iid).status == "resolved"
+    # cpu_overload → scale 1→2, no better → scaled back; latency_spike → scale already tried → restart
+    assert tools.writes() == ["scale_workload", "scale_workload", "restart_workload"]
+    assert [a["replicas"] for a in tools.called("scale_workload")] == [2, 1]
+    [undo] = events(iid, "undo")
+    assert undo["ok"] and undo["key"].endswith("/undo")
+    assert statuses(iid).count("investigating") == 2
+
+
+async def test_7_three_failed_fixes_escalate(open_commander: Any) -> None:
+    tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}, "get_current_metrics": BROKEN})
+    async with open_commander(fake_ports(tools)) as c:
+        iid = await c.start(signal("cart", restarts=4.0, cpu_percent=97.0, response_time_ms=900.0))
+        await approve_all(c, iid)
+
+    inc = incident(iid)
+    assert inc.status == "escalated"
+    assert inc.metadata_["escalation"].startswith("3 fixes tried, none worked")
+    # crash_loop → delete a pod; cpu_overload → scale 2→3 (undone); latency_spike → restart (scale already tried)
+    assert tools.writes() == ["delete_pod", "scale_workload", "scale_workload", "restart_workload"]
+
+
 # 8 ─ cascading failure ─────────────────────────────────────────────────────────────────────────────────────
 
 

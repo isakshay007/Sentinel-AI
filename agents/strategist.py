@@ -83,13 +83,21 @@ def _signature(plan: Plan) -> tuple[tuple[str, str], ...]:
     )
 
 
-def candidates(diagnosis: Diagnosis, root: str, triage: TriageResult | None, context: dict[str, Any]) -> list[Plan]:
-    """Catalog plans for the top hypothesis, topped up from the next ones: valid and distinct."""
+def candidates(
+    diagnosis: Diagnosis,
+    root: str,
+    triage: TriageResult | None,
+    context: dict[str, Any],
+    tried: list[Plan] | None = None,
+) -> list[Plan]:
+    """Catalog plans for the top hypothesis, topped up from the next ones: valid, distinct, and not one that
+    already failed in this incident (``tried``)."""
     radius = list(triage.blast_radius) if triage else []
     out: list[Plan] = []
+    seen = [*(tried or [])]
     for i, h in enumerate(diagnosis.hypotheses):
         for p in rules.plans_for(h, i, root, context):
-            if not validate(p, root, context) and all(_signature(p) != _signature(q) for q in out):
+            if not validate(p, root, context) and all(_signature(p) != _signature(q) for q in [*seen, *out]):
                 out.append(p.model_copy(update={"blast_radius": radius}))
         if len(out) >= 2:
             break
@@ -138,10 +146,12 @@ async def plan(
     ports: Ports,
     triage: TriageResult | None = None,
     context: dict[str, Any] | None = None,
+    tried: list[Plan] | None = None,
 ) -> list[Plan]:
-    """Up to three valid plans for the root service, best first."""
+    """Up to three valid plans for the root service, best first, none of them one already ``tried``."""
     context = context or {}
-    plans = candidates(diagnosis, root, triage, context)
+    tried = tried or []
+    plans = candidates(diagnosis, root, triage, context, tried)
     if ports.llm is None or not plans:
         return plans
     try:
@@ -159,6 +169,6 @@ async def plan(
         problems = validate(extra, root, context)
         if problems:
             logger.info("[STRATEGIST] the model's plan was refused: %s", "; ".join(problems))
-        elif all(_signature(extra) != _signature(q) for q in ranked):
+        elif all(_signature(extra) != _signature(q) for q in [*ranked, *tried]):
             ranked.append(extra)
     return ranked[:MAX_PLANS]

@@ -1,0 +1,70 @@
+"""Verifier: after the window, compare the root service's metrics with what was seen at detection."""
+
+from __future__ import annotations
+
+import pytest
+
+from agents import verifier
+from agents.schemas import Action, Check, Plan
+from tests.situations.helpers import signal
+from tests.situations.ports import FakeClock, FakeTools, fake_ports, metrics
+
+pytestmark = pytest.mark.anyio
+
+PLAN = Plan(
+    title="Scale cart",
+    actions=[Action(tool="scale_workload", args={"service": "cart", "replicas": 2})],
+    verification=Check(metric="cpu_percent", max_value=85.0, window_seconds=90),
+)
+BEFORE = signal("cart", cpu_percent=92.0)
+
+
+async def check(reply: dict) -> verifier.Verification:  # type: ignore[name-defined]
+    clock = FakeClock()
+    v = await verifier.verify(PLAN, BEFORE, "cart", fake_ports(FakeTools({"get_current_metrics": reply}), clock=clock))
+    assert clock.slept == [90]  # waited the plan's window first
+    return v
+
+
+async def test_recovered_when_every_threshold_is_clear() -> None:
+    v = await check(metrics())
+    assert v.recovered and not v.worse
+    assert v.before["cpu_percent"] == 92.0 and v.after["cpu_percent"] < 85
+
+
+async def test_still_breaching_is_not_recovered() -> None:
+    v = await check(metrics(cpu_percent=93.0))
+    assert not v.recovered and not v.worse
+    assert v.reason.startswith("not recovered: cpu_percent")
+
+
+async def test_another_metric_breaching_is_not_recovered_either() -> None:
+    v = await check(metrics(error_rate=0.4))
+    assert not v.recovered and "error_rate" in v.reason
+
+
+async def test_worse_when_the_metric_grew_by_a_quarter() -> None:
+    v = await check(metrics(cpu_percent=99.0))
+    assert not v.worse  # 99 < 92 * 1.25
+    low = signal("cart", cpu_percent=70.0, error_rate=0.2)
+    out = await verifier.verify(
+        PLAN, low, "cart", fake_ports(FakeTools({"get_current_metrics": metrics(cpu_percent=95.0)}))
+    )
+    assert out.worse and out.reason.startswith("worse:")
+
+
+async def test_worse_when_the_service_went_down() -> None:
+    v = await check(metrics(up=0))
+    assert v.worse and "no available replica" in v.reason
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        ({"error": "Prometheus timeout"}, "metrics unavailable"),
+        (metrics(health_status="unknown"), "no telemetry after the fix"),
+    ],
+)
+async def test_unknown_telemetry_is_not_recovery(reply: dict, reason: str) -> None:
+    v = await check(reply)
+    assert not v.recovered and reason in v.reason

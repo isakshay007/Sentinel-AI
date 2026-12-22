@@ -80,13 +80,18 @@ def _finish(key: str, incident_id: str, action: Action, ok: bool, out: dict[str,
 
 
 def recent_writes(since: datetime) -> dict[str, int]:
-    """Write actions started since ``since``, per service: what the Policy Guard's rate limits count."""
+    """Write actions started since ``since``, per service: what the Policy Guard's rate limits count. Undoing a
+    fix that did not work puts things back, so it does not count."""
     since = since.astimezone(UTC).replace(tzinfo=None) if since.tzinfo else since  # stored as naive UTC
     db = SessionLocal()
     try:
         rows = (
             db.query(ExecutedAction)
-            .filter(ExecutedAction.started_at >= since, ExecutedAction.tool.in_(registry.REMEDIATIONS))
+            .filter(
+                ExecutedAction.started_at >= since,
+                ExecutedAction.tool.in_(registry.REMEDIATIONS),
+                ~ExecutedAction.key.endswith("/undo"),
+            )
             .all()
         )
         out: dict[str, int] = {}

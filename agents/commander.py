@@ -76,6 +76,7 @@ class IncidentState(TypedDict, total=False):
     plans: list[dict[str, Any]]
     plan_index: int
     rejected: list[int]  # plans a human refused (or let time out)
+    tried: list[dict[str, Any]]  # plans that ran and did not fix it: never proposed again for this incident
     human_plan: bool  # the current plan was picked or approved by a human
     decision: dict[str, Any]
     waiting_for: str
@@ -521,7 +522,8 @@ class Commander:
         iid, root = s["incident_id"], self._root(s)
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
         t = TriageResult.model_validate(s["triage"]) if s.get("triage") else None
-        plans = await strategist.plan(diagnosis, root, self.ports, t, s.get("context"))
+        tried = [Plan.model_validate(p) for p in s.get("tried") or []]
+        plans = await strategist.plan(diagnosis, root, self.ports, t, s.get("context"), tried)
         for p in plans:
             p.verification.window_seconds = self.policy.verify_window_seconds
         await _db(_decision, iid, "strategist", [p.model_dump(mode="json") for p in plans])
@@ -637,10 +639,15 @@ class Commander:
         update: dict[str, Any] = {"verification": v.model_dump(mode="json")}
         if v.recovered:
             return Command(update={**update, "outcome": f"{plan.title}: {v.reason}"}, goto="resolve")
-        if v.worse and plan.rollback:
+        update["tried"] = [*(s.get("tried") or []), plan.model_dump(mode="json")]
+        if plan.rollback:  # the fix did not help: put back what it changed before trying anything else
             key = f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}/undo"
             undo = await executor.run(plan.rollback, key, iid, self.ports)
             await _db(emit_incident_event, iid, "undo", undo.model_dump(mode="json"))
+            if not undo.ok:
+                err = str(undo.output.get("error") or undo.output)[:200]
+                update["escalation"] = f"{plan.title} did not work and undoing it failed: {err}"
+                return Command(update=update, goto="escalate")
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
         h = diagnosis.hypotheses[plan.hypothesis] if plan.hypothesis < len(diagnosis.hypotheses) else None
         update["failed"] = [*(s.get("failed") or []), *([h.category] if h else [])]

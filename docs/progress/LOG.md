@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-23 — Phase 4 started
+- Done: branch `v2/phase-4-ml`; `docs/v2/phases/phase-4.md` (BigQuery data, Spark log features, detectors
+  scored with numpy in the backend, LightGBM prior, log clusters, Vertex AI pipeline with gated promotion,
+  shadow challenger, drift, model cards; two GKE windows).
+- Next: P4-T1 data into BigQuery.
+
 ## 2026-12-22 — Phase 3 finished: GKE live check
 - Done: the six live scenarios through the new Commander on GKE; four bugs found and fixed (Verifier read the
   fault's minutes and a lagging restart counter, grouping under a recovered parent and the grouped-incident flood,

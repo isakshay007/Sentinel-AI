@@ -353,6 +353,31 @@ async def prom_range_query(query: str, minutes_back: int = 60, step: str = "60s"
     return out
 
 
+async def prom_range_vector(
+    query: str, label: str, start: float, end: float, step_s: int = 60
+) -> dict[str, list[tuple[float, float]]]:
+    """Range query returning many series: {value of `label`: [(timestamp, value)]}, named as prom_vector does.
+    Used by the BigQuery export (ml/export.py), which keeps every minute the Watcher could have seen."""
+    async with await _async_client() as client:
+        resp = await _send(
+            client,
+            "GET",
+            f"{_prom_base()}/query_range",
+            params={"query": query, "start": start, "end": end, "step": f"{step_s}s"},
+        )
+        data = resp.json()
+    if data.get("status") != "success":
+        return {}
+    out: dict[str, list[tuple[float, float]]] = {}
+    for series in data.get("data", {}).get("result", []):
+        key = series.get("metric", {}).get(label)
+        if not key:
+            continue
+        points = [(float(ts), v) for ts, raw in series.get("values", []) if (v := _number(raw)) is not None]
+        out.setdefault(key.rsplit("/", 1)[-1], []).extend(points)
+    return out
+
+
 # --- health ------------------------------------------------------------------------------------------
 
 

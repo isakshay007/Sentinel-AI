@@ -38,7 +38,7 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
-from faults import catalog, runner
+from faults import catalog, journal, runner
 
 load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env")
 
@@ -50,6 +50,7 @@ logging.basicConfig(
 logger = logging.getLogger("live_eval")
 
 API_BASE = os.getenv("EVAL_API_BASE", "http://localhost:8000")
+SESSION_ID: str | None = None  # the fault journal's session for this run (labelled minutes, P4-T1)
 RESULTS_DIR = Path(__file__).parent / "results"
 RESULTS_DIR.mkdir(exist_ok=True)
 
@@ -204,6 +205,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
     logger.info("[%s] Injecting %s (%s) on %s", name, fault.id, fault.mechanism, target)
     try:
         runner.inject(fault, kubectl)
+        journal.record_now("inject", fault, source="live_eval", session_id=SESSION_ID)
     except Exception as e:
         result["errors"].append(f"Injection failed: {str(e)[:300]}")
         logger.error("[%s] Injection failed: %s", name, e)
@@ -399,6 +401,7 @@ def _recover(fault: catalog.Fault, kubectl: runner.Kubectl, scenario_name: str) 
     logger.info("[%s] Recovering %s", scenario_name, fault.id)
     try:
         runner.recover(fault, kubectl)
+        journal.record_now("recover", fault, source="live_eval", session_id=SESSION_ID)
         logger.info("[%s] Recovered %s", scenario_name, fault.id)
     except Exception as e:
         logger.warning("[%s] Recover %s failed: %s", scenario_name, fault.id, e)
@@ -678,7 +681,10 @@ def main():
     services = health.get("services", [])
     logger.info("Backend reachable. %d services reporting.", len(services))
 
-    # Run scenarios
+    # Run scenarios. The run is a labelled session in the fault journal: Sentinel fixes faults here, so phase 4
+    # trains its detectors mostly on the collector's sessions (ml/collect.py) and tests on these.
+    global SESSION_ID
+    SESSION_ID = journal.record_now("session_start", source="live_eval", note="remediation on")["session_id"]
     all_results = []
     for i, scenario in enumerate(scenarios):
         logger.info("")
@@ -701,6 +707,8 @@ def main():
     logger.info("Final cleanup - recovering all faults...")
     for scenario in scenarios:
         _recover(catalog.get(scenario["fault"]), kubectl, "cleanup")
+
+    journal.record_now("session_end", source="live_eval", session_id=SESSION_ID, note="remediation on")
 
     # -- Build overall summary ------------------------------------------------
     scores = [r["score"] for r in all_results]

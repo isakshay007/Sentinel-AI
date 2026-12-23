@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from backend.background import spawn
 from backend.limiter import limiter
-from faults import catalog, runner
+from faults import catalog, journal, runner
 
 router = APIRouter(prefix="/api/faults", tags=["faults"])
 logger = logging.getLogger(__name__)
@@ -67,6 +67,7 @@ async def _run(action: str, fault: catalog.Fault, kubectl: runner.Kubectl) -> No
     step = runner.inject if action == "inject" else runner.recover
     try:
         await asyncio.to_thread(step, fault, kubectl)
+        await journal.record("inject" if action == "inject" else "recover", fault, source="console")
         output: dict[str, Any] = {"status": "done"}
         logger.info("[FAULTS] %s %s done", action, fault.id)
     except Exception as e:

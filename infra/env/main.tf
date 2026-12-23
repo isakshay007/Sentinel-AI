@@ -132,7 +132,7 @@ resource "google_project_iam_member" "nodes" {
 
 # --- Sentinel's identity on Google Cloud (P2-T7): the backend pod acts as this account through Workload
 # Identity (Kubernetes service account sentinel/sentinel, deploy/helm/sentinel). Reads telemetry, calls Gemini;
-# writes nothing. Always on and free; the binding is unused while no cluster exists.
+# writes only to the sentinel_ml dataset (ml.tf). Always on and free; the binding is unused while no cluster exists.
 
 resource "google_service_account" "agents" {
   account_id   = "sentinel-agents"

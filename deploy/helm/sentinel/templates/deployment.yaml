@@ -50,7 +50,7 @@ spec:
             - { name: SENTINEL_TARGET_NAMESPACE, value: {{ .Values.targetNamespace | quote }} }
             - { name: WATCHER_ENABLED, value: {{ ternary "1" "0" .Values.watcher.enabled | quote }} }
             - { name: WATCHER_POLL_INTERVAL, value: {{ .Values.watcher.pollIntervalSeconds | quote }} }
-            - { name: HOME, value: /tmp }  # caches (Chroma's embedding model) go to the writable /tmp
+            - { name: HOME, value: /tmp }  # tool caches go to the writable /tmp
             - { name: PYTHONUNBUFFERED, value: "1" }
             {{- with .Values.gitops }}
             {{- if .repo }}

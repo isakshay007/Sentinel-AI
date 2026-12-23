@@ -68,3 +68,13 @@ def db(pg_engine: Engine) -> Iterator[None]:
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_fault_journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fault records go to a temporary file and never to BigQuery (tests that need either set them up)."""
+    from faults import journal
+    from ml import bq
+
+    monkeypatch.setattr(journal, "LOCAL", tmp_path / "fault_events.jsonl")
+    monkeypatch.setattr(bq, "configured", lambda: False)

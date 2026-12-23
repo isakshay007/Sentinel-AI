@@ -13,12 +13,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 NAMESPACE = "otel-demo"
 CHAOS_DIR = Path(__file__).resolve().parent.parent / "deploy" / "chaos"
 
 Mechanism = Literal["chaos", "flag", "rollout"]
+Category = Literal["service_down", "latency_spike", "cpu_overload", "memory_leak", "error_rate_spike", "bad_deployment"]
+CATEGORIES: tuple[str, ...] = get_args(Category)
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,7 @@ class Fault:
     target: str  # Deployment (app.kubernetes.io/component) the fault hits
     slos: tuple[str, ...]  # SLOs expected to degrade
     description: str
+    category: Category  # the incident type it should produce: the label phase 4's models learn
     v1: str | None = None
     manifest: str | None = None  # chaos: file name in deploy/chaos/
     flag: str | None = None  # flag: flagd flag name
@@ -50,6 +53,7 @@ FAULTS: tuple[Fault, ...] = (
         target="payment",
         slos=("S4", "S3"),
         description="Payment pods held in a failed state",
+        category="service_down",
         v1="kill_service",
         manifest="payment-down.yaml",
     ),
@@ -59,6 +63,7 @@ FAULTS: tuple[Fault, ...] = (
         target="valkey-cart",
         slos=("S5", "S1"),
         description="The cart's Valkey cache is unavailable",
+        category="service_down",
         v1="cache_failure",
         manifest="valkey-down.yaml",
     ),
@@ -68,6 +73,7 @@ FAULTS: tuple[Fault, ...] = (
         target="product-catalog",
         slos=("S2",),
         description="300 ms (±50 ms) network delay on product-catalog",
+        category="latency_spike",
         v1="network_latency",
         manifest="product-catalog-latency.yaml",
     ),
@@ -77,6 +83,7 @@ FAULTS: tuple[Fault, ...] = (
         target="frontend",
         slos=("S2",),
         description="Two busy CPU workers inside the frontend container",
+        category="cpu_overload",
         v1="cpu_spike",
         manifest="frontend-cpu-stress.yaml",
     ),
@@ -86,6 +93,7 @@ FAULTS: tuple[Fault, ...] = (
         target="recommendation",
         slos=("S2",),
         description="420 MB allocated inside recommendation (limit 500 Mi): OOM kills",
+        category="memory_leak",
         v1="memory_leak",
         manifest="recommendation-memory.yaml",
     ),
@@ -96,6 +104,7 @@ FAULTS: tuple[Fault, ...] = (
         target="checkout",
         slos=("S3",),
         description="New checkout revision points at the wrong payment port",
+        category="bad_deployment",
         bad_env={"PAYMENT_ADDR": "payment:9999"},
         good_env={"PAYMENT_ADDR": "payment:8080"},
     ),
@@ -106,6 +115,7 @@ FAULTS: tuple[Fault, ...] = (
         target="payment",
         slos=("S4", "S3"),
         description="Half of payment charges fail, so about half of checkouts fail",
+        category="error_rate_spike",
         flag="paymentFailure",
         variant="50%",
     ),
@@ -115,6 +125,7 @@ FAULTS: tuple[Fault, ...] = (
         target="cart",
         slos=("S5",),
         description="Half of the cart emptyings after checkout go to a broken store; users see no error",
+        category="error_rate_spike",
         flag="cartFailure",
         variant="50%",
     ),
@@ -124,6 +135,7 @@ FAULTS: tuple[Fault, ...] = (
         target="email",
         slos=("S3",),
         description="Each order confirmation leaks 100x its size in the email service; slow growth to an OOM kill",
+        category="memory_leak",
         flag="emailMemoryLeak",
         variant="100x",
     ),
@@ -133,6 +145,7 @@ FAULTS: tuple[Fault, ...] = (
         target="ad",
         slos=("S2",),
         description="The ad service burns CPU on every ad request; ads are best-effort, so the shop stays up",
+        category="cpu_overload",
         flag="adHighCpu",
         variant="on",
     ),
@@ -142,6 +155,7 @@ FAULTS: tuple[Fault, ...] = (
         target="recommendation",
         slos=("S2",),
         description="Recommendation's cache fails; it recomputes and its memory grows",
+        category="memory_leak",
         flag="recommendationCacheFailure",
         variant="on",
     ),

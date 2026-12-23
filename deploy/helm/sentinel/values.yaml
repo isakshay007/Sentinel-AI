@@ -37,6 +37,16 @@ watcher:
   enabled: true
   pollIntervalSeconds: 30
 
+# Phase 4 data (docs/ml/data.md): every 15 minutes, the last 30 minutes of metrics and incidents go to BigQuery
+# (overlapping exports merge on their keys). infra/env/down.sh runs it once more before the cluster goes.
+mlExport:
+  enabled: true
+  schedule: "*/15 * * * *"
+  minutes: 30
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
 # Extra settings, e.g. SENTINEL_LLM_BUDGET_DAY_USD (see .env.example).
 env: {}
 

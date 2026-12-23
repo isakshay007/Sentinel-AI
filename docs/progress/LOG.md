@@ -2,6 +2,15 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-23 — P4-T1 Data into BigQuery
+- Done: dataset `sentinel_ml` (metrics per service and minute, fault journal with sessions, incidents and events,
+  demo logs through a sink); `ml/export.py` (CronJob every 15 min, last run in `down.sh`), `faults/journal.py`
+  (CLI, console and live eval record every inject and recover), `ml/collect.py` (data-window scheduler),
+  `ml/backfill.py`; BigQuery over REST with load jobs and merges.
+- Verified: export idempotent (tests and on BigQuery); December backfill: 38 fault runs, 10,698 metric rows;
+  full suite 424 passed; Terraform applied.
+- Next: P4-T2 Spark log features.
+
 ## 2026-12-23 — Phase 4 started
 - Done: branch `v2/phase-4-ml`; `docs/v2/phases/phase-4.md` (BigQuery data, Spark log features, detectors
   scored with numpy in the backend, LightGBM prior, log clusters, Vertex AI pipeline with gated promotion,

@@ -93,7 +93,7 @@ Exit: each of the 16 situations in ARCHITECTURE.md has an automated end-to-end t
 
 ## Phase 4 — Data and classical ML (branch `v2/phase-4-ml`, 04-05 → 05-16)
 
-- [ ] P4-T1 Cloud Logging sink → BigQuery; scheduled metrics export from Managed Prometheus → BigQuery
+- [x] P4-T1 Cloud Logging sink → BigQuery; scheduled metrics export from Managed Prometheus → BigQuery
 - [ ] P4-T2 PySpark on Dataproc Serverless: LogHub + exported logs → Drain3 templates → feature tables
 - [ ] P4-T3 Anomaly detection: Isolation Forest baseline, then PyTorch LSTM autoencoder; replaces threshold `detect_anomaly`
 - [ ] P4-T4 LightGBM incident-type classifier (Triage prior) and time-to-recover regression, with SHAP

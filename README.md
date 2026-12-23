@@ -70,10 +70,6 @@ runbook: [`docs/runbooks/rebuild.md`](docs/runbooks/rebuild.md).
 
 ---
 
-## Multi-Agent System```
-
----
-
 ## Multi-Agent System
 
 ### Incident Commander: one state machine per incident
@@ -141,6 +137,16 @@ The **Diagnostician** looks up past incidents like the current one in Sentinel's
 - `gemini-embedding-001` embeddings (768 dimensions) from Vertex AI, cosine distance on an HNSW index
 - 15 synthetic past incidents (`agents/past_incidents.json`, written for the demo) seed an empty memory on startup
 - Without embeddings (no project, budget spent) memories are still stored and search matches words
+
+## Training data (phase 4, in progress)
+
+Everything a GKE window produces lands in one BigQuery dataset that outlives the window
+([`docs/ml/data.md`](docs/ml/data.md)): every service's six health values per minute (the Watcher's own PromQL,
+exported by a CronJob every 15 minutes and on `down.sh`), the demo's container logs (a Cloud Logging sink),
+incidents with their timelines, and a journal of every fault injected and recovered. The journal's sessions
+label each minute as normal or as a fault's incident type; the December 2026 windows are backfilled (38 fault
+runs, ~13.7 cluster hours). ML detectors trained on it are *planned* (P4-T3 onward); today's Watcher uses
+thresholds.
 
 ---
 
@@ -337,6 +343,7 @@ Sentinel-AI/
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
 │   └── red_team/            # Adversarial safety testing
 ├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
+├── ml/                      # BigQuery export, fault-run collector and backfill (phase 4 data)
 ├── deploy/                  # Sentinel's Helm chart, Argo CD, Postgres manifests, OTel Demo values, Chaos Mesh
 ├── infra/                   # Terraform: cost guard, window reaper, GKE environment; kind scripts
 ├── tests/                   # pytest: agents, backend, MCP servers, eval scenarios (real Postgres via Testcontainers)

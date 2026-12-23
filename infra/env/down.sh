@@ -23,6 +23,14 @@ pvc_disks() { gcloud compute disks list --filter="name~^pvc-" --format="value(na
 
 if gcloud container clusters describe sentinel --zone "$ZONE" >/dev/null 2>&1; then
   gcloud container clusters get-credentials sentinel --zone "$ZONE" >/dev/null 2>&1
+  # Incidents live in the window's Postgres, deleted below: export the last of them to BigQuery first (P4-T1).
+  # Best effort: a window without the CronJob (or a failed export) still closes. Metrics can be exported later.
+  if kubectl --context "$CTX" -n sentinel get cronjob ml-export >/dev/null 2>&1; then
+    job="ml-export-final-$(date +%s)"
+    kubectl --context "$CTX" -n sentinel create job "$job" --from=cronjob/ml-export >/dev/null &&
+      kubectl --context "$CTX" -n sentinel wait --for=condition=complete "job/$job" --timeout=8m ||
+      echo "warning: the final export did not finish; incidents since the last CronJob run are not in BigQuery"
+  fi
   # Stop Argo CD from recreating what is deleted below (no finalizer: deleting the Application deletes nothing).
   # Skipped when Argo CD never got installed (an up.sh that stopped early): the resource type does not exist.
   if kubectl --context "$CTX" get crd applications.argoproj.io >/dev/null 2>&1; then

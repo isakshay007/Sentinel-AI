@@ -1,0 +1,64 @@
+{{- if .Values.mlExport.enabled }}
+# Exports the window's metrics and incidents to BigQuery (ml/export.py, P4-T1). Same image, identity and database
+# as the backend; it only reads Postgres and Managed Prometheus and writes to the sentinel_ml dataset.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ml-export
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list . "ml-export") | nindent 4 }}
+spec:
+  schedule: {{ .Values.mlExport.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels: {{- include "sentinel.labels" (list . "ml-export") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sentinel
+          automountServiceAccountToken: false  # needs Google credentials (Workload Identity), not the Kubernetes API
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          {{- with .Values.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: export
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "ml.export", "all", "--minutes", {{ .Values.mlExport.minutes | quote }}]
+              env:
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.database.secretName }}
+                      key: {{ .Values.database.secretKey }}
+                - name: DATABASE_URL
+                  value: "postgresql://{{ .Values.database.user }}:$(POSTGRES_PASSWORD)@{{ .Values.database.host }}:5432/{{ .Values.database.name }}"
+                - { name: SENTINEL_GCP_PROJECT, value: {{ .Values.gcp.project | quote }} }
+                - { name: SENTINEL_TARGET_NAMESPACE, value: {{ .Values.targetNamespace | quote }} }
+                - { name: HOME, value: /tmp }
+                - { name: PYTHONUNBUFFERED, value: "1" }
+              resources: {{- toYaml .Values.mlExport.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: tmp
+              emptyDir: { sizeLimit: 64Mi }
+{{- end }}

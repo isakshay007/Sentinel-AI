@@ -24,6 +24,13 @@ jobs:
         with:
           enable-cache: true
 
+      # The Spark test needs a Java that Spark's Hadoop libraries run on: 17, as on Dataproc Serverless. The
+      # runner's default is newer, where Hadoop's login (Subject.getSubject) is no longer supported.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       # dev and ml (training code and its equivalence tests, ADR-0009; CPU-only torch on Linux). The eval group
       # (deepeval) isn't needed to test the app.
       - name: Install

@@ -2,7 +2,7 @@
 
 ## Overview
 
-SentinelAI uses 4 MCP servers exposing 18 tools that agents call over the Model Context Protocol. Each server runs
+SentinelAI uses 4 MCP servers exposing 19 tools that agents call over the Model Context Protocol. Each server runs
 as a stdio subprocess of the backend (ADR-0002).
 
 ```
@@ -40,7 +40,8 @@ line is JSON with its own severity. The service graph is the collector's `servic
 |------|------|-------------|
 | `get_current_metrics` | safe | Latest CPU %, memory %, p95 latency, error rate, restarts, up, health status |
 | `get_metric_history` | safe | A metric over time with trend and statistics |
-| `detect_anomaly` | safe | Threshold check for one metric (critical at 1.2× the threshold) |
+| `detect_anomaly` | safe | Whether one metric is part of an anomaly now, by the champion ML detector |
+| `classify_incident` | safe | What kind of fault a service's last minutes look like (LightGBM prior with SHAP), and the expected time to recover |
 | `search_logs` | safe | A service's logs by keyword, minimum severity and time range |
 | `get_recent_errors` | safe | Recent ERROR (and by default WARNING) entries, counted by level |
 | `get_service_graph` | safe | Who calls whom: from traces, else the demo's known architecture |
@@ -63,9 +64,21 @@ Returns: { data_points, trend, values: [[timestamp, value]...], min, max, avg, s
 ### detect_anomaly
 ```
 Args:    service: str, metric: str
-Returns: { is_anomalous, severity: "normal"|"warning"|"critical", evidence: { current_value, threshold } }
-No telemetry, or telemetry that cannot be read, counts as a critical anomaly.
+Returns: { is_anomalous, severity: "normal"|"warning"|"critical",
+           evidence: { current_value, threshold, detector, score, detector_threshold } }
 ```
+The champion detector (docs/ml/models.md) scores the service's last minutes; the metric is anomalous when that
+score is over the detector's threshold and the metric itself moved past `threshold` (its normal plus 3 spreads).
+Critical at 1.5× the detector's threshold, or for a restart. No telemetry, or telemetry that cannot be read,
+counts as a critical anomaly.
+
+### classify_incident
+```
+Args:    service: str
+Returns: { available, probabilities: { <type>: p }, top, explanation: [{feature, shap}], model, version,
+           trained_on_runs, recovery: { seconds, explanation, mae_seconds } }
+```
+A prior for Triage and the Diagnostician, not a diagnosis. `available: false` without a model or recent minutes.
 
 ### search_logs
 ```

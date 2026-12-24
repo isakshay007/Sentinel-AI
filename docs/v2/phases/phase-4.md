@@ -50,7 +50,7 @@ minutes, compared with today's thresholds. `detect_anomaly` (MCP) and `check_ano
 **Classifier and regression (T4).** LightGBM on the features around detection predicts the incident type
 (service_down, cpu_overload, memory_leak, latency_spike, error_rate_spike, bad_deployment); Triage attaches the
 probabilities as a prior that the Diagnostician sees. A second LightGBM model estimates time to recover. SHAP
-values come from LightGBM itself at runtime (`pred_contrib`) and from `shap` in the model card. Evaluation is
+values come from a numpy TreeSHAP equal to LightGBM's `pred_contrib` at runtime and from `shap` in the model card. Evaluation is
 grouped by fault run, so minutes of one run never sit in both train and test.
 
 **Log clusters (T5).** k-means over TF-IDF of Drain3 templates; the console gets a page of clusters (top
@@ -84,15 +84,41 @@ place) and the verification window after T7.
   the README reports both. If a detector misses a fault class, the features are fixed, not the threshold
   quietly kept.
 - **Image size and supply chain.** torch, scikit-learn, Spark, Evidently and the pipeline SDK stay in the `ml`
-  dependency group and the `ml` image; the backend gains only numpy and LightGBM (ADR-0009).
+  dependency group and the `ml` image; the backend gains only numpy (ADR-0009).
 - **Cost** (phase budget $6): two windows (~$1), one Dataproc Serverless batch (~$0.20), a few pipeline runs
   (~$0.10–0.30 each), BigQuery inside its free tier, ~1.5 GB of LogHub in Cloud Storage (~$0.03/month).
 - **System metrics expire after 6 weeks.** The December backfill runs in T1, before they do.
 
 ## Exit checks
-- [ ] The Watcher runs only on ML detectors (liveness and missing telemetry stay facts, not anomaly scores)
-- [ ] Retraining is one pipeline run
-- [ ] Lineage visible in ML Metadata
+- [x] The Watcher runs only on ML detectors (liveness and missing telemetry stay facts, not anomaly scores):
+  `check_anomalies` is deleted; the live check ran with the registry's champion (version 1, LSTM) in the Watcher
+- [x] Retraining is one pipeline run: run 2 retrained every model on the new data and registered a challenger
+- [x] Lineage visible in ML Metadata: run 2's graph (8 artifacts, 8 executions, 20 events); both runs in
+  Experiments `sentinel-ml`
 
 ## Result
-Written at /finish-phase.
+Phase 4 finished on 2026-12-23 (EST). Numbers in `docs/ml/models.md`; data in `docs/ml/data.md`.
+
+- **Data**: one BigQuery dataset holds 18,199 service-minutes, 71 labelled fault runs in 6 categories, 70
+  incidents, the demo's logs and LogHub's HDFS benchmark. One Dataproc Serverless batch mined 46 HDFS templates
+  (all 575,061 blocks, LogHub's anomaly count exactly) and 356 demo templates.
+- **Detector**: the LSTM autoencoder found 67 of 71 fault runs, median 0.9 minutes, with no false alarm on the
+  182 held-out normal minutes; the old thresholds found 63, with 7.91 false alarms per service-day. The evidence
+  rule finds the faults; the LSTM's score is what removes the false alarm. Small samples, stated as such.
+- **Incident type**: run accuracy 0.943 against 0.249 for the majority class. **Time to recover**: not better than
+  the median yet (7 incidents).
+- **Pipeline**: two Vertex AI runs. Run 1 made the LSTM set the first `champion` against the thresholds; run 2
+  retrained on the live-check data and registered version 2 as `challenger`, waiting for its shadow record.
+- **Live check** (GKE, the champion in the Watcher): all six scenario faults detected (10 s to 252 s); 5 of 6
+  resolved. What the live check found:
+  - the Spot node was preempted mid-run: every pod down for 5 minutes, barely visible in the metrics. Real
+    incidents for every service, which then blocked the next scenarios; the scenarios were rerun, and the
+    preemption is recorded as a disruption so its minutes are not labelled (`python -m faults disruption`);
+  - alarms that named nothing (a steady 2-spread memory offset over the LSTM's tight threshold): an alarm now
+    needs a metric past its normal range as well;
+  - back-to-back scenarios leave incidents open (a cascade, a cold start after the previous scenario's cleanup, a
+    reopened incident escalated to a human), and an open incident holds its service: the CPU scenario was
+    detected but queued behind one and not fixed in time. Lifecycle, not detection: a phase 5 eval concern;
+  - the Diagnostician still named the wrong root cause in 3 of 6 scenarios with the type prior attached.
+- **Cost**: two GKE windows, one Dataproc batch (~$0.08), two pipeline runs, four image builds: an estimated
+  $2–3, inside the $6 budget (billing lags a day).

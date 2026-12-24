@@ -23,7 +23,7 @@ SentinelAI is an autonomous DevOps incident response platform that **monitors**,
 
 Built on a **multi-agent architecture**: an Incident Commander runs every incident through one explicit LangGraph state machine, calling a narrow agent for each step (triage, diagnosis, planning, policy, execution, verification, write-up), and acts on live infrastructure only through **Model Context Protocol (MCP)** tool servers.
 
-> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Every incident runs through a checkpointed state machine with a deterministic Policy Guard, dry-runs, a Verifier that undoes fixes that did not work, and approvals in the console or Slack. Still to come: classical ML detection, real evals and a fine-tuned model. Anything not yet built is marked *planned* below.
+> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Every incident runs through a checkpointed state machine with a deterministic Policy Guard, dry-runs, a Verifier that undoes fixes that did not work, and approvals in the console or Slack. Phase 4 added classical ML: the Watcher now decides with a trained anomaly detector, Triage attaches an incident-type prior with SHAP explanations, and a Vertex AI pipeline retrains, gates and promotes the models. Still to come: real evals and a fine-tuned model. Anything not yet built is marked *planned* below.
 
 ---
 
@@ -100,17 +100,17 @@ per MCP server (`GET /api/tools/health`).
 
 ### Always-On Watcher Loop
 
-The Watcher runs as a **continuous background loop** (every 15 s by default). Each poll checks liveness from the Kubernetes API (a Deployment with no available replica is down at once) and the metrics of all services in five grouped PromQL queries. A signal that persists for consecutive polls starts an incident in the Commander, unless the service already has an open incident; a service whose telemetry goes missing while it has running pods opens an "observability degraded" incident instead of a guess.
+The Watcher runs as a **continuous background loop** (every 15 s by default). Each poll checks liveness from the Kubernetes API (a Deployment with no available replica is down at once) and scores every service's last minutes with the **champion ML detector** (an Isolation Forest or an LSTM autoencoder, below). A signal that persists for consecutive polls starts an incident in the Commander, unless the service already has an open incident; a service whose telemetry goes missing while it has running pods opens an "observability degraded" incident instead of a guess. Liveness and missing telemetry stay facts: no model decides them.
 
 ---
 
 ## MCP Tool Servers
 
-SentinelAI uses **4 MCP servers** exposing **18 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
+SentinelAI uses **4 MCP servers** exposing **19 tools** that the agents call over the [Model Context Protocol](https://modelcontextprotocol.io/) (each server runs as a stdio subprocess).
 
 | Server | Tools | Purpose |
 |--------|-------|---------|
-| **TelemetryMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `search_logs`, `get_recent_errors`, `get_service_graph` | Metrics (PromQL on Managed Service for Prometheus), logs (Cloud Logging) and the service graph from traces |
+| **TelemetryMCP** | `get_current_metrics`, `get_metric_history`, `detect_anomaly`, `classify_incident`, `search_logs`, `get_recent_errors`, `get_service_graph` | Metrics (PromQL on Managed Service for Prometheus), logs (Cloud Logging) and the service graph from traces |
 | **KubernetesMCP** | `get_workload_status`, `get_rollout_history`, `get_pod_logs`, `get_events`, `delete_pod`, `restart_workload`, `scale_workload`, `rollback_workload` | Reads and acts on the demo's Deployments through the Kubernetes API, as a ServiceAccount limited to the demo namespace ([RBAC](deploy/helm/sentinel/templates/rbac.yaml)) |
 | **AlertMCP** | `send_notification`, `create_incident_ticket`, `get_on_call_engineer` | Simulated alerting and tickets; Slack updates come from the Scribe |
 | **GitOpsMCP** | `open_rollback_pr` | Records each rollback as a pull request in the deployment repository ([ADR-0008](docs/adr/0008-rollback-prs-as-the-record.md)) |
@@ -138,15 +138,45 @@ The **Diagnostician** looks up past incidents like the current one in Sentinel's
 - 15 synthetic past incidents (`agents/past_incidents.json`, written for the demo) seed an empty memory on startup
 - Without embeddings (no project, budget spent) memories are still stored and search matches words
 
-## Training data (phase 4, in progress)
+## Classical ML
 
-Everything a GKE window produces lands in one BigQuery dataset that outlives the window
-([`docs/ml/data.md`](docs/ml/data.md)): every service's six health values per minute (the Watcher's own PromQL,
-exported by a CronJob every 15 minutes and on `down.sh`), the demo's container logs (a Cloud Logging sink),
-incidents with their timelines, and a journal of every fault injected and recovered. The journal's sessions
-label each minute as normal or as a fault's incident type; the December 2026 windows are backfilled (38 fault
-runs, ~13.7 cluster hours). ML detectors trained on it are *planned* (P4-T3 onward); today's Watcher uses
-thresholds.
+**Data** ([`docs/ml/data.md`](docs/ml/data.md)). Everything a GKE window produces lands in one BigQuery dataset
+that outlives the window: every service's six health values per minute (the Watcher's own PromQL), the demo's
+logs (a Cloud Logging sink), incidents with their timelines, and a journal of every fault injected and recovered,
+whose sessions label each minute. A PySpark job on **Dataproc Serverless** mines **Drain3** log templates from the
+demo's logs and from LogHub's HDFS benchmark (11 M lines) into feature tables.
+
+**Models** ([`docs/ml/models.md`](docs/ml/models.md), cards in [`docs/models/`](docs/models/)):
+
+| Model | What it does |
+| --- | --- |
+| Isolation Forest / LSTM autoencoder (scikit-learn, PyTorch) | The Watcher's anomaly detector; the pipeline picks one per run, compared with the old thresholds on held-out fault runs |
+| LightGBM classifier with SHAP | The kind of fault a root service's last minutes look like: a prior for Triage and the Diagnostician, never evidence |
+| LightGBM regression | Expected time to recover, next to the median's error |
+| k-means over log templates | Groups of log lines that say the same thing, on the console's Models page |
+
+The backend scores every model with numpy from plain arrays: no pickle, no ML library in the API image
+([ADR-0009](docs/adr/0009-ml-libraries-and-model-artifacts.md)).
+
+**Pipeline** (Vertex AI Pipelines): extract → data checks → train → Evidently drift → evaluate against the
+champion → register in the Model Registry → promote, only when the gates pass. Each run is in Vertex AI
+Experiments and its lineage in ML Metadata. A new model first runs as a **challenger in shadow**: scored on every
+Watcher poll beside the champion, recorded in BigQuery, never acting; it replaces the champion only with a clean
+record.
+
+**Results** (71 injected fault runs and 182 held-out normal minutes on one demo cluster; small samples):
+
+| | Fault runs detected | Median minutes to detect | False alarms per service-day |
+| --- | --- | --- | --- |
+| LSTM autoencoder (the champion) | 67 / 71 | 0.9 | 0 |
+| Isolation Forest | 47 / 71 | 1.2 | 0 |
+| Thresholds before phase 4 | 63 / 71 | 1.0 | 7.91 |
+
+An alarm needs the model's score **and** a metric past its normal range: that rule finds the faults, and the
+LSTM's score removes its one false alarm. Live on GKE with the champion in the Watcher, all six scenario faults
+were detected (10 s to 252 s). The incident-type prior is right on 94% of runs (25% for the majority class); the
+time-to-recover model is not better than the median yet (7 incidents). Details:
+[`docs/ml/models.md`](docs/ml/models.md#results).
 
 ---
 
@@ -210,6 +240,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Incident Detail** | Unified trace merging Watcher analysis, Diagnostician diagnosis, Strategist plans, and Executor results |
 | **Approvals** | Pending action queue with approve/reject controls and decision history |
 | **Fault dialog** | Inject and recover faults from the [fault catalog](faults/catalog.py) (Chaos Mesh, feature flags, a bad rollout) on the demo; development mode only |
+| **Models** | The trained models with their evaluation, and log template clusters with recent activity |
 | **Evaluations** | Agent performance metrics from the DeepEval pipeline |
 | **Safety** | Red-team test results and guardrail status |
 
@@ -223,11 +254,12 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Backend** | Python 3.11, uv, FastAPI, SQLAlchemy 2 (typed models), Alembic, PostgreSQL |
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
 | **Memory** | pgvector in Postgres, Vertex AI embeddings |
+| **Classical ML** | scikit-learn, PyTorch, LightGBM (numpy scoring and TreeSHAP in the backend), Drain3, Evidently, PySpark on Dataproc Serverless, BigQuery, Vertex AI Pipelines, Experiments and Model Registry |
 | **Protocols** | MCP (Model Context Protocol) |
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
 | **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
-| **Quality** | pytest (482 tests, 90% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Quality** | pytest (473 tests, 86% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
 | **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform; Helm and Argo CD; keyless CI (Workload Identity Federation); Identity-Aware Proxy for the console; kind and Docker Compose for local development |
 
 ---
@@ -326,12 +358,14 @@ Sentinel-AI/
 │   ├── dashboard_api.py     # Dashboard REST endpoints
 │   ├── approval.py          # Human-in-the-loop approval system
 │   ├── telemetry.py         # Google Cloud telemetry: PromQL on Managed Prometheus, Cloud Logging
+│   ├── detection.py         # The champion models (and the shadow challenger), scored for the Watcher and Triage
+│   ├── ml_api.py            # Models and log clusters for the console
 │   ├── faults_api.py        # Console fault injection (dev mode only)
 │   ├── models.py            # SQLAlchemy models
 │   └── alembic/             # Database migrations
 ├── frontend/                # Next.js 16 dashboard
 │   └── src/
-│       ├── app/             # Pages: dashboard, incidents, approvals, evaluations, safety
+│       ├── app/             # Pages: dashboard, incidents, approvals, models, evaluations, safety
 │       ├── components/      # UI: sidebar, terminal, fault injection dialog
 │       └── contexts/        # React contexts: pipeline, fault injection, terminals
 ├── mcp_servers/             # Model Context Protocol tool servers
@@ -343,7 +377,14 @@ Sentinel-AI/
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
 │   └── red_team/            # Adversarial safety testing
 ├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
-├── ml/                      # BigQuery export, fault-run collector and backfill (phase 4 data)
+├── ml/                      # Classical ML (phase 4)
+│   ├── runtime/             #   numpy scorers the backend loads (features, detectors, trees, incident models)
+│   ├── train/               #   Training: detectors, incident type and recovery, log clusters
+│   ├── spark/               #   PySpark + Drain3 job for Dataproc Serverless
+│   ├── pipeline/            #   Vertex AI pipeline (kfp, its own uv project)
+│   ├── steps.py             #   The pipeline's steps; promotion.py, registry.py, shadow.py, drift.py, cards.py
+│   ├── models/              #   The champion's files (fallback when the registry is not used)
+│   └── export.py, collect.py, dataset.py   # BigQuery export, fault-run collector, labelled dataset
 ├── deploy/                  # Sentinel's Helm chart, Argo CD, Postgres manifests, OTel Demo values, Chaos Mesh
 ├── infra/                   # Terraform: cost guard, window reaper, GKE environment; kind scripts
 ├── tests/                   # pytest: agents, backend, MCP servers, eval scenarios (real Postgres via Testcontainers)

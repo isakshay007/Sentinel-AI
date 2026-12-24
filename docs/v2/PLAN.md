@@ -94,12 +94,12 @@ Exit: each of the 16 situations in ARCHITECTURE.md has an automated end-to-end t
 ## Phase 4 — Data and classical ML (branch `v2/phase-4-ml`, 04-05 → 05-16)
 
 - [x] P4-T1 Cloud Logging sink → BigQuery; scheduled metrics export from Managed Prometheus → BigQuery
-- [ ] P4-T2 PySpark on Dataproc Serverless: LogHub + exported logs → Drain3 templates → feature tables
-- [ ] P4-T3 Anomaly detection: Isolation Forest baseline, then PyTorch LSTM autoencoder; replaces threshold `detect_anomaly`
-- [ ] P4-T4 LightGBM incident-type classifier (Triage prior) and time-to-recover regression, with SHAP
-- [ ] P4-T5 k-means log template clustering, shown in the console
-- [ ] P4-T6 Agent Platform Pipeline: data checks → train → evaluate → register → gated promotion; Experiments
-- [ ] P4-T7 Challenger detector runs in shadow in the Watcher; Evidently drift job; model cards
+- [x] P4-T2 PySpark on Dataproc Serverless: LogHub + exported logs → Drain3 templates → feature tables
+- [x] P4-T3 Anomaly detection: Isolation Forest baseline, then PyTorch LSTM autoencoder; replaces threshold `detect_anomaly`
+- [x] P4-T4 LightGBM incident-type classifier (Triage prior) and time-to-recover regression, with SHAP
+- [x] P4-T5 k-means log template clustering, shown in the console
+- [x] P4-T6 Agent Platform Pipeline: data checks → train → evaluate → register → gated promotion; Experiments
+- [x] P4-T7 Challenger detector runs in shadow in the Watcher; Evidently drift job; model cards
 
 Exit: the Watcher runs only on ML detectors; retraining is one pipeline run; lineage visible in ML Metadata.
 

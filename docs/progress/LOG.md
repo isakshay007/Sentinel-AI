@@ -2,6 +2,59 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-23 — Phase 4 finished: live check and second pipeline run
+- Done: live check on GKE with the registry's champion in the Watcher; a Spot preemption mid-run (every pod down
+  5 minutes) recorded as a disruption so its minutes and the run it cut short are left out of the labels
+  (`python -m faults disruption`); GKE window closed; Spark batch; pipeline run 2 (version 2 → `challenger`);
+  drift now compares the minutes no recorded fault touched; `ml/models/` and `docs/models/` cards; phase 4 Result.
+- Verified: all six live faults detected (10 s to 252 s), 5 of 6 resolved; full suite 473 passed, 86% coverage;
+  ruff, mypy, helm lint, terraform validate, pipeline compile, frontend tsc, eslint and build; nothing billable
+  left after `down.sh`.
+- Next: phase 5 (real evals), after the owner's go-ahead.
+
+## 2026-12-23 — P4-T7 Challenger in shadow, drift, model cards
+- Done: `ml/shadow.py` (challenger scored beside the champion, one BigQuery row per service-minute, never acts),
+  rollout stages in `ml/steps.py`, `ml/drift.py` (Evidently on features and score), `ml/cards.py`.
+- Verified: tests for the shadow record, stages and drift; cards generated for the committed set.
+- Next: P4-T6's second run.
+
+## 2026-12-23 — P4-T6 Training pipeline on Vertex AI
+- Done: `ml/pipeline/` (kfp, its own uv project), steps extract → check → train → drift → evaluate → register →
+  promote, gates in `ml/promotion.py`, registry client over REST, startup loading of the champion, the `ml` image
+  on Cloud Build; Vertex AI's service agent reads the image repository (Terraform).
+- Verified: run 1 promoted the first champion against the thresholds; run 2 registered a challenger; Experiments
+  and ML Metadata lineage; registry fixes tested against a stricter fake.
+- Next: P4-T7.
+
+## 2026-12-23 — P4-T5 Log clusters on the console
+- Done: TF-IDF + k-means over Drain3 templates (`ml/train/clusters.py`), `GET /api/ml/models` and
+  `/api/ml/log-clusters`, the console's Models page.
+- Verified: 345 templates in 12 clusters from the data window; tests; Node 20 build and lint.
+- Next: P4-T6.
+
+## 2026-12-23 — P4-T4 Incident type and time to recover
+- Done: LightGBM classifier and regression scored from their JSON dump with numpy trees and TreeSHAP
+  (`ml/runtime/gbdt.py`), `classify_incident` tool, Triage's type prior shown to the Diagnostician as a prior.
+- Verified: numpy equals LightGBM's predict and pred_contrib; run accuracy 0.943 vs 0.249 majority; recovery MAE
+  75 s vs 69 s for the median (7 incidents, not better yet).
+- Next: P4-T5.
+
+## 2026-12-23 — P4-T3 ML detectors in the Watcher
+- Done: features, numpy Isolation Forest and LSTM autoencoder, labels and 3-way split, evaluation as the Watcher
+  runs it, `backend/detection.py`; Watcher, Triage's noise check and `detect_anomaly` use the champion;
+  `check_anomalies` deleted. Fixes from the first real data: no re-standardizing, 10 settling minutes,
+  episode-start false alarms, and an alarm needs a metric past its normal range.
+- Verified: numpy scorers equal scikit-learn and PyTorch; LSTM 0.944 detection, 0 false alarms vs thresholds
+  0.887 and 7.91 per service-day; the evidence rule finds the faults, the score removes its false alarm.
+- Next: P4-T4.
+
+## 2026-12-23 — P4-T2 Spark log templates
+- Done: `ml/logs.py` (Drain3 with masks), `ml/spark/` (per-partition mining merged on the driver, BigQuery and
+  Parquet outputs), `submit.sh` for Dataproc Serverless; ADR-0009 for the ML libraries.
+- Verified: grouping accuracy 1.0 on HDFS_2k; one batch: 11.18 M HDFS lines into 46 templates and every block,
+  286 K demo lines into 356 templates.
+- Next: P4-T3.
+
 ## 2026-12-23 — P4-T1 Data into BigQuery
 - Done: dataset `sentinel_ml` (metrics per service and minute, fault journal with sessions, incidents and events,
   demo logs through a sink); `ml/export.py` (CronJob every 15 min, last run in `down.sh`), `faults/journal.py`

@@ -26,12 +26,12 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | | Gemini Flash; Claude via Model Garden (off) | Fallback model, same billing and auth; Claude only if enabled (ADR-0007) | Multi-model design |
 | Classical ML | scikit-learn | Isolation Forest baseline, k-means log clustering | Clustering, baselines |
 | | PyTorch | LSTM autoencoder for multivariate anomaly detection | Deep learning |
-| | LightGBM + SHAP | Incident-type classifier and time-to-recover regression, with explanations | Classification, regression, explainability |
+| | LightGBM (+ TreeSHAP) | Incident-type classifier and time-to-recover regression, with explanations; the backend scores the trees and their SHAP values in numpy (ADR-0009) | Classification, regression, explainability |
 | | Drain3 | Log template mining before clustering | Feature engineering |
 | | Evidently | Drift reports on detector inputs and outputs | Drift monitoring |
 | Data platform | BigQuery | Warehouse for telemetry, incidents, eval results, training data | SQL, warehousing |
 | | Dataproc Serverless (PySpark) | Batch processing of LogHub and exported logs into training features | Spark, ETL |
-| ML platform | Agent Platform Pipelines, Experiments, Model Registry, custom training | Retraining pipeline with gates and lineage; GPU training jobs | MLOps, lineage |
+| ML platform | Agent Platform Pipelines (kfp), Experiments, Model Registry, custom training | Retraining pipeline with gates and lineage; GPU training jobs. kfp is its own small uv project (`ml/pipeline/`, ADR-0009) | MLOps, lineage |
 | Post-training | Hugging Face TRL + PEFT | SFT then GRPO on a small open model | Fine-tuning, RL |
 | | vLLM | Serves the fine-tuned model on one spot GPU in GKE | LLM inference |
 | Platform | GKE Standard, one zonal Spot node, short windows (ADR-0004) + kind locally | Runs everything: Sentinel, console, target system, vLLM; gVisor for the sandbox. kind runs the same manifests on the laptop (ADR-0003) | Kubernetes |

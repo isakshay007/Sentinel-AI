@@ -24,9 +24,10 @@ jobs:
         with:
           enable-cache: true
 
-      # Default groups only (dev): the eval group (deepeval) isn't needed to test the app.
+      # dev and ml (training code and its equivalence tests, ADR-0009; CPU-only torch on Linux). The eval group
+      # (deepeval) isn't needed to test the app.
       - name: Install
-        run: uv sync --frozen
+        run: uv sync --frozen --group ml
 
       - name: Ruff
         run: |

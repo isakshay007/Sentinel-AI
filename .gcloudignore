@@ -1,0 +1,5 @@
+# What `gcloud builds submit` uploads (infra/env/build_ml_image.sh): the same as a docker build context.
+.gcloudignore
+.git
+#!include:.gitignore
+#!include:.dockerignore

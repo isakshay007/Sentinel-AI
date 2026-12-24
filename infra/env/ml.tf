@@ -37,7 +37,7 @@ locals {
       clustering  = ["fault_id"]
       schema = [
         { name = "ts", type = "TIMESTAMP", mode = "REQUIRED", description = "" },
-        { name = "event", type = "STRING", mode = "REQUIRED", description = "inject, recover, session_start or session_end" },
+        { name = "event", type = "STRING", mode = "REQUIRED", description = "inject, recover, session_start, session_end, disruption_start or disruption_end" },
         { name = "fault_id", type = "STRING", mode = "NULLABLE", description = "" },
         { name = "target", type = "STRING", mode = "NULLABLE", description = "" },
         { name = "category", type = "STRING", mode = "NULLABLE", description = "Incident type the fault should produce" },
@@ -75,6 +75,22 @@ locals {
         { name = "event_type", type = "STRING", mode = "NULLABLE", description = "" },
         { name = "payload", type = "JSON", mode = "NULLABLE", description = "" },
         { name = "created_at", type = "TIMESTAMP", mode = "NULLABLE", description = "" },
+      ]
+    }
+    shadow = {
+      description = "The challenger detector's verdicts next to the champion's, one row per service-minute (ml/shadow.py)."
+      partition   = "ts"
+      clustering  = ["challenger_version"]
+      schema = [
+        { name = "ts", type = "TIMESTAMP", mode = "REQUIRED", description = "" },
+        { name = "service", type = "STRING", mode = "REQUIRED", description = "" },
+        { name = "champion_version", type = "STRING", mode = "NULLABLE", description = "" },
+        { name = "challenger_version", type = "STRING", mode = "REQUIRED", description = "" },
+        { name = "champion_score", type = "FLOAT", mode = "NULLABLE", description = "" },
+        { name = "champion_alarm", type = "BOOLEAN", mode = "NULLABLE", description = "" },
+        { name = "challenger_score", type = "FLOAT", mode = "NULLABLE", description = "" },
+        { name = "challenger_alarm", type = "BOOLEAN", mode = "NULLABLE", description = "" },
+        { name = "recorded_at", type = "TIMESTAMP", mode = "NULLABLE", description = "" },
       ]
     }
   }
@@ -156,4 +172,141 @@ resource "google_project_iam_member" "agents_bigquery_jobs" {
 
 output "ml_dataset" {
   value = "${var.project_id}.${google_bigquery_dataset.ml.dataset_id}"
+}
+
+# --- Spark on Dataproc Serverless (P4-T2) and, later, the training pipeline ------------------------------
+# One bucket for LogHub, job code, Spark outputs and pipeline artifacts (~1.5 GB, a few cents a month).
+
+resource "google_project_service" "dataproc" {
+  service            = "dataproc.googleapis.com"
+  disable_on_destroy = false
+}
+
+resource "google_storage_bucket" "ml" {
+  name                        = "${var.project_id}-ml"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+  versioning {
+    enabled = false
+  }
+  lifecycle_rule {
+    condition {
+      age            = 30
+      matches_prefix = ["tmp/", "dataproc-staging/"]
+    }
+    action {
+      type = "Delete"
+    }
+  }
+}
+
+# The identity of Spark batches (and of the pipeline, P4-T6): reads and writes the ML bucket and dataset only.
+resource "google_service_account" "ml" {
+  account_id   = "sentinel-ml"
+  display_name = "Sentinel ML jobs (Dataproc batches, training pipeline)"
+}
+
+resource "google_project_iam_member" "ml" {
+  for_each = toset([
+    "roles/dataproc.worker",          # run as a Dataproc Serverless batch
+    "roles/bigquery.jobUser",         # queries and loads
+    "roles/bigquery.readSessionUser", # the Spark BigQuery connector reads through the Storage Read API
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.ml.email}"
+}
+
+resource "google_bigquery_dataset_iam_member" "ml" {
+  dataset_id = google_bigquery_dataset.ml.dataset_id
+  role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:${google_service_account.ml.email}"
+}
+
+resource "google_storage_bucket_iam_member" "ml" {
+  bucket = google_storage_bucket.ml.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.ml.email}"
+}
+
+# The owner submits batches as this account.
+resource "google_service_account_iam_member" "ml_owner" {
+  count              = var.iap_user == "" ? 0 : 1
+  service_account_id = google_service_account.ml.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "user:${var.iap_user}"
+}
+
+# Dataproc Serverless workers talk to each other on any port inside the subnet (a documented requirement).
+resource "google_compute_firewall" "subnet_internal" {
+  name          = "sentinel-subnet-internal"
+  network       = google_compute_network.sentinel.name
+  direction     = "INGRESS"
+  source_ranges = [google_compute_subnetwork.sentinel.ip_cidr_range]
+  allow {
+    protocol = "tcp"
+  }
+  allow {
+    protocol = "udp"
+  }
+  allow {
+    protocol = "icmp"
+  }
+}
+
+output "ml_bucket" {
+  value = google_storage_bucket.ml.name
+}
+
+output "ml_service_account" {
+  value = google_service_account.ml.email
+}
+
+# --- Training pipeline (P4-T6): Vertex AI Pipelines, Model Registry, Experiments; the ml image built by Cloud Build.
+
+resource "google_project_service" "ml_pipeline" {
+  for_each           = toset(["aiplatform.googleapis.com", "cloudbuild.googleapis.com"])
+  service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_project_iam_member" "ml_pipeline" {
+  for_each = toset([
+    "roles/aiplatform.user",   # run pipeline steps, register model versions, log experiment runs
+    "roles/logging.logWriter", # Cloud Build and pipeline step logs
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.ml.email}"
+}
+
+# Cloud Build runs as sentinel-ml (infra/env/build_ml_image.sh) and pushes the ml image.
+resource "google_artifact_registry_repository_iam_member" "ml_images" {
+  location   = google_artifact_registry_repository.images.location
+  repository = google_artifact_registry_repository.images.name
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.ml.email}"
+}
+
+# Vertex AI pulls the ml image for each pipeline step as its custom-code service agent (created with the API).
+resource "google_artifact_registry_repository_iam_member" "vertex_pulls_ml_image" {
+  location   = google_artifact_registry_repository.images.location
+  repository = google_artifact_registry_repository.images.name
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform-cc.iam.gserviceaccount.com"
+}
+
+# The backend loads the registry's champion (and challenger, P4-T7): read the registry and the artifacts only.
+resource "google_project_iam_member" "agents_model_registry" {
+  project = var.project_id
+  role    = "roles/aiplatform.viewer"
+  member  = "serviceAccount:${google_service_account.agents.email}"
+}
+
+resource "google_storage_bucket_iam_member" "agents_models" {
+  bucket = google_storage_bucket.ml.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.agents.email}"
 }

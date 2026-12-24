@@ -61,6 +61,8 @@ export const api = {
       { method: "POST" },
     ),
   getWatcherStatus: () => fetchApi<WatcherStatus>("/api/watcher/status"),
+  getModels: () => fetchApi<ModelsResponse>("/api/ml/models"),
+  getLogClusters: () => fetchApi<LogClustersResponse>("/api/ml/log-clusters"),
 };
 
 // ─── Response Types ─────────────────────────────────────────
@@ -306,4 +308,44 @@ export interface IncidentEventsResponse {
     payload: Record<string, unknown>;
     created_at: string | null;
   }>;
+}
+
+// ─── Models and log clusters (phase 4) ──────────────────────
+
+export interface ModelSummary {
+  directory: string;
+  champion: boolean;
+  name?: string;
+  kind?: string;
+  version?: string;
+  trained_at?: string;
+  threshold?: number;
+  window?: number;
+  runs?: number;
+  classes?: string[];
+  k?: number;
+  templates?: number;
+  evaluation?: Record<string, unknown> | null;
+}
+
+export interface ModelsResponse {
+  champion: string | null;
+  models: ModelSummary[];
+}
+
+export interface LogCluster {
+  id: number;
+  top_terms: string[];
+  templates: number;
+  lines: number;
+  examples: { template_id: string; template: string; lines: number }[];
+  by_service: Record<string, number>;
+  by_severity: Record<string, number>;
+  recent: [string, number][];
+}
+
+export interface LogClustersResponse {
+  available: boolean;
+  meta?: { k: number; templates: number; lines: number; version: string; trained_at: string; silhouette: Record<string, number> };
+  clusters: LogCluster[];
 }

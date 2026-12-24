@@ -61,11 +61,52 @@ def rows_from(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def incidents_from(path: Path) -> list[dict[str, Any]]:
+    """The incidents Sentinel opened in a live eval, as the incidents table holds them (P4-T4's time-to-recover
+    data): detected at start + detection time, resolved at start + total time when the run resolved."""
+    data = json.loads(path.read_text())
+    out = []
+    for run in data.get("scenarios", []):
+        if not run.get("started_at") or not run.get("incident_id") or _t(run["started_at"]) < FIRST:
+            continue
+        started = _t(run["started_at"])
+        detected = started + timedelta(seconds=float(run.get("detection_time_s") or 0))
+        resolved = run.get("final_status") == "resolved" and run.get("total_time_s")
+        out.append(
+            {
+                "id": run["incident_id"],
+                "service": run.get("target"),
+                "source": "backfill",
+                "title": f"live eval {run.get('scenario')}",
+                "severity": None,
+                "status": run.get("final_status"),
+                "detected_at": detected,
+                "resolved_at": started + timedelta(seconds=float(run["total_time_s"])) if resolved else None,
+                "root_cause": run.get("root_cause_found"),
+                "metadata": {
+                    "fault": run.get("fault"),
+                    "results": path.name,
+                    "detection_time_s": run.get("detection_time_s"),
+                },
+                "exported_at": datetime.now(UTC),
+            }
+        )
+    return out
+
+
 def rows(results: Path = RESULTS) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for path in sorted(results.glob("live_eval_*.json")):
         out += rows_from(path)
     return out
+
+
+async def _merge_incidents(incidents: list[dict[str, Any]]) -> int:
+    from ml import bq
+    from ml.export import INCIDENT_SCHEMA
+
+    async with bq.BigQuery() as client:
+        return await client.merge("incidents", incidents, INCIDENT_SCHEMA, keys=("id",), update=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,8 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     runs = sum(1 for r in found if r["event"] == "inject")
     sessions = sum(1 for r in found if r["event"] == "session_start")
     print(f"{sessions} sessions, {runs} fault runs")
+    incidents = [i for path in sorted(args.results.glob("live_eval_*.json")) for i in incidents_from(path)]
+    print(f"{len(incidents)} incidents, {sum(1 for i in incidents if i['resolved_at'])} resolved")
     if not args.dry_run:
         print(f"uploaded {asyncio.run(journal.upload(found))} records")
+        print(f"merged {asyncio.run(_merge_incidents(incidents))} incidents")
     return 0
 
 

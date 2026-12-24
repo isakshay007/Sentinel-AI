@@ -156,7 +156,7 @@ async def run_scenario_and_collect(service: str, scenario: str) -> dict:
     from agents.ports import production
     from agents.schemas import Signal
     from agents.watcher_loop import to_signal
-    from backend.telemetry import check_anomalies
+    from backend.detection import check as check_anomalies
 
     calls: list[dict] = []
     ports = production()

@@ -2,7 +2,9 @@
 
 Phase 4's models learn from these records: a minute inside a fault run is labelled with the fault's category,
 a minute inside a session but outside every run is normal, and minutes outside any session are not used (a fault
-injected by hand and never recorded would otherwise pass as normal).
+injected by hand and never recorded would otherwise pass as normal). A disruption nobody injected (a Spot node
+preempted, a cluster upgrade) is recorded too, after the fact, so its minutes and any fault run it cut short are
+left out instead of mislabelled.
 
 Each record goes to a local JSONL file and, when a project is configured, to BigQuery (``fault_events``). A
 failure to record never fails the fault itself: it is logged, and ``python -m faults sync`` uploads the local
@@ -26,7 +28,7 @@ from faults.catalog import Fault
 
 logger = logging.getLogger(__name__)
 
-Event = Literal["inject", "recover", "session_start", "session_end"]
+Event = Literal["inject", "recover", "session_start", "session_end", "disruption_start", "disruption_end"]
 LOCAL = Path(
     os.getenv("SENTINEL_FAULT_JOURNAL", Path(__file__).resolve().parent.parent / "data" / "fault_events.jsonl")
 )
@@ -94,8 +96,9 @@ async def record(
     session_id: str | None = None,
     note: str | None = None,
     path: Path | None = None,
+    ts: datetime | None = None,
 ) -> dict[str, Any]:
-    row = entry(event, fault, source, session_id, note)
+    row = entry(event, fault, source, session_id, note, ts)
     _append([row], path or LOCAL)
     try:
         await upload([row])
@@ -113,9 +116,10 @@ def record_now(
     session_id: str | None = None,
     note: str | None = None,
     path: Path | None = None,
+    ts: datetime | None = None,
 ) -> dict[str, Any]:
     """``record`` for code that is not async (the CLI, the live eval)."""
-    return asyncio.run(record(event, fault, source, session_id, note, path))
+    return asyncio.run(record(event, fault, source, session_id, note, path, ts))
 
 
 @asynccontextmanager

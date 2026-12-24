@@ -1,0 +1,40 @@
+{
+  "calibration_minutes": 237,
+  "evaluation": {
+    "by_category": {
+      "bad_deployment": "13/13",
+      "cpu_overload": "10/10",
+      "error_rate_spike": "4/4",
+      "latency_spike": "5/5",
+      "memory_leak": "9/11",
+      "service_down": "17/17"
+    },
+    "detected": 58,
+    "detection_rate": 0.967,
+    "false_alarm_episodes": 1,
+    "false_alarms_per_day": 8.42,
+    "median_delay_min": 0.7,
+    "model_only_detection_rate": 0.967,
+    "runs": 60,
+    "slow_to_clear": 5,
+    "test_normal_minutes": 171
+  },
+  "fault_runs": 60,
+  "features": [
+    "cpu_z",
+    "memory_z",
+    "latency_z",
+    "error_z",
+    "restarts",
+    "down"
+  ],
+  "kind": "lstm",
+  "name": "lstm",
+  "test_minutes": 171,
+  "threshold": 0.011720402866486073,
+  "train_minutes": 1100,
+  "train_windows": 780,
+  "trained_at": "2026-12-23T23:03:43+00:00",
+  "version": "20261223-2249",
+  "window": 10
+}

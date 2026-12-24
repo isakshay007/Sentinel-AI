@@ -78,26 +78,36 @@ async def test_get_current_metrics_reports_backend_error(health: dict[str, Any])
     assert out["error"] == "monitoring down" and "metrics" not in out
 
 
-@pytest.mark.parametrize(
-    ("factor", "anomalous", "severity"), [(0.5, False, "normal"), (1.0, True, "warning"), (1.2, True, "critical")]
-)
-async def test_detect_anomaly_threshold_bands(health: dict[str, Any], factor: float, anomalous: bool, severity: str):
-    threshold = telemetry.thresholds("cart")["cpu_percent"]
-    health["value"] = _health(cpu_percent=threshold * factor)
-    out = await call(ts.detect_anomaly, "cart", "cpu_percent")
-    assert (out["is_anomalous"], out["severity"]) == (anomalous, severity)
-    assert out["evidence"] == {"current_value": threshold * factor, "threshold": threshold}
+async def test_detect_anomaly_reports_what_the_champion_detector_sees(health, champion) -> None:
+    champion["rows"] = [{"service": "cart", "up": 1.0, "response_time_ms": 900.0, "memory_percent": 20.0}]
+    health["value"] = _health(response_time_ms=900.0)
+    out = await call(ts.detect_anomaly, "cart", "response_time_ms")
+    assert out["is_anomalous"] is True and out["severity"] == "warning"
+    assert out["evidence"]["current_value"] == 900.0 and out["evidence"]["threshold"] == pytest.approx(130.0)
+    assert out["evidence"]["detector"] == "tiny" and out["evidence"]["score"] > out["evidence"]["detector_threshold"]
+    calm = await call(ts.detect_anomaly, "cart", "memory_percent")  # the service is anomalous, this metric is not
+    assert calm["is_anomalous"] is False and calm["severity"] == "normal"
 
 
-async def test_detect_anomaly_treats_no_telemetry_and_errors_as_critical(health: dict[str, Any]) -> None:
+async def test_detect_anomaly_on_a_calm_service(health, champion) -> None:
+    champion["rows"] = [{"service": "cart", "up": 1.0, "response_time_ms": 100.0}]
+    out = await call(ts.detect_anomaly, "cart", "response_time_ms")
+    assert out["is_anomalous"] is False and out["evidence"]["score"] < out["evidence"]["detector_threshold"]
+
+
+async def test_detect_anomaly_treats_no_telemetry_and_errors_as_critical(health, champion) -> None:
     health["value"] = {"status": "unknown"}
     assert (await call(ts.detect_anomaly, "checkout", "cpu_percent"))["severity"] == "critical"
+    health["value"] = _health()
+    no_minutes = await call(ts.detect_anomaly, "checkout", "cpu_percent")
+    assert no_minutes["is_anomalous"] is True and "No recent minutes" in no_minutes["message"]
     health["error"] = TimeoutError("timed out")
     out = await call(ts.detect_anomaly, "checkout", "memory_percent")
     assert out["is_anomalous"] is True and "timed out" in out["message"]
 
 
-async def test_detect_anomaly_unknown_metric_is_never_anomalous(health: dict[str, Any]) -> None:
+async def test_detect_anomaly_unknown_metric_is_never_anomalous(health, champion) -> None:
+    champion["rows"] = [{"service": "checkout", "up": 1.0, "response_time_ms": 900.0}]
     out = await call(ts.detect_anomaly, "checkout", "not_a_metric")
     assert out["is_anomalous"] is False and out["evidence"]["threshold"] is None
 

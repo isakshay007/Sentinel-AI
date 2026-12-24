@@ -118,6 +118,20 @@ def quarantine(evidence: dict[str, Any], patterns: tuple[str, ...]) -> tuple[lis
     return clean, bad
 
 
+def type_prior(triage: TriageResult | None) -> dict[str, Any] | None:
+    """The classifier's probabilities in the Diagnostician's category names, with what it is (P4-T4)."""
+    prior = triage.type_prior if triage else None
+    if not prior:
+        return None
+    from ml.runtime.incidents import DIAGNOSIS_CATEGORY
+
+    return {
+        "probabilities": {DIAGNOSIS_CATEGORY.get(k, k): v for k, v in prior.get("probabilities", {}).items()},
+        "decided_by": prior.get("explanation"),
+        "note": f"a classifier trained on {prior.get('trained_on_runs', '?')} injected faults: a prior, not evidence",
+    }
+
+
 def brief(
     signal: Signal,
     triage: TriageResult | None,
@@ -149,6 +163,7 @@ def brief(
         "triage": {
             "affected": triage.affected if triage else [signal.service],
             "recent_change": triage.recent_change if triage else context.get("recent_change"),
+            "type_prior": type_prior(triage),
         },
         "workload": {"replicas": workload.get("replicas"), "pods": pods, "images": workload.get("images")},
         "rollout": {

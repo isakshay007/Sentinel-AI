@@ -5,6 +5,8 @@
 # Every window costs credit (ADR-0003). Close it with infra/env/down.sh as soon as you are done.
 #
 #   GCP_OWNER=<project owner's Google login> infra/env/up.sh
+#   TARGET_ONLY=1 GCP_OWNER=... infra/env/up.sh   # a data window (P4-T1): the demo and Chaos Mesh, no Sentinel,
+#                                                 # so injected faults run their full time (python -m ml.collect)
 set -euo pipefail
 : "${GCP_OWNER:?set GCP_OWNER to the Google login that owns the project}"
 PROJECT=${GCP_PROJECT:-sentinel-ai-v2}
@@ -31,6 +33,14 @@ tf_apply() {
 tf_apply -var slos=false
 
 gcloud container clusters get-credentials sentinel --zone "$ZONE"
+if [ "${TARGET_ONLY:-0}" = 1 ]; then
+  "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
+  "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
+  echo "Data window open since $(date -u +%FT%TZ): the demo and Chaos Mesh only, no Sentinel, no public address."
+  echo "Collect: uv run python -m ml.collect --context $CTX"
+  echo "Close it with: GCP_OWNER=$GCP_OWNER infra/env/down.sh"
+  exit 0
+fi
 kubectl --context "$CTX" create namespace sentinel --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
 gcloud secrets versions access latest --secret=db-password |
   kubectl --context "$CTX" -n sentinel create secret generic postgres --from-file=password=/dev/stdin \

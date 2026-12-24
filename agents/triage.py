@@ -1,9 +1,10 @@
-"""Triage: is the signal real, which service to fix first, how bad is it, who else is hurt. No model.
+"""Triage: is the signal real, which service to fix first, how bad is it, who else is hurt, what kind of fault
+it looks like. No language model.
 
 - **Maintenance.** A service inside a planned maintenance window (policy/policy.toml) is expected to misbehave:
   dismissed, labelled ``maintenance`` for the detector.
-- **Noise.** A metrics signal whose service is back under every threshold by the time Triage reads it again
-  was transient: dismissed, labelled ``false_positive``.
+- **Noise.** A metrics signal none of whose metrics the champion detector still sees as anomalous when Triage
+  asks again (telemetry server ``detect_anomaly``) was transient: dismissed, labelled ``false_positive``.
 - **Grouping.** The dependency graph comes from the traces (telemetry server ``get_service_graph``). Of the
   services anomalous together, the root is the one none of whose dependencies is also anomalous: the
   upstream cause that the others' symptoms come from. A signal whose service depends on the root of an
@@ -12,6 +13,9 @@
 - **Severity and blast radius.** Every service that calls the root, directly or not, is in the blast radius.
   Critical when the root is down, a user-facing service shows symptoms, or three or more services do; a
   signal with only warning-level anomalies is medium.
+- **Type prior.** The incident-type classifier (``classify_incident``, P4-T4) says what kind of fault the root's
+  last minutes look like, which features decided it and how long recovery usually takes. Attached for the
+  Diagnostician as a prior; it never decides anything here.
 """
 
 from __future__ import annotations
@@ -88,6 +92,31 @@ def _severity(signal: Signal, affected: list[str]) -> Severity:
     return signal.severity
 
 
+async def _subsided(ports: Ports, signal: Signal) -> bool:
+    """Every metric of the signal is no longer anomalous by the champion detector. A metric that cannot be read,
+    or a signal that names no metric, has not subsided."""
+    metrics = {str(a["metric"]) for a in signal.anomalies if a.get("metric")}
+    if not metrics or "up" in metrics:
+        return False
+    for metric in sorted(metrics):
+        out = await ports.tools.call("detect_anomaly", {"service": signal.service, "metric": metric})
+        if out.get("error") or out.get("is_anomalous") is not False:
+            return False
+    return True
+
+
+async def _type_prior(ports: Ports, service: str) -> dict[str, Any] | None:
+    """The classifier's view of the root, or None when it has no model, no minutes or fails."""
+    out = await ports.tools.call("classify_incident", {"service": service})
+    if out.get("error") or not out.get("available") or not out.get("probabilities"):
+        return None
+    return {
+        k: out[k]
+        for k in ("probabilities", "top", "explanation", "recovery", "model", "version", "trained_on_runs")
+        if k in out
+    }
+
+
 async def _healthy(ports: Ports, service: str) -> bool:
     """Confirmed healthy now. An open incident whose root has recovered (say, escalated and waiting for a person)
     is not the cause of a new symptom downstream; when its state cannot be read, assume it still is."""
@@ -114,17 +143,14 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
             affected=[service],
         )
 
-    if signal.source == "metrics":
-        now = await ports.tools.call("get_current_metrics", {"service": service})
-        current = {**(now.get("metrics") or {}), "up": now.get("up")}
-        if not now.get("error") and now.get("health_status") != "unknown" and not breaches(service, current):
-            return TriageResult(
-                real=False,
-                reason=f"transient: {service} was back under every threshold when triaged ({signal.summary})",
-                severity="low",
-                root_service=service,
-                affected=[service],
-            )
+    if signal.source == "metrics" and await _subsided(ports, signal):
+        return TriageResult(
+            real=False,
+            reason=f"transient: the detector no longer saw {service} as anomalous when triaged ({signal.summary})",
+            severity="low",
+            root_service=service,
+            affected=[service],
+        )
 
     graph, source = await _graph(ports)
     affected = [service, *[s for s in signal.related if s != service]]
@@ -145,14 +171,18 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
     radius = callers(graph, root)
     change = await _recent_change(ports, root) if signal.source != "missing_telemetry" else None
     severity = _severity(signal, affected)
+    prior = await _type_prior(ports, root) if signal.source != "missing_telemetry" else None
     why = f"root {root}" + (f" (upstream of {', '.join(s for s in affected if s != root)})" if root != service else "")
+    looks = f"; looks like {prior['top']} ({prior['probabilities'][prior['top']]:.0%})" if prior else ""
     return TriageResult(
         real=True,
         reason=f"{why}; graph from {source}; blast radius {len(radius)} service(s)"
-        + ("; rolled out recently" if change else ""),
+        + ("; rolled out recently" if change else "")
+        + looks,
         severity=severity,
         root_service=root,
         affected=sorted(set(affected)),
         blast_radius=sorted(radius),
         recent_change=change,
+        type_prior=prior,
     )

@@ -99,3 +99,49 @@ def test_windows_cover_their_services_and_time() -> None:
     assert p.maintenance_for("cart", now) is None
     assert p.maintenance_for("payment", now + timedelta(hours=1)) is None  # end is exclusive
     assert p.freeze_at(now) is not None and p.freeze_at(now).reason == "release"
+
+
+def slow(service: str = "cart") -> Signal:
+    return Signal(service=service, severity="high", anomalies=[{"metric": "response_time_ms", "severity": "warning"}])
+
+
+async def test_a_signal_the_detector_no_longer_sees_is_dismissed_as_transient() -> None:
+    tools = FakeTools({"get_current_metrics": BROKEN, "detect_anomaly": {"is_anomalous": False}})
+    result = await triage.triage(slow(), fake_ports(tools))
+    assert not result.real and "transient" in result.reason
+    assert tools.called("detect_anomaly")[0] == {"service": "cart", "metric": "response_time_ms"}
+
+
+@pytest.mark.parametrize("reply", [{"is_anomalous": True}, {"error": "timed out"}, {}])
+async def test_a_signal_still_anomalous_or_unreadable_is_real(reply) -> None:
+    tools = FakeTools({"get_current_metrics": BROKEN, "detect_anomaly": reply})
+    assert (await triage.triage(slow(), fake_ports(tools))).real
+
+
+async def test_the_type_prior_is_attached_for_the_diagnostician() -> None:
+    prior = {
+        "available": True,
+        "probabilities": {"latency_spike": 0.8, "service_down": 0.2},
+        "top": "latency_spike",
+        "explanation": [{"feature": "latency_z_max5", "shap": 2.1}],
+        "recovery": {"seconds": 180.0},
+        "trained_on_runs": 40,
+    }
+    tools = FakeTools(
+        {"get_current_metrics": BROKEN, "detect_anomaly": {"is_anomalous": True}, "classify_incident": prior}
+    )
+    result = await triage.triage(slow(), fake_ports(tools))
+    assert result.type_prior is not None and result.type_prior["top"] == "latency_spike"
+    assert "looks like latency_spike (80%)" in result.reason
+
+    from agents.diagnostician import type_prior
+
+    shown = type_prior(result)
+    assert (
+        shown is not None and shown["probabilities"]["latency_spike"] == 0.8 and "40 injected faults" in shown["note"]
+    )
+
+
+async def test_no_model_means_no_prior() -> None:
+    tools = FakeTools({"get_current_metrics": BROKEN, "classify_incident": {"available": False}})
+    assert (await triage.triage(slow(), fake_ports(tools))).type_prior is None

@@ -1,0 +1,178 @@
+{
+ "_default": {
+  "cpu_percent": [
+   2.556444844754158,
+   2.0
+  ],
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   36.9984375,
+   22.43174523925781
+  ],
+  "response_time_ms": [
+   9.0625,
+   10.0
+  ]
+ },
+ "ad": {
+  "memory_percent": [
+   63.005208333333336,
+   2.0
+  ],
+  "response_time_ms": [
+   5.0,
+   10.0
+  ]
+ },
+ "cart": {
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   39.84619140625,
+   2.0
+  ],
+  "response_time_ms": [
+   5.0,
+   10.0
+  ]
+ },
+ "checkout": {
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   22.900390625,
+   2.0
+  ],
+  "response_time_ms": [
+   48.529411764705884,
+   10.0
+  ]
+ },
+ "currency": {
+  "memory_percent": [
+   19.1015625,
+   2.0
+  ],
+  "response_time_ms": [
+   5.0,
+   10.0
+  ]
+ },
+ "email": {
+  "memory_percent": [
+   53.9609375,
+   2.0
+  ],
+  "response_time_ms": [
+   9.65909090909091,
+   10.0
+  ]
+ },
+ "frontend": {
+  "cpu_percent": [
+   2.556444844754158,
+   2.0
+  ],
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   40.060156250000006,
+   2.0
+  ],
+  "response_time_ms": [
+   34.83477618243245,
+   10.0
+  ]
+ },
+ "frontend-proxy": {
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   18.92361111111111,
+   2.0
+  ],
+  "response_time_ms": [
+   38.265625000000014,
+   10.0
+  ]
+ },
+ "payment": {
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   64.60100446428572,
+   2.736439453125
+  ],
+  "response_time_ms": [
+   5.0,
+   10.0
+  ]
+ },
+ "product-catalog": {
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   22.833251953125,
+   2.0
+  ],
+  "response_time_ms": [
+   18.777027027027017,
+   10.0
+  ]
+ },
+ "quote": {
+  "memory_percent": [
+   51.728515625,
+   2.0
+  ],
+  "response_time_ms": [
+   5.0,
+   10.0
+  ]
+ },
+ "recommendation": {
+  "error_rate": [
+   0.0,
+   0.01
+  ],
+  "memory_percent": [
+   40.72890625,
+   2.0
+  ],
+  "response_time_ms": [
+   9.6875,
+   10.0
+  ]
+ },
+ "shipping": {
+  "memory_percent": [
+   23.59375,
+   2.0
+  ],
+  "response_time_ms": [
+   5.0,
+   10.0
+  ]
+ },
+ "valkey-cart": {
+  "memory_percent": [
+   19.43359375,
+   2.0
+  ]
+ }
+}

@@ -10,6 +10,7 @@ EXPECTED = {
         "get_current_metrics",
         "get_metric_history",
         "detect_anomaly",
+        "classify_incident",
         "search_logs",
         "get_recent_errors",
         "get_service_graph",

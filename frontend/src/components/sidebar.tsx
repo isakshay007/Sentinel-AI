@@ -10,6 +10,7 @@ import {
   Shield,
   CheckSquare,
   ScrollText,
+  Brain,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,7 @@ const navItems = [
   { href: "/incidents", icon: AlertTriangle, label: "Incidents" },
   { href: "/evaluations", icon: FlaskConical, label: "Evaluations" },
   { href: "/safety", icon: Shield, label: "Safety" },
+  { href: "/models", icon: Brain, label: "Models" },
 ];
 
 export function Sidebar() {

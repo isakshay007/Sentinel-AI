@@ -1,0 +1,39 @@
+{
+  "calibration_minutes": 237,
+  "evaluation": {
+    "by_category": {
+      "bad_deployment": "0/13",
+      "cpu_overload": "7/10",
+      "error_rate_spike": "0/4",
+      "latency_spike": "0/5",
+      "memory_leak": "0/11",
+      "service_down": "16/17"
+    },
+    "detected": 23,
+    "detection_rate": 0.383,
+    "false_alarm_episodes": 0,
+    "false_alarms_per_day": 0.0,
+    "median_delay_min": 1.0,
+    "model_only_detection_rate": 0.117,
+    "runs": 60,
+    "slow_to_clear": 0,
+    "test_normal_minutes": 171
+  },
+  "fault_runs": 60,
+  "features": [
+    "cpu_z",
+    "memory_z",
+    "latency_z",
+    "error_z",
+    "restarts",
+    "down"
+  ],
+  "kind": "iforest",
+  "name": "iforest",
+  "test_minutes": 171,
+  "threshold": 0.8330653493742245,
+  "train_minutes": 1100,
+  "trained_at": "2026-12-23T23:03:43+00:00",
+  "version": "20261223-2249",
+  "window": 1
+}

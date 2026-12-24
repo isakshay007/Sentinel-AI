@@ -421,34 +421,6 @@ async def get_all_services_health() -> list[dict[str, Any]]:
     return result
 
 
-async def check_anomalies(service: str) -> dict[str, Any] | None:
-    """None when healthy; otherwise the breached metrics with a severity each."""
-    if service in SERVICES:
-        health = next(h for h in await get_all_services_health() if h["service"] == service)
-    else:
-        health = await get_service_health(service)
-    anomalies: list[dict[str, Any]] = []
-    if health["up"] == 0:
-        anomalies.append({"metric": "up", "value": 0, "threshold": 1, "severity": "critical"})
-    for metric, limit in thresholds(service).items():
-        value = float(health.get(metric, 0.0))
-        if value >= limit:
-            # Latency over the S2 threshold is always critical (users feel it first), and so is a restart.
-            critical = value >= limit * 1.2 or metric in ("response_time_ms", "restarts")
-            anomalies.append(
-                {
-                    "metric": metric,
-                    "value": value,
-                    "threshold": limit,
-                    "severity": "critical" if critical else "warning",
-                }
-            )
-    if not anomalies:
-        return None
-    worst = "critical" if any(a["severity"] == "critical" for a in anomalies) else "warning"
-    return {"service": service, "anomalies": anomalies, "worst_severity": worst, "detection_metrics": health}
-
-
 def summarize(series: list[tuple[float, float]]) -> dict[str, Any]:
     """Trend summary of a series: first vs last quarter, with min, max, average and latest."""
     empty = {"data_points": 0, "trend": "unknown", "values": [], "min": 0.0, "max": 0.0, "avg": 0.0}

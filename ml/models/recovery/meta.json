@@ -1,0 +1,52 @@
+{
+  "categories": [
+    "service_down",
+    "latency_spike",
+    "cpu_overload",
+    "memory_leak",
+    "error_rate_spike",
+    "bad_deployment"
+  ],
+  "evaluation": {
+    "by_category": {
+      "bad_deployment": 1,
+      "cpu_overload": 1,
+      "memory_leak": 1,
+      "service_down": 3
+    },
+    "mae_s": 64.5,
+    "median_baseline_mae_s": 64.5,
+    "median_s": 183.8,
+    "scenarios": 6
+  },
+  "features": [
+    "category_service_down",
+    "category_latency_spike",
+    "category_cpu_overload",
+    "category_memory_leak",
+    "category_error_rate_spike",
+    "category_bad_deployment",
+    "cpu_z_max5",
+    "memory_z_max5",
+    "latency_z_max5",
+    "error_z_max5",
+    "restarts_max5",
+    "down_max5"
+  ],
+  "kind": "recovery",
+  "name": "recovery",
+  "params": {
+    "deterministic": true,
+    "lambda_l2": 1.0,
+    "learning_rate": 0.1,
+    "min_data_in_leaf": 3,
+    "num_leaves": 4,
+    "num_threads": 1,
+    "objective": "regression_l1",
+    "seed": 0,
+    "verbose": -1
+  },
+  "rounds": 40,
+  "trained_at": "2026-12-23T23:04:00+00:00",
+  "version": "20261223-2249"
+}

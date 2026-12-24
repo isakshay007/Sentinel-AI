@@ -1,0 +1,120 @@
+{
+  "classes": [
+    "bad_deployment",
+    "cpu_overload",
+    "error_rate_spike",
+    "latency_spike",
+    "memory_leak",
+    "service_down"
+  ],
+  "evaluation": {
+    "confusion": {
+      "classes": [
+        "bad_deployment",
+        "cpu_overload",
+        "error_rate_spike",
+        "latency_spike",
+        "memory_leak",
+        "service_down"
+      ],
+      "matrix": [
+        [
+          88,
+          1,
+          2,
+          1,
+          1,
+          0
+        ],
+        [
+          2,
+          109,
+          1,
+          3,
+          2,
+          9
+        ],
+        [
+          12,
+          1,
+          30,
+          0,
+          1,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          52,
+          0,
+          1
+        ],
+        [
+          1,
+          5,
+          0,
+          0,
+          97,
+          10
+        ],
+        [
+          0,
+          13,
+          0,
+          0,
+          11,
+          103
+        ]
+      ]
+    },
+    "folds": 5,
+    "majority_class": "service_down",
+    "majority_minute_accuracy": 0.227,
+    "minute_accuracy": 0.855,
+    "minute_macro_f1": 0.854,
+    "minutes": 560,
+    "run_accuracy": 0.915,
+    "runs": 59,
+    "runs_by_class": {
+      "bad_deployment": 12,
+      "cpu_overload": 10,
+      "error_rate_spike": 4,
+      "latency_spike": 5,
+      "memory_leak": 11,
+      "service_down": 17
+    }
+  },
+  "features": [
+    "cpu_z_now",
+    "memory_z_now",
+    "latency_z_now",
+    "error_z_now",
+    "restarts_now",
+    "down_now",
+    "cpu_z_max5",
+    "memory_z_max5",
+    "latency_z_max5",
+    "error_z_max5",
+    "restarts_max5",
+    "down_max5"
+  ],
+  "kind": "incident_type",
+  "name": "incident_type",
+  "params": {
+    "deterministic": true,
+    "feature_fraction": 0.9,
+    "lambda_l2": 1.0,
+    "learning_rate": 0.1,
+    "min_data_in_leaf": 5,
+    "num_leaves": 8,
+    "num_threads": 1,
+    "objective": "multiclass",
+    "seed": 0,
+    "verbose": -1
+  },
+  "rounds": 80,
+  "runs": 59,
+  "trained_at": "2026-12-23T23:04:00+00:00",
+  "version": "20261223-2249"
+}

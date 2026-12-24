@@ -78,3 +78,24 @@ def _no_real_fault_journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(journal, "LOCAL", tmp_path / "fault_events.jsonl")
     monkeypatch.setattr(bq, "configured", lambda: False)
+
+
+@pytest.fixture
+def champion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, list[dict]]]:
+    """A tiny champion detector (tests/tiny_detector.py) and the minutes it reads: append rows to
+    ``state["rows"]``. No scikit-learn, no trained model, no Prometheus."""
+    from backend import detection
+    from tests.tiny_detector import write_models
+
+    write_models(tmp_path / "models")
+    monkeypatch.setattr(detection, "MODEL_DIR", tmp_path / "models")
+    monkeypatch.setattr(detection, "CHALLENGER_DIR", None)
+    detection.reset()
+    state: dict[str, list[dict]] = {"rows": []}
+
+    async def metric_rows(start, end):
+        return list(state["rows"])
+
+    monkeypatch.setattr("ml.export.metric_rows", metric_rows)
+    yield state
+    detection.reset()

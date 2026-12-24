@@ -1,0 +1,15 @@
+# The pipeline's authoring tools in their own environment (ADR-0009): kfp pins kubernetes<31, which the main
+# project's Kubernetes client is past. Only compiling and submitting the pipeline needs kfp; its steps run
+# `python -m ml.steps` in the ml image, which has the main project and no kfp.
+#   uv run --project ml/pipeline python ml/pipeline/pipeline.py compile|run
+[project]
+name = "sentinel-ml-pipeline"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "kfp>=2.14,<3",
+    "google-cloud-aiplatform>=1.70",
+]
+
+[tool.uv]
+package = false

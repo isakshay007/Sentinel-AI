@@ -47,6 +47,12 @@ mlExport:
     requests: { cpu: 50m, memory: 256Mi }
     limits: { memory: 512Mi }
 
+# Which models the Watcher, Triage and the console use (P4-T6): "registry" downloads the Vertex AI Model Registry's
+# champion (and challenger, run in shadow) at startup into /tmp; "local" uses the copies in the image (ml/models/).
+# Either way the image's copies are the fallback when the registry cannot be reached.
+models:
+  source: registry
+
 # Extra settings, e.g. SENTINEL_LLM_BUDGET_DAY_USD (see .env.example).
 env: {}
 

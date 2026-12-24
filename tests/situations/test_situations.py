@@ -122,7 +122,7 @@ async def test_3_a_failed_dry_run_starts_nothing_and_escalates(commander: Comman
 async def test_4_transient_signal_is_dismissed_and_labelled_for_the_detector(
     commander: Commander, tools: FakeTools
 ) -> None:
-    tools.replies["get_current_metrics"] = metrics()  # already back to normal when triaged
+    tools.replies["detect_anomaly"] = {"is_anomalous": False, "severity": "normal"}  # the detector sees it calm
     iid = await commander.start(signal("cart", cpu_percent=92.0))
 
     assert statuses(iid) == ["detected", "triaged", "dismissed"]
@@ -477,7 +477,7 @@ def diagnosis_of(iid: str) -> dict[str, Any]:
 
 async def test_15_crash_after_the_action_resumes_without_repeating_it(open_commander: Any) -> None:
     tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}})
-    tools.replies["get_current_metrics"] = [BROKEN, Crash(), metrics()]  # triage reads it, then dies verifying
+    tools.replies["get_current_metrics"] = [Crash(), metrics()]  # dies verifying
     ports = fake_ports(tools)
     async with open_commander(ports) as c:
         with pytest.raises(Crash):
@@ -535,7 +535,7 @@ async def test_16_telemetry_down_after_the_fix_escalates_instead_of_guessing(
     commander: Commander, tools: FakeTools
 ) -> None:
     tools.replies["get_workload_status"] = {"replicas": {"desired": 2}}
-    tools.replies["get_current_metrics"] = [BROKEN, DEGRADED]  # triage reads it; the verifier cannot
+    tools.replies["get_current_metrics"] = DEGRADED  # the verifier cannot read it
     iid = await commander.start(signal("cart", restarts=4.0))
 
     inc = incident(iid)

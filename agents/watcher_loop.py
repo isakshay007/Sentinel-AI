@@ -24,9 +24,10 @@ from typing import Any
 from agents.commander import Commander
 from agents.schemas import Signal
 from backend.database import SessionLocal
+from backend.detection import check as check_anomalies  # the champion ML detector (P4-T3)
 from backend.incident_service import ACTIVE_STATES
 from backend.models import Incident
-from backend.telemetry import SERVICES, check_anomalies, get_all_services_health
+from backend.telemetry import SERVICES, get_all_services_health
 
 logger = logging.getLogger(__name__)
 

@@ -19,6 +19,7 @@ from backend.database import DATABASE_URL
 from backend.dev_api import router as dev_router
 from backend.faults_api import router as faults_router
 from backend.limiter import limiter
+from backend.ml_api import router as ml_router
 from backend.slack import router as slack_router
 
 # Configure logging (uvicorn will override handler; this sets levels)
@@ -90,7 +91,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         except Exception:
             log.exception("Incident Commander unavailable (database?); approvals and the watcher are off")
         install(commander)
-        watcher_task = sweeper = None
+        watcher_task = sweeper = shadow_task = None
+        from backend import detection
+
+        models = await detection.load_registry()
+        log.info("Models: %s", models)
         if commander is not None:
             resumed = await commander.recover()
             if resumed:
@@ -99,11 +104,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             spawn(_seed_memory())
             if os.getenv("WATCHER_ENABLED", "1") == "1":
                 watcher_task = spawn(_run_watcher_forever(commander))
+                if models.get("challenger_version"):
+                    shadow_task = spawn(detection.shadow_forever())
             else:
                 log.info("WatcherLoop disabled via WATCHER_ENABLED=0")
         yield
         await _stop(watcher_task)
         await _stop(sweeper)
+        await _stop(shadow_task)
         install(None)
 
 
@@ -140,6 +148,7 @@ app.add_middleware(
 app.include_router(approval_router)
 app.include_router(slack_router)
 app.include_router(dashboard_router)
+app.include_router(ml_router)
 
 # Dev router only when SENTINEL_DEV_MODE=1 (default: disabled for production)
 if os.getenv("SENTINEL_DEV_MODE", "0") == "1":

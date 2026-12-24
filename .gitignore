@@ -44,3 +44,6 @@ infra/**/tfplan
 
 # scripts/mcp_smoke.py output
 tests/results/
+
+# The compiled pipeline (ml/pipeline/pipeline.py compile writes it on every run)
+ml/pipeline/sentinel_training.json

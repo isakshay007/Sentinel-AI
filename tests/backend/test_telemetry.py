@@ -156,57 +156,6 @@ async def test_all_services_health_covers_every_service_in_order(api) -> None:
     assert [r["service"] for r in results] == tm.SERVICES
 
 
-async def test_check_anomalies_reports_down_service(api) -> None:
-    api.answers[UP] = labelled("k8s_deployment_name", payment=0, cart=1)
-    out = await tm.check_anomalies("payment")
-    assert out["worst_severity"] == "critical"
-    assert out["anomalies"][0]["metric"] == "up"
-    assert await tm.check_anomalies("cart") is None
-
-
-async def test_check_anomalies_none_when_healthy(api) -> None:
-    api.answers.update({UP: labelled("k8s_deployment_name", cart=1), CPU: labelled("container_name", cart=10)})
-    assert await tm.check_anomalies("cart") is None
-
-
-async def test_check_anomalies_grades_each_metric(api) -> None:
-    api.answers.update(
-        {
-            UP: labelled("k8s_deployment_name", recommendation=1),
-            CPU: labelled("container_name", recommendation=85),
-            MEM: labelled("container_name", recommendation=110),
-        }
-    )
-    out = await tm.check_anomalies("recommendation")
-    assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {
-        "cpu_percent": "warning",
-        "memory_percent": "critical",
-    }
-    assert out["worst_severity"] == "critical"
-
-
-async def test_check_anomalies_error_rate_and_latency(api) -> None:
-    api.answers.update(
-        {
-            UP: labelled("k8s_deployment_name", frontend=1),
-            ERR: labelled("job", frontend=0.11),
-            P95: labelled("job", frontend=510),
-        }
-    )
-    out = await tm.check_anomalies("frontend")
-    assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {
-        "error_rate": "warning",
-        "response_time_ms": "critical",
-    }
-
-
-async def test_check_anomalies_outside_the_watched_list_queries_that_service(api) -> None:
-    api.answers[UP] = vector(0)
-    out = await tm.check_anomalies("load-generator")
-    assert out["anomalies"][0]["metric"] == "up"
-    assert all('k8s_deployment_name="load-generator"' in q for q in queries_seen(api) if UP in q)
-
-
 async def test_all_services_health_is_six_grouped_queries_and_cached(api, monkeypatch) -> None:
     api.answers.update(
         {
@@ -435,19 +384,6 @@ async def test_an_expired_token_is_refreshed_once(monkeypatch) -> None:
     monkeypatch.setattr(tm, "credentials", lambda: creds)
     assert await tm.prom_query("up") == 3.0
     assert seen == ["Bearer old", "Bearer new"]
-
-
-async def test_a_container_restart_is_a_critical_anomaly(api) -> None:
-    """An OOM kill restarts in seconds, between memory samples; the restart count still shows it."""
-    api.answers.update(
-        {
-            UP: labelled("k8s_deployment_name", recommendation=1),
-            "container_restart_count": labelled("container_name", recommendation=0.9),
-        }
-    )
-    out = await tm.check_anomalies("recommendation")
-    assert out is not None
-    assert {a["metric"]: a["severity"] for a in out["anomalies"]} == {"restarts": "critical"}
 
 
 def test_restarts_are_counted_per_container_over_the_window() -> None:

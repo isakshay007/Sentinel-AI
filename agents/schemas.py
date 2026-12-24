@@ -36,6 +36,8 @@ class TriageResult(BaseModel):
     maintenance: bool = False
     recent_change: dict[str, Any] | None = None  # a rollout in the last minutes, if any
     parent_incident_id: str | None = None  # set when this alert joins an existing incident
+    # The incident-type classifier's prior (P4-T4): probabilities, top category, SHAP explanation, recovery
+    type_prior: dict[str, Any] | None = None
 
 
 class Hypothesis(BaseModel):

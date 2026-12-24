@@ -46,6 +46,7 @@ TOOLS: dict[str, Tool] = {
     "get_current_metrics": Tool(_TELEMETRY, SAFE),
     "get_metric_history": Tool(_TELEMETRY, SAFE),
     "detect_anomaly": Tool(_TELEMETRY, SAFE),
+    "classify_incident": Tool(_TELEMETRY, SAFE),
     "search_logs": Tool(_TELEMETRY, SAFE),
     "get_recent_errors": Tool(_TELEMETRY, SAFE),
     "get_service_graph": Tool(_TELEMETRY, SAFE),

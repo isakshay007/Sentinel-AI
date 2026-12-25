@@ -55,6 +55,8 @@ hand without recording it. The sessions come from:
 - `evaluation.live_eval` (`source = live_eval`, note `remediation on`): Sentinel fixes the fault during the
   run, so symptoms can end before the recover. Used to test.
 - `ml.backfill` (`source = backfill`): the December 2026 eval runs, rebuilt from `evaluation/results/`.
+- `evaluation.recorder` (`source = eval`, P5-T1) journals its faults outside any session on purpose: the evaluation's
+  scenarios must never train a model.
 - the console and `python -m faults inject|recover` record fault runs too (outside a session unless one is open).
 
 The categories (`faults/catalog.py`) are the incident types the classifier predicts: `service_down`,

@@ -373,6 +373,8 @@ Sentinel-AI/
 │   ├── k8s_server.py        #   Kubernetes reads and actions (namespaced ServiceAccount)
 │   └── alert_server.py      #   Notifications and incident tickets
 ├── evaluation/
+│   ├── scenarios.py         # 107 generated scenarios with ground truth (docs/evals/scenarios.md)
+│   ├── recorder.py          # Records a scenario once on GKE, to be replayed
 │   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
 │   └── red_team/            # Adversarial safety testing
@@ -412,6 +414,9 @@ uv run pytest --cov
 
 # Lint, format and types (also run by the pre-commit hook and CI)
 uv run pre-commit run --all-files
+
+# The generated evaluation scenarios, with their ground truth
+uv run python -m evaluation.scenarios
 
 # Live evaluation: injects each scenario's fault with your kube context, waits for detection,
 # diagnosis and resolution through the running backend, then recovers the fault

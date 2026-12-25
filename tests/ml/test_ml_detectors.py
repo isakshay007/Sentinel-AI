@@ -278,3 +278,16 @@ def test_an_alarm_needs_a_metric_past_its_normal_range_not_only_a_high_score() -
     assert moved.anomalous and [a["metric"] for a in det.anomalies(leak, moved)] == ["memory_percent"]
     x = det.windows([[offset], [leak]])
     assert det.alarms(x).tolist() == [False, True]  # what the evaluation counts is what the Watcher acts on
+
+
+def test_an_evaluation_recording_is_never_training_data_nor_normal() -> None:
+    """The recorder journals its faults outside any session (P5-T1)."""
+    rows = [row("cart", m) for m in range(0, 40)]
+    recording = {"fault_id": "delay-cart-300ms", "target": "cart", "category": "latency_spike", "source": "eval"}
+    evs = [
+        {"ts": T0 + timedelta(minutes=10), "event": "inject", **recording},
+        {"ts": T0 + timedelta(minutes=17), "event": "recover", **recording},
+    ]
+    ds = D.label(rows, evs)
+    assert ds.labelled() == []
+    assert sum(r["faulted"] for r in ds.rows) == 12  # 7 minutes and the lag: drift leaves them out

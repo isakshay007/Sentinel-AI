@@ -4,7 +4,7 @@ from collections.abc import Sequence
 import pytest
 
 from faults import catalog
-from faults.runner import Kubectl, active, inject, recover, set_flag_variant
+from faults.runner import Kubectl, RolloutUnfinished, active, inject, recover, set_flag_variant
 
 CONFIG = {
     "flags": {
@@ -95,7 +95,7 @@ def test_bad_deploy_sets_env_and_records_the_change() -> None:
     assert rec.calls[1][5:8] == [
         "annotate",
         "deployment/checkout",
-        "kubernetes.io/change-cause=sentinel-fault bad-deploy-checkout",
+        "kubernetes.io/change-cause=update checkout configuration",
     ]
     recover(catalog.get("bad-deploy-checkout"), kubectl(rec))
     assert ["set", "env", "deployment/checkout", "PAYMENT_ADDR=payment:8080"] in [c[5:] for c in rec.calls]
@@ -116,3 +116,79 @@ def test_active_lists_experiments_and_flags() -> None:
     config["flags"]["adHighCpu"]["defaultVariant"] = "on"
     rec = Recorder(config=config, chaos="podchaos.chaos-mesh.org/payment-down\n")
     assert active(kubectl(rec)) == ["payment-down", "flag adHighCpu=on"]
+
+
+GENERATED = {"kind": "NetworkChaos", "metadata": {"name": "delay-cart-300ms"}}
+
+
+def test_a_generated_manifest_goes_through_stdin() -> None:
+    seen: list[tuple[list[str], str | None]] = []
+    kube = Kubectl("ctx", run=lambda args, stdin: seen.append((list(args)[5:], stdin)) or "")
+    fault = catalog.Fault("delay-cart-300ms", "chaos", "cart", (), "", "latency_spike", generated=GENERATED)
+    inject(fault, kube)
+    recover(fault, kube)
+    assert seen[0] == (["apply", "-f", "-"], json.dumps(GENERATED))
+    assert seen[1] == (["delete", "-f", "-", "--ignore-not-found", "--timeout=120s"], json.dumps(GENERATED))
+
+
+def test_a_memory_limit_rollout_changes_only_the_service_container() -> None:
+    rec = Recorder()
+    fault = catalog.Fault(
+        "bad-memory-cart", "rollout", "cart", (), "", "bad_deployment", bad_memory="30Mi", good_memory=("160Mi", "96Mi")
+    )
+    inject(fault, kubectl(rec))
+    recover(fault, kubectl(rec))
+    changes = [c[5:] for c in rec.calls if "set" in c]
+    base = ["set", "resources", "deployment/cart", "-c", "cart"]
+    assert changes == [
+        [*base, "--limits=memory=30Mi", "--requests=memory=30Mi"],
+        [*base, "--limits=memory=160Mi", "--requests=memory=96Mi"],
+    ]
+
+
+def test_an_empty_good_value_removes_the_variable() -> None:
+    rec = Recorder()
+    fault = catalog.Fault("x", "rollout", "ad", (), "", "bad_deployment", bad_env={"NOTE": "2"}, good_env={"NOTE": ""})
+    recover(fault, kubectl(rec))
+    assert rec.calls[0][5:] == ["set", "env", "deployment/ad", "NOTE-"]
+
+
+def test_a_bad_revision_that_never_gets_ready_is_injected_but_recovery_must_finish() -> None:
+    def run(args: Sequence[str], stdin: str | None) -> str:
+        if "status" in args:
+            raise RuntimeError("timed out waiting for the condition")
+        return ""
+
+    kube = Kubectl("ctx", run=run)
+    inject(catalog.get("bad-deploy-checkout"), kube)
+    with pytest.raises(RolloutUnfinished):
+        recover(catalog.get("bad-deploy-checkout"), kube)
+
+
+def test_in_the_cluster_kubectl_gets_no_context() -> None:
+    rec = Recorder()
+    Kubectl("", run=rec)("get", "pods")
+    assert rec.calls == [["kubectl", "-n", "otel-demo", "get", "pods"]]
+
+
+def test_an_unreachable_api_server_is_retried_and_a_refusal_is_not() -> None:
+    waits: list[float] = []
+    replies = iter(["Unable to connect to the server: net/http: TLS handshake timeout", "i/o timeout", None])
+
+    def flaky(args: Sequence[str], stdin: str | None) -> str:
+        if (error := next(replies)) is not None:
+            raise RuntimeError(error)
+        return "ok"
+
+    assert Kubectl("ctx", run=flaky, sleep=waits.append)("get", "pods") == "ok"
+    assert waits == [2.0, 5.0]
+
+    calls: list[Sequence[str]] = []
+
+    def forbidden(args: Sequence[str], stdin: str | None) -> str:
+        calls.append(args)
+        raise RuntimeError("pods is forbidden")
+
+    with pytest.raises(RuntimeError, match="forbidden"):
+        Kubectl("ctx", run=forbidden, sleep=waits.append)("get", "pods")
+    assert len(calls) == 1

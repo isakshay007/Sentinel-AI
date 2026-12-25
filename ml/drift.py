@@ -76,7 +76,9 @@ def split_recent(ds: D.Dataset, hours: int) -> tuple[list[dict[str, Any]], list[
         return [], []
     last = max(r["ts"] for r in ds.rows)
     current = [
-        r for r in ds.rows if r["ts"] > last - timedelta(hours=hours) and (r["label"] is None or r["label"] == "normal")
+        r
+        for r in ds.rows
+        if r["ts"] > last - timedelta(hours=hours) and not r["faulted"] and r["label"] in (None, "normal")
     ]
     return D.split(ds.rows).train, current
 

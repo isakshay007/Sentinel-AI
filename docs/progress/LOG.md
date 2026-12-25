@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-25 — P5-T1: scenario generator and recorder
+- Done: `evaluation/scenarios.py` (107 scenarios, ground truth, fixed dev and test split) and `evaluation/recorder.py`
+  (records each once on GKE; resumes; repeats a run a disruption touched), with its Job, image and Google identity;
+  the live eval waits for every incident that is not over. `docs/evals/scenarios.md`.
+- Verified: 506 tests pass, 2 skipped (LightGBM needs libomp, missing on the laptop; CI runs them); on kind, all chaos manifests are accepted, every chaos and rollout kind injects and
+  recovers, and the recorder runs end to end with the Job's rights. Nothing ran on GKE yet.
+- Found: a bad rollout's change cause named the fault to the agents (fixed); the Diagnostician reads
+  `last_terminated_reason` but the tool sends `last_termination_reason`, so it never sees `OOMKilled` (to be fixed
+  and measured in P5-T3).
+- Next: P5-T2 metrics.
+
 ## 2026-12-25 — Phase 5 started
 - Done: branch `v2/phase-5-evals`; `docs/v2/phases/phase-5.md` (generated scenarios, metrics in code with intervals,
   two baselines, an independent judge checked against the owner's labels, red team on the real agents, CI gate);

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 NAMESPACE = "otel-demo"
 CHAOS_DIR = Path(__file__).resolve().parent.parent / "deploy" / "chaos"
@@ -36,7 +36,10 @@ class Fault:
     flag: str | None = None  # flag: flagd flag name
     variant: str | None = None  # flag: variant to switch on
     bad_env: dict[str, str] = field(default_factory=dict)  # rollout: env that breaks the service
-    good_env: dict[str, str] = field(default_factory=dict)  # rollout: env that restores it
+    good_env: dict[str, str] = field(default_factory=dict)  # rollout: env that restores it ("" removes it)
+    generated: dict[str, Any] = field(default_factory=dict)  # chaos: the manifest itself (evaluation/scenarios.py)
+    bad_memory: str | None = None  # rollout: a memory limit the service cannot live with
+    good_memory: tuple[str, str] | None = None  # rollout: the (limit, request) that restores it
 
     @property
     def manifest_path(self) -> Path:

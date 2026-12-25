@@ -1,0 +1,77 @@
+# The scenario recorder (evaluation/recorder.py, P5-T1) as a Job, so a sleeping laptop does not stop it. Runs in a
+# target-only window (no Sentinel). infra/env/record.sh fills in ${IMAGE}, ${PROJECT} and ${UNTIL}.
+# It injects faults, so it has its own identity: far more rights in the demo's namespace than Sentinel ever gets.
+apiVersion: v1
+kind: Namespace
+metadata: { name: sentinel-eval }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recorder
+  namespace: sentinel-eval
+  annotations:
+    iam.gke.io/gcp-service-account: sentinel-recorder@${PROJECT}.iam.gserviceaccount.com
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: recorder, namespace: otel-demo }
+rules:
+  - { apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "watch", "patch"] }
+  - { apiGroups: ["apps"], resources: ["replicasets"], verbs: ["get", "list", "watch"] }
+  - { apiGroups: [""], resources: ["pods"], verbs: ["get", "list", "watch", "patch"] } # patch: the flagd annotation
+  - { apiGroups: [""], resources: ["pods/log", "events"], verbs: ["get", "list", "watch"] }
+  - { apiGroups: [""], resources: ["configmaps"], resourceNames: ["flagd-config"], verbs: ["get", "patch"] }
+  - { apiGroups: [""], resources: ["services/proxy"], resourceNames: ["flagd:ofrep"], verbs: ["create"] }
+  - apiGroups: ["chaos-mesh.org"]
+    resources: ["podchaos", "networkchaos", "stresschaos"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: recorder, namespace: otel-demo }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: recorder }
+subjects: [{ kind: ServiceAccount, name: recorder, namespace: sentinel-eval }]
+---
+# Node identities, to notice a preemption
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: recorder-nodes }
+rules: [{ apiGroups: [""], resources: ["nodes"], verbs: ["get", "list"] }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: recorder-nodes }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: recorder-nodes }
+subjects: [{ kind: ServiceAccount, name: recorder, namespace: sentinel-eval }]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: recorder, namespace: sentinel-eval }
+spec:
+  backoffLimit: 20 # a preempted node kills the pod; the next one goes on with what is missing
+  activeDeadlineSeconds: 36000 # the window reaper's 10 hours
+  template:
+    metadata: { labels: { app: recorder } }
+    spec:
+      restartPolicy: Never
+      serviceAccountName: recorder
+      terminationGracePeriodSeconds: 240 # time to recover the fault in progress
+      nodeSelector: { cloud.google.com/gke-spot: "true" }
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: recorder
+          image: ${IMAGE}
+          command: [python, -m, evaluation.recorder]
+          args: [--until, "${UNTIL}", --dir, /tmp/recordings, --out, "gs://${PROJECT}-ml/eval/recordings/v1/"]
+          env:
+            - { name: SENTINEL_GCP_PROJECT, value: "${PROJECT}" }
+            - { name: SENTINEL_FAULT_JOURNAL, value: /tmp/fault_events.jsonl }
+            - { name: HOME, value: /tmp }
+            - { name: PYTHONUNBUFFERED, value: "1" }
+          resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 768Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 1Gi } }

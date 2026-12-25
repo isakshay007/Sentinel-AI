@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import time
@@ -15,6 +16,17 @@ FLAGD_CONFIGMAP = "flagd-config"
 FLAGD_FILE = "demo.flagd.json"
 FLAGD_OFREP = "/api/v1/namespaces/{ns}/services/flagd:ofrep/proxy/ofrep/v1/evaluate/flags/{flag}"
 FLAG_TIMEOUT_S = 180
+# The API server could not be reached, so nothing is known to have happened. Every command here can run twice.
+UNREACHABLE = (
+    "Unable to connect to the server",
+    "TLS handshake timeout",
+    "connection refused",
+    "connection reset",
+    "i/o timeout",
+    "bad record MAC",
+    "unexpected EOF",
+)
+RETRY_S = (2.0, 5.0, 15.0)
 
 
 def _subprocess_run(args: Sequence[str], stdin: str | None) -> str:
@@ -27,33 +39,51 @@ def _subprocess_run(args: Sequence[str], stdin: str | None) -> str:
 
 
 class Kubectl:
+    """``context`` empty: inside the cluster, kubectl uses the pod's ServiceAccount (the recorder's Job)."""
+
     def __init__(self, context: str, run: Run = _subprocess_run, sleep: Callable[[float], None] = time.sleep) -> None:
         self.context = context
         self._run = run
         self.sleep = sleep
 
     def __call__(self, *args: str, stdin: str | None = None) -> str:
-        return self._run(["kubectl", "--context", self.context, "-n", NAMESPACE, *args], stdin)
+        context = ["--context", self.context] if self.context else []
+        argv = ["kubectl", *context, "-n", NAMESPACE, *args]
+        for delay in RETRY_S:
+            try:
+                return self._run(argv, stdin)
+            except RuntimeError as exc:
+                if not any(sign in str(exc) for sign in UNREACHABLE):
+                    raise
+            self.sleep(delay)
+        return self._run(argv, stdin)
 
 
 def inject(fault: Fault, kubectl: Kubectl) -> None:
     if fault.mechanism == "chaos":
-        kubectl("apply", "-f", str(fault.manifest_path))
+        if fault.generated:
+            kubectl("apply", "-f", "-", stdin=json.dumps(fault.generated))
+        else:
+            kubectl("apply", "-f", str(fault.manifest_path))
     elif fault.mechanism == "flag":
         _set_flag(kubectl, _require(fault.flag, fault), _require(fault.variant, fault))
     else:
-        _rollout_env(kubectl, fault.target, fault.bad_env, cause=f"sentinel-fault {fault.id}")
+        # A bad revision may never become ready; it is injected all the same
+        with contextlib.suppress(RolloutUnfinished):
+            _rollout(kubectl, fault, bad=True)
 
 
 def recover(fault: Fault, kubectl: Kubectl) -> None:
     if fault.mechanism == "chaos":
         # Bounded: Chaos Mesh holds the experiment (finalizer) until it has restored every pod it touched, and
         # waits forever if one was replaced meanwhile (e.g. Sentinel rolled the workload back)
-        kubectl("delete", "-f", str(fault.manifest_path), "--ignore-not-found", "--timeout=120s")
+        what = ("-f", "-") if fault.generated else ("-f", str(fault.manifest_path))
+        stdin = json.dumps(fault.generated) if fault.generated else None
+        kubectl("delete", *what, "--ignore-not-found", "--timeout=120s", stdin=stdin)
     elif fault.mechanism == "flag":
         _set_flag(kubectl, _require(fault.flag, fault), "off")
     else:
-        _rollout_env(kubectl, fault.target, fault.good_env, cause=f"recover {fault.id}")
+        _rollout(kubectl, fault, bad=False)
 
 
 def _require(value: str | None, fault: Fault) -> str:
@@ -100,13 +130,35 @@ def _wait_for_variant(kubectl: Kubectl, flag: str, variant: str) -> None:
     raise TimeoutError(f"flagd still serves {flag}={served!r} after {FLAG_TIMEOUT_S} s, wanted {variant!r}")
 
 
-def _rollout_env(kubectl: Kubectl, deployment: str, env: dict[str, str], cause: str) -> None:
-    if not env:
-        raise ValueError(f"no env change defined for {deployment}")
-    kubectl("set", "env", f"deployment/{deployment}", *[f"{k}={v}" for k, v in env.items()])
-    # Recorded on the Deployment so Triage can link an incident to the change (situation 3).
-    kubectl("annotate", f"deployment/{deployment}", f"kubernetes.io/change-cause={cause}", "--overwrite")
-    kubectl("rollout", "status", f"deployment/{deployment}", "--timeout=3m")
+class RolloutUnfinished(RuntimeError):
+    """The Deployment was changed, but the new revision is not available in time."""
+
+
+def _rollout(kubectl: Kubectl, fault: Fault, bad: bool) -> None:
+    deployment = f"deployment/{fault.target}"
+    env = fault.bad_env if bad else fault.good_env
+    if env:
+        kubectl("set", "env", deployment, *[f"{k}={v}" if v else f"{k}-" for k, v in env.items()])
+    elif fault.bad_memory and fault.good_memory:
+        limit, request = (fault.bad_memory, fault.bad_memory) if bad else fault.good_memory
+        # -c: only the service's own container, named like its Deployment; init containers keep theirs
+        kubectl(
+            "set",
+            "resources",
+            deployment,
+            "-c",
+            fault.target,
+            f"--limits=memory={limit}",
+            f"--requests=memory={request}",
+        )
+    else:
+        raise ValueError(f"no change defined for {fault.target}")
+    # What a real deploy would say: get_rollout_history shows it to the agents, so it must not name the fault.
+    kubectl("annotate", deployment, f"kubernetes.io/change-cause=update {fault.target} configuration", "--overwrite")
+    try:
+        kubectl("rollout", "status", deployment, f"--timeout={'1m' if bad else '3m'}")
+    except RuntimeError as exc:
+        raise RolloutUnfinished(str(exc)) from exc
 
 
 def active(kubectl: Kubectl) -> list[str]:
@@ -119,3 +171,11 @@ def active(kubectl: Kubectl) -> list[str]:
         if spec.get("defaultVariant") not in ("off", None):
             found.append(f"flag {name}={spec['defaultVariant']}")
     return found
+
+
+def clear(kubectl: Kubectl) -> None:
+    """Remove every experiment and switch every flag off, whoever left them (a recorder that was killed)."""
+    kubectl("delete", "podchaos,networkchaos,stresschaos", "--all", "--timeout=120s")
+    for item in active(kubectl):
+        if item.startswith("flag "):
+            _set_flag(kubectl, item.removeprefix("flag ").split("=", 1)[0], "off")

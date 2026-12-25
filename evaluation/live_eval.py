@@ -38,6 +38,7 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
+from backend.incident_service import ACTIVE_STATES
 from faults import catalog, journal, runner
 
 load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env")
@@ -427,20 +428,35 @@ def _after(incident: dict, moment: datetime) -> bool:
         return False
 
 
-def _not_quiet() -> list[str]:
-    """Services with an open incident or not reporting healthy."""
-    incidents = api_get("/api/incidents").get("incidents", [])
-    busy = {
-        inc.get("metadata", {}).get("service", "?")
-        for inc in incidents
-        if inc.get("status") in ("open", "investigating")
+def _close_leftovers(since: datetime) -> None:
+    """What the on-call engineer would do once the fault is gone: turn down plans still waiting for approval and
+    mark escalated incidents fixed. They never end by themselves, and an open incident hides the next fault. Only
+    incidents this run opened, and only once every service is healthy (else the Watcher reopens them)."""
+    services = api_get("/api/services/health").get("services", [])
+    if not services or any(s.get("status") in ("warning", "critical", "down") for s in services):
+        return
+    ours = {
+        inc["id"]: inc.get("status") for inc in api_get("/api/incidents").get("incidents", []) if _after(inc, since)
     }
+    for a in api_get("/api/approvals").get("approvals", []):
+        if a.get("incident_id") in ours and a.get("status") == "pending":
+            api_post(f"/api/reject/{a['id']}", {"decided_by": "live_eval", "reason": "The fault is already gone"})
+    for incident_id, status in ours.items():
+        if status == "escalated":
+            logger.info("Closing escalated incident %s: the fault is gone", incident_id[:12])
+            api_post(f"/api/incidents/{incident_id}/decide", {"action": "resolved", "decided_by": "live_eval"})
+
+
+def _not_quiet() -> list[str]:
+    """Services with an incident that is not over (escalated or waiting for approval included) or not healthy."""
+    incidents = api_get("/api/incidents").get("incidents", [])
+    busy = {inc.get("metadata", {}).get("service", "?") for inc in incidents if inc.get("status") in ACTIVE_STATES}
     services = api_get("/api/services/health").get("services", [])
     busy |= {s["name"] for s in services if s.get("status") in ("warning", "critical", "down")}
     return sorted(busy)
 
 
-def _wait_for_stabilisation(seconds: int, quiet_timeout: int = QUIET_TIMEOUT) -> bool:
+def _wait_for_stabilisation(seconds: int, quiet_timeout: int = QUIET_TIMEOUT, since: datetime | None = None) -> bool:
     """
     Wait for services to stabilise between scenarios: a fixed pause, then until no incident is open and every
     service reports healthy on two checks in a row. A fault's after-effects (a cart still failing after the
@@ -453,6 +469,8 @@ def _wait_for_stabilisation(seconds: int, quiet_timeout: int = QUIET_TIMEOUT) ->
     busy: list[str] = []
     while quiet_checks < 2 and time.time() < deadline:
         busy = _not_quiet()
+        if busy and since is not None:
+            _close_leftovers(since)
         quiet_checks = 0 if busy else quiet_checks + 1
         if busy:
             logger.info("Waiting for %s to recover", busy)
@@ -685,6 +703,7 @@ def main():
     # trains its detectors mostly on the collector's sessions (ml/collect.py) and tests on these.
     global SESSION_ID
     SESSION_ID = journal.record_now("session_start", source="live_eval", note="remediation on")["session_id"]
+    run_started = datetime.now(UTC).replace(tzinfo=None)  # the backend stores naive UTC
     all_results = []
     for i, scenario in enumerate(scenarios):
         logger.info("")
@@ -700,7 +719,7 @@ def main():
 
         # Stabilise between scenarios
         if i < len(scenarios) - 1:
-            _wait_for_stabilisation(STABILISE_WAIT)
+            _wait_for_stabilisation(STABILISE_WAIT, since=run_started)
 
     # -- Final cleanup - recover every fault this run touched -----------------
     logger.info("")

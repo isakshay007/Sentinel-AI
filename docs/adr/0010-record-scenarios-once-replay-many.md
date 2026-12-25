@@ -42,4 +42,5 @@ live. All systems see the same bytes, so a difference between them is theirs.
   The live subset measures the gap, and the report states it.
 - Recordings are fixtures: large ones stay in Cloud Storage, the CI subset is committed. A new tool, or a new
   argument that changes an answer, needs a new recording or a rule for deriving it.
-- Recordings never train the ML models: the journal marks them `source = eval` and the dataset leaves them out.
+- Recordings never train the ML models: the journal records their faults with
+  `source = eval` outside any labelled session, and the dataset uses only sessions.

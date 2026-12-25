@@ -1,0 +1,7 @@
+# The scenario recorder (evaluation/recorder.py, P5-T1): the backend image plus kubectl, which injects the faults.
+# Built by infra/env/record.sh on Cloud Build. Sentinel's own image never gets kubectl.
+ARG BACKEND
+FROM registry.k8s.io/kubectl:v1.34.2 AS kubectl
+FROM ${BACKEND}
+COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
+CMD ["python", "-m", "evaluation.recorder", "--help"]

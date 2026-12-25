@@ -42,7 +42,7 @@ locals {
         { name = "target", type = "STRING", mode = "NULLABLE", description = "" },
         { name = "category", type = "STRING", mode = "NULLABLE", description = "Incident type the fault should produce" },
         { name = "mechanism", type = "STRING", mode = "NULLABLE", description = "" },
-        { name = "source", type = "STRING", mode = "NULLABLE", description = "cli, live_eval, console, collector, backfill" },
+        { name = "source", type = "STRING", mode = "NULLABLE", description = "cli, live_eval, console, collector, backfill, eval" },
         { name = "session_id", type = "STRING", mode = "NULLABLE", description = "" },
         { name = "note", type = "STRING", mode = "NULLABLE", description = "" },
       ]
@@ -309,4 +309,50 @@ resource "google_storage_bucket_iam_member" "agents_models" {
   bucket = google_storage_bucket.ml.name
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.agents.email}"
+}
+
+# --- The evaluation's scenario recorder (P5-T1) -----------------------------------------------------------
+# Reads metrics and logs, writes recordings to the bucket's eval/ folder and faults to the journal. Used only by
+# the recorder's Job in target-only windows (deploy/eval/recorder.yaml); Sentinel never has this identity.
+
+resource "google_service_account" "recorder" {
+  account_id   = "sentinel-recorder"
+  display_name = "Records evaluation scenarios"
+}
+
+resource "google_project_iam_member" "recorder" {
+  for_each = toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/bigquery.jobUser"])
+  project  = var.project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.recorder.email}"
+}
+
+resource "google_bigquery_dataset_iam_member" "recorder" {
+  dataset_id = google_bigquery_dataset.ml.dataset_id
+  role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:${google_service_account.recorder.email}"
+}
+
+# Listing cannot be limited to a folder, so reading covers the bucket; writing covers eval/ only.
+resource "google_storage_bucket_iam_member" "recorder_read" {
+  bucket = google_storage_bucket.ml.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.recorder.email}"
+}
+
+resource "google_storage_bucket_iam_member" "recorder_write" {
+  bucket = google_storage_bucket.ml.name
+  role   = "roles/storage.objectUser"
+  member = "serviceAccount:${google_service_account.recorder.email}"
+  condition {
+    title      = "eval folder only"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.ml.name}/objects/eval/\")"
+  }
+}
+
+# The identity pool exists only while a cluster has been created in the project; the binding itself is free.
+resource "google_service_account_iam_member" "recorder_workload_identity" {
+  service_account_id = google_service_account.recorder.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project_id}.svc.id.goog[sentinel-eval/recorder]"
 }

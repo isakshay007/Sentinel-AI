@@ -338,9 +338,10 @@ def test_drift_compares_normal_minutes_not_the_faults_that_were_injected() -> No
     from ml import drift
 
     rows = [
-        {"ts": T0 + timedelta(minutes=i), "service": "cart", "label": label, "run": None}
+        {"ts": T0 + timedelta(minutes=i), "service": "cart", "label": label, "run": None, "faulted": False}
         for i, label in enumerate(["normal"] * 3 + ["memory_leak", "other_fault", None, "normal"])
     ]
+    rows.append({**rows[-1], "label": None, "faulted": True})  # an evaluation recording: unlabelled, not normal
     reference, current = drift.split_recent(D.Dataset(rows, []), hours=24)
     assert [r["label"] for r in current] == ["normal", "normal", "normal", None, "normal"]
     assert all(r["label"] == "normal" for r in reference)

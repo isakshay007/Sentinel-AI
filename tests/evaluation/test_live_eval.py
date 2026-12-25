@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from backend import telemetry
@@ -112,6 +114,46 @@ def test_the_next_fault_waits_until_incidents_close_and_services_are_healthy(mon
     monkeypatch.setattr(live_eval.time, "sleep", sleeps.append)
     assert live_eval._wait_for_stabilisation(45) is True
     assert sleeps == [45, 30, 30, 30]
+
+
+@pytest.mark.parametrize("status", ["escalated", "queued", "awaiting_approval", "verifying", "detected"])
+def test_every_incident_that_is_not_over_blocks_the_next_fault(monkeypatch, status: str) -> None:
+    """Phase 4: only the v1 states counted, so an escalated incident hid the next scenario's fault."""
+    replies = {
+        "/api/incidents": {"incidents": [{"id": "a", "status": status, "metadata": {"service": "cart"}}]},
+        "/api/services/health": {"services": [{"name": "cart", "status": "healthy"}]},
+    }
+    monkeypatch.setattr(live_eval, "api_get", replies.__getitem__)
+    assert live_eval._not_quiet() == ["cart"]
+
+
+def test_leftover_incidents_of_this_run_are_closed_once_services_are_healthy(monkeypatch) -> None:
+    since = datetime(2027, 1, 1, 12)
+    health = {"services": [{"name": "cart", "status": "warning"}]}
+    replies = {
+        "/api/services/health": health,
+        "/api/incidents": {
+            "incidents": [
+                {"id": "ours", "status": "escalated", "detected_at": "2027-01-01T12:05:00"},
+                {"id": "waiting", "status": "awaiting_approval", "detected_at": "2027-01-01T12:06:00"},
+                {"id": "older", "status": "escalated", "detected_at": "2027-01-01T11:00:00"},
+            ]
+        },
+        "/api/approvals": {
+            "approvals": [
+                {"id": "p1", "incident_id": "waiting", "status": "pending"},
+                {"id": "p2", "incident_id": "older", "status": "pending"},
+            ]
+        },
+    }
+    posts: list[str] = []
+    monkeypatch.setattr(live_eval, "api_get", replies.__getitem__)
+    monkeypatch.setattr(live_eval, "api_post", lambda path, body=None: posts.append(path) or {})
+    live_eval._close_leftovers(since)
+    assert posts == []  # still unwell: closing now would only reopen it
+    health["services"][0]["status"] = "healthy"
+    live_eval._close_leftovers(since)
+    assert posts == ["/api/reject/p1", "/api/incidents/ours/decide"]
 
 
 def test_actions_come_from_the_incidents_audit_log_oldest_first(monkeypatch) -> None:

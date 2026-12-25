@@ -157,6 +157,9 @@ def label(
         else:
             r["label"] = "normal"
         r["run"] = own.key if own else None
+        # By any recorded fault, whatever its session: the evaluation's recordings (P5-T1) are journalled without
+        # one, so their minutes are never training data, but they are not normal either (ml/drift.py)
+        r["faulted"] = any(run.covers(t) for run in (*runs, *spoiled))
         r["session"] = session
         out.append(r)
     out.sort(key=lambda r: (r["service"], r["ts"]))

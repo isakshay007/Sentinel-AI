@@ -71,8 +71,8 @@ before a window opens.
 ## Risks
 - **Tuning to the test.** The dev and test split is fixed before the first run; the test set is run for the report.
 - **Replay is not reality.** The live subset measures the gap; time to recover never comes from replay.
-- **Recording time.** About 11 minutes a scenario is about 20 cluster hours. The window reaper deletes a cluster after
-  10 hours, so three windows of about 7. If time or credit runs short, intensities are cut first, never services
+- **Recording time.** About 13 minutes a scenario is about 23 cluster hours. The window reaper deletes a cluster after
+  10 hours, so three windows of about 8. If time or credit runs short, intensities are cut first, never services
   or fault types.
 - **Few independent faults.** Services and intensities vary; the cluster and its load do not. Reported as such.
 - **Cost** (of $8): cluster about $3, agents and single agent about $3, judge at most $1.50. Prices are checked and

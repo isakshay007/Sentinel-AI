@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-25 — Phase 5 started
+- Done: branch `v2/phase-5-evals`; `docs/v2/phases/phase-5.md` (generated scenarios, metrics in code with intervals,
+  two baselines, an independent judge checked against the owner's labels, red team on the real agents, CI gate);
+  ADR-0010: record each scenario once on GKE, replay it for every system and run.
+- Found: the live eval waits on v1 statuses only, so open incidents leaked between scenarios in phase 4; the
+  red-team suite tests a prompt nothing uses; the dashboard shows a made-up eval score without results.
+- Next: P5-T1 scenario generator.
+
 ## 2026-12-23 — Phase 4 finished: live check and second pipeline run
 - Done: live check on GKE with the registry's champion in the Watcher; a Spot preemption mid-run (every pod down
   5 minutes) recorded as a disruption so its minutes and the run it cut short are left out of the labels

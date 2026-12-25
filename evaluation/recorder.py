@@ -51,7 +51,7 @@ REREAD = timedelta(minutes=12)  # late samples correct the last minutes
 MAX_GAP_S = 180
 QUIET_S = 600  # longest wait for a quiet shop; half way, what is still unwell is restarted
 WINDOWS = (1, 2, 3, 10, 15)  # minutes; 5 is in ``rows``
-MAX_LOG_LINES = 2000  # per service
+MAX_LOG_LINES = 20_000  # per service: payment writes 350 a minute, and 2000 lost the start of its own faults
 ATTEMPTS = 2
 GIVE_UP_AFTER = 3  # invalid runs in a row: something is wrong with the cluster, not with a scenario
 INFRA = ("flagd-", "otel-collector-", "load-generator-", "astronomy-db-")  # pods a scenario must not lose
@@ -290,6 +290,34 @@ class Store:
         return path
 
 
+async def read_logs(
+    source: Source, services: Iterable[str], start: datetime, end: datetime
+) -> tuple[dict[str, list[Row]], list[str]]:
+    """Each service's log lines, and the services with more than MAX_LOG_LINES."""
+    logs, cut = {}, []
+    for service in services:
+        logs[service], more = await source.logs(service, start, end)
+        if more:
+            cut.append(service)
+    return logs, cut
+
+
+async def refill(store: Store, source: Source) -> list[str]:
+    """Read the cut logs of the local recordings again: Cloud Logging keeps them 30 days after the cluster is gone."""
+    done = []
+    for path in sorted(store.directory.glob("*.json.gz")):
+        rec = load(path)
+        if not rec["logs_cut"]:
+            continue
+        start, end = (datetime.fromisoformat(rec["times"][k]) for k in ("started", "ended"))
+        logs, rec["logs_cut"] = await read_logs(source, rec["logs_cut"], start - HISTORY, end)
+        rec["logs"] |= logs
+        await store.save(rec)
+        done.append(rec["scenario"])
+        logger.info("%s: %s", rec["scenario"], {s: len(lines) for s, lines in logs.items()})
+    return done
+
+
 def load(path: Path) -> dict[str, Any]:
     out: dict[str, Any] = json.loads(gzip.decompress(path.read_bytes()))
     if out.get("version") != VERSION:
@@ -460,11 +488,7 @@ class Recorder:
             raise Invalid(f"no sample for {gap:.0f} s")
         start = times["started"] - HISTORY
         end = times["ended"]
-        logs, cut = {}, []
-        for service in telemetry.SERVICES:
-            logs[service], more = await self.source.logs(service, start, end)
-            if more:
-                cut.append(service)
+        logs, cut = await read_logs(self.source, telemetry.SERVICES, start, end)
         return {
             "version": VERSION,
             "scenario": s.id,
@@ -516,6 +540,9 @@ class Recorder:
 
 
 async def _main(args: argparse.Namespace) -> int:
+    if args.refill:
+        print(f"refilled {len(await refill(Store(args.dir, args.out), Live()))} recordings")
+        return 0
     wanted = [BY_ID[i] for i in args.only.split(",")] if args.only else recording_order()
     until = args.until or (datetime.now(UTC) + timedelta(hours=args.hours) if args.hours else None)
     recorder = Recorder(runner.Kubectl(args.context), Store(args.dir, args.out))
@@ -538,6 +565,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=datetime.fromisoformat,
         help="the same as a time with a zone: a restarted Job keeps the window's end",
     )
+    parser.add_argument("--refill", action="store_true", help="only read the cut logs of the recordings in --dir again")
     parser.add_argument("--only", help="comma-separated scenario ids (default: all, in recording order)")
     parser.add_argument("--dir", type=Path, default=LOCAL)
     parser.add_argument("--out", help="gs:// directory to keep the recordings in as well")

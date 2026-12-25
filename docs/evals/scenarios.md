@@ -52,5 +52,9 @@ GCP_OWNER=<owner> infra/env/record.sh             # a Job in the cluster; goes o
 GCP_OWNER=<owner> infra/env/down.sh               # when it is done
 ```
 
+At most 20,000 log lines a service are kept, newest first; a recording lists the services that had more
+(`logs_cut`), and `python -m evaluation.recorder --refill` reads those again from Cloud Logging, which keeps them 30
+days.
+
 Recordings are in `gs://<project>-ml/eval/recordings/v1/`, one `<scenario>.json.gz` each. They never train the
 detectors: their faults are journalled outside any labelled session.

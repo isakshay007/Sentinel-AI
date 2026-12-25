@@ -171,6 +171,22 @@ async def test_a_recording_holds_what_the_tools_would_have_said(rig: Rig, tmp_pa
     assert rig.cluster.active == []
 
 
+async def test_cut_logs_are_read_again_later(rig: Rig, tmp_path: Path) -> None:
+    await rig.do(rig.recorder.run([SLOW]))
+    asked: list[tuple[str, datetime]] = []
+
+    async def longer(service: str, start: datetime, end: datetime) -> tuple[list[dict[str, Any]], bool]:
+        asked.append((service, start))
+        return [{"message": "one"}, {"message": "two"}], False
+
+    rig.source.logs = longer  # type: ignore[method-assign]
+    assert await R.refill(rig.store, rig.source) == [SLOW.id]
+    rec = R.load(tmp_path / f"{SLOW.id}.json.gz")
+    assert rec["logs_cut"] == [] and len(rec["logs"]["ad"]) == 2 and len(rec["logs"]["cart"]) == 1
+    assert asked == [("ad", datetime.fromisoformat(rec["times"]["started"]) - R.HISTORY)]
+    assert await R.refill(rig.store, rig.source) == []
+
+
 async def test_what_is_recorded_is_not_recorded_again(rig: Rig) -> None:
     await rig.do(rig.recorder.run([SLOW]))
     before = len(rig.cluster.log)

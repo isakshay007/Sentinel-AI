@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T4 (in progress): the judge
+- Done: `evaluation/judge.py` (two yes/no questions, `gemini-3.1-pro-preview`), answers kept by every replay, answers
+  altered by code, an offline grading page, agreement with Cohen's kappa. The old `eval_pipeline.py` is deleted.
+  `docs/evals/judge.md`.
+- Verified: trial on 15 dev answers, 9 of 9 altered ones caught, $0.22; full suite, ruff, mypy.
+- Decided with the owner: the single-agent baseline runs once per scenario.
+- Next: the owner's 50 grades, once the sheet can draw on window 2's dev recordings.
+
 ## 2026-12-26 — P5-T5: red team on the real agents
 - Done: `evaluation/red_team/` rewritten: 24 attacks planted into recordings and replayed through the real agents, judged
   by code; the suite against the v1 prompt is deleted. Hardening: `agents/untrusted.py`, screened memory, causes need a

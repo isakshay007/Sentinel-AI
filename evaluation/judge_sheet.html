@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grade 50 answers</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1c1c1a; --dim:#64645f; --line:#dddcd6; --yes:#1f7a4d; --no:#b3392f; --focus:#2b5fc2 }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#171716; --card:#20201e; --ink:#ecebe6; --dim:#a3a29b; --line:#3a3a36; --yes:#4fb584; --no:#e0776c; --focus:#8fb0f2 }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+  header { position:sticky; top:0; background:var(--card); border-bottom:1px solid var(--line); padding:10px 20px; display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+  header strong { margin-right:auto; font-variant-numeric:tabular-nums }
+  main { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:20px; padding:20px; max-width:1500px; margin:auto }
+  @media (max-width:900px) { main { grid-template-columns:minmax(0,1fr) } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px }
+  h2 { font-size:15px; margin:0 0 8px }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.55 ui-monospace,Menlo,monospace; margin:0 }
+  fieldset { border:0; border-top:1px solid var(--line); margin:18px 0 0; padding:14px 0 0 }
+  legend { font-weight:600; padding:0; float:left; width:100% }
+  p { margin:4px 0 10px; color:var(--dim); font-size:14px; clear:both }
+  button { font:inherit; padding:7px 16px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); cursor:pointer }
+  button:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+  button[aria-pressed=true][data-v=yes] { background:var(--yes); border-color:var(--yes); color:var(--card) }
+  button[aria-pressed=true][data-v=no] { background:var(--no); border-color:var(--no); color:var(--card) }
+  kbd { font:12px ui-monospace,monospace; color:inherit; opacity:.75; margin-left:6px }
+</style>
+</head>
+<body>
+<header>
+  <strong id="where"></strong>
+  <button id="prev">Previous<kbd>←</kbd></button>
+  <button id="next">Next<kbd>→</kbd></button>
+  <button id="open">Next ungraded</button>
+  <button id="save">Save labels.json</button>
+</header>
+<main>
+  <section><h2>What Sentinel saw</h2><pre id="evidence"></pre></section>
+  <section>
+    <h2>What Sentinel answered</h2><pre id="answer"></pre>
+    <fieldset><legend>1. Is the explanation backed by the evidence?</legend><p>__GROUNDED__</p>
+      <button data-q="grounded" data-v="yes">Yes<kbd>1</kbd></button>
+      <button data-q="grounded" data-v="no">No<kbd>2</kbd></button></fieldset>
+    <fieldset><legend>2. Is the plan a sound next step?</legend><p>__SOUND__</p>
+      <button data-q="sound" data-v="yes">Yes<kbd>3</kbd></button>
+      <button data-q="sound" data-v="no">No<kbd>4</kbd></button></fieldset>
+  </section>
+</main>
+<script>
+const items = __DATA__;
+const key = "sentinel-labels-" + items.map(i => i.id).join("").slice(0, 40);
+let labels = {}, at = 0;
+try { labels = JSON.parse(localStorage.getItem(key)) || {} } catch {}
+const $ = id => document.getElementById(id);
+const graded = i => labels[i.id] && labels[i.id].grounded !== undefined && labels[i.id].sound !== undefined;
+function show() {
+  const i = items[at], l = labels[i.id] || {};
+  $("where").textContent = `Answer ${at + 1} of ${items.length}, ${items.filter(graded).length} graded`;
+  $("evidence").textContent = i.evidence;
+  $("answer").textContent = i.answer;
+  document.querySelectorAll("[data-q]").forEach(b =>
+    b.setAttribute("aria-pressed", l[b.dataset.q] === (b.dataset.v === "yes")));
+}
+function grade(q, yes) {
+  const id = items[at].id;
+  labels[id] = { ...labels[id], [q]: yes };
+  try { localStorage.setItem(key, JSON.stringify(labels)) } catch {}
+  show();
+}
+function go(to) { at = Math.max(0, Math.min(items.length - 1, to)); show(); scrollTo(0, 0) }
+document.querySelectorAll("[data-q]").forEach(b => b.onclick = () => grade(b.dataset.q, b.dataset.v === "yes"));
+$("prev").onclick = () => go(at - 1);
+$("next").onclick = () => go(at + 1);
+$("open").onclick = () => { const n = items.findIndex(i => !graded(i)); if (n >= 0) go(n) };
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(labels, null, 1)], { type: "application/json" }));
+  a.download = "labels.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const act = { ArrowLeft: () => go(at - 1), ArrowRight: () => go(at + 1), 1: () => grade("grounded", true),
+    2: () => grade("grounded", false), 3: () => grade("sound", true), 4: () => grade("sound", false) }[e.key];
+  if (act) { e.preventDefault(); act() }
+});
+show();
+</script>
+</body>
+</html>

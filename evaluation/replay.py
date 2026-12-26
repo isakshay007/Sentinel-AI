@@ -7,7 +7,8 @@ later. ``installed`` puts it behind ``backend.telemetry`` and ``backend.detectio
 the Watcher run their real code on it; ``ReplayTools`` is the agents' tool port. An action that fixes the scenario
 moves the tape to its recorded recovery; any other changes nothing.
 
-Each replay is a line in the results file (``Outcome``, evaluation/metrics.py). Runs already there are skipped, so
+Each replay is a line in the results file (``Outcome``, evaluation/metrics.py); what the Diagnostician saw and said goes
+to ``<results>.answers.jsonl`` for the judge. Runs already there are skipped, so
 an interrupted run goes on where it stopped.
 """
 
@@ -611,9 +612,13 @@ def _start_worker(server: str, counter: Any) -> None:
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
 
 
-def _work(path: str, system: str, run: int) -> dict[str, Any]:
+def _work(path: str, system: str, run: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from evaluation.answers import captured
+
     _empty()
-    return asdict(asyncio.run(replay(load(Path(path)), system, run)))
+    with captured() as answers:
+        o = asyncio.run(replay(load(Path(path)), system, run))
+    return asdict(o), [{"scenario": o.scenario, "system": system, "run": run, **a} for a in answers]
 
 
 def read_results(path: Path = RESULTS) -> list[Outcome]:
@@ -647,17 +652,20 @@ def run_all(jobs: Sequence[tuple[Path, str, int]], server: str, out: Path, worke
     with (
         ProcessPoolExecutor(workers, ctx, _start_worker, (server, ctx.Value("i", 0))) as pool,
         out.open("a") as f,
+        out.with_suffix(".answers.jsonl").open("a") as kept,
     ):
         futures = {pool.submit(_work, str(p), system, run): (p.name, system, run) for p, system, run in todo}
         for future in as_completed(futures):
             if future.cancelled():
                 continue
             try:
-                result = future.result()
+                result, answers = future.result()
             except Exception as exc:
                 failed += 1
                 print(f"FAILED {futures[future]}: {str(exc)[:300]}", file=sys.stderr)
                 continue
+            kept.writelines(json.dumps(a) + "\n" for a in answers)
+            kept.flush()
             f.write(json.dumps(result) + "\n")
             f.flush()
             spent += result["usd"]

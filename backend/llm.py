@@ -50,6 +50,7 @@ EMBED_DIM = 768
 PRICES_PER_M: dict[str, tuple[float, float]] = {
     "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-3.5-flash": (1.50, 9.00),
+    "gemini-3.1-pro-preview": (2.00, 12.00),  # the evaluation's judge, prompts up to 200K tokens (2026-12-26)
 }
 
 # Gemini 3.x uses fixed sampling, so `temperature` is ignored; the agents still pass one for other models.

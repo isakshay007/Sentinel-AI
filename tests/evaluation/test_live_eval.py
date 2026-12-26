@@ -32,25 +32,6 @@ def test_v1_scenarios_use_the_fault_mapped_to_them() -> None:
             assert fault.v1 == scenario["name"]
 
 
-@pytest.mark.anyio
-async def test_offline_eval_scenarios_name_real_faults_services_and_tools() -> None:
-    pytest.importorskip("deepeval", reason="needs the eval dependency group (uv sync --group eval)")
-    from evaluation import eval_pipeline
-    from mcp_servers import alert_server, k8s_server, telemetry_server
-
-    served = set()
-    for server in (alert_server, k8s_server, telemetry_server):
-        served |= {t.name for t in await server.mcp.list_tools()}
-    for config in eval_pipeline.SCENARIO_TEST_CASES.values():
-        assert catalog.get(config["fault"]).target == config["service"]
-        expected = (
-            config["watcher_expected_tools"]
-            + config["diagnostician_expected_tools"]
-            + config["executor_expected_tools"]
-        )
-        assert {t.name for t in expected} <= served
-
-
 def test_an_incident_open_before_the_fault_does_not_count_as_detection(monkeypatch) -> None:
     """bad_deployment once "passed" in 5 s on a checkout incident left open by an earlier scenario."""
     old = {"id": "old", "metadata": {"service": "checkout"}, "status": "investigating"}

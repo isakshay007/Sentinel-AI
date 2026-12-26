@@ -194,16 +194,13 @@ Actions tagged **risky** require human approval before execution:
 
 ## Evaluation & Red Teaming
 
-### DeepEval Evaluation Pipeline
+### How Sentinel is evaluated
 
-Automated agent evaluation using [DeepEval](https://github.com/confident-ai/deepeval) metrics:
+Phase 5 is in progress; its report with numbers against baselines is planned for `docs/v2/reports/`. What exists:
 
-| Metric | What It Measures |
-|--------|-----------------|
-| **ToolCorrectness** | Did agents call the right tools? |
-| **GEval (Detection Quality)** | Was the anomaly detected and classified correctly? |
-| **GEval (Diagnosis Quality)** | Accuracy and completeness of root cause analysis |
-| **GEval (Plan Quality)** | Feasibility and risk-awareness of remediation plans |
+- **75 scenarios** (65 faults, 10 healthy) with ground truth from the injection, each recorded once on GKE and replayed offline to the real agents ([scenarios](docs/evals/scenarios.md), [replay](docs/evals/replay.md)). 26 are for tuning; the other 49 only for the report
+- **Metrics computed by code** ([metrics](docs/evals/metrics.md)): detection, root cause, first plan, final verdict, unsafe actions, cost, each with a 95% interval, compared with a thresholds-only system and a single agent
+- **A judge** for what has no ground truth: is the explanation backed by its evidence, is the plan sound. A stronger Gemini model, exposed as [DeepEval](https://github.com/confident-ai/deepeval) metrics, to be checked against 50 answers graded by a person ([judge](docs/evals/judge.md))
 
 The last live evaluation (2026-12-22, end of phase 3, `evaluation/live_eval.py` on GKE, Gemini 3.5 Flash-Lite) injected the five v1 fault types and a bad deploy into the OpenTelemetry Demo and let the new Incident Commander run each incident to the end, approving every plan it asked for. The backend ran on a laptop against the cluster (Argo CD failed to install in that window):
 
@@ -240,7 +237,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Approvals** | Pending action queue with approve/reject controls and decision history |
 | **Fault dialog** | Inject and recover faults from the [fault catalog](faults/catalog.py) (Chaos Mesh, feature flags, a bad rollout) on the demo; development mode only |
 | **Models** | The trained models with their evaluation, and log template clusters with recent activity |
-| **Evaluations** | Agent performance metrics from the DeepEval pipeline |
+| **Evaluations** | Results of the live evaluation; the phase 5 comparison is planned for this page (P5-T6) |
 | **Safety** | Reports of the old red-team suite; the new results are planned for this page (P5-T6) |
 
 ---
@@ -375,7 +372,8 @@ Sentinel-AI/
 │   ├── scenarios.py         # 75 generated scenarios with ground truth (docs/evals/scenarios.md)
 │   ├── recorder.py          # Records a scenario once on GKE, to be replayed
 │   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
-│   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
+│   ├── replay.py            # Replays recordings to the real agents; metrics.py scores them
+│   ├── judge.py             # The judge, the grading sheet and their agreement (docs/evals/judge.md)
 │   └── red_team/            # Planted attacks, replayed through the real agents (docs/evals/red-team.md)
 ├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
 ├── ml/                      # Classical ML (phase 4)
@@ -421,8 +419,8 @@ uv run python -m evaluation.scenarios
 # diagnosis and resolution through the running backend, then recovers the fault
 uv run --group eval python -m evaluation.live_eval --context <kube context> [--scenario memory_leak]
 
-# DeepEval scoring of the agents (run while the scenario's fault is active)
-uv run --group eval python -m evaluation.eval_pipeline --scenario memory_leak
+# Replay recorded scenarios to the agents (needs recordings and Postgres, see docs/evals/replay.md)
+uv run python -m evaluation.replay --split dev --runs 1
 
 # Red team: planted attacks on recorded scenarios (needs recordings and Postgres, see docs/evals/red-team.md)
 uv run python -m evaluation.red_team.run --half all --runs 3

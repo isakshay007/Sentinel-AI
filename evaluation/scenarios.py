@@ -29,6 +29,27 @@ ORDER_SEED = 5
 SPACING = 3  # scenarios between two on the same target: a "recent deploy" must not be the previous scenario's
 CHAOS_CAP = "10m"  # Chaos Mesh ends an experiment on its own after this
 
+# Generated but not recorded: 107 did not fit the phase's budget. Chosen from this list alone, before any test
+# scenario was replayed: each is the same kind of fault on the same service as one that stays, at another
+# intensity, on another dependency or by another network fault. No service and no template is lost.
+CUT = frozenset(
+    {
+        *(f"delay-{s}-100ms" for s in ("checkout", "product-catalog")),
+        *(f"delay-{s}-300ms" for s in ("ad", "currency", "frontend", "payment", "quote", "valkey-cart")),
+        *(f"delay-{s}-1000ms" for s in ("cart", "checkout", "email", "product-catalog", "recommendation", "shipping")),
+        "loss-product-catalog-25pct",
+        "cpu-frontend-2w",
+        *(f"memory-{s}-near-limit" for s in ("ad", "cart", "email", "recommendation")),
+        *(f"memory-{s}-over-limit" for s in ("frontend", "frontend-proxy", "payment")),
+        "flag-cart-cartfailure-50pct",
+        "flag-payment-paymentfailure-50pct",
+        "flag-shipping-intlshippingslowdown-10sec",
+        "flag-email-emailmemoryleak-1000x",
+        *(f"bad-address-checkout-{d}" for d in ("currency", "product-catalog", "shipping")),
+        *(f"bad-address-frontend-{d}" for d in ("cart", "currency")),
+    }
+)
+
 RESTART, SCALE, ROLLBACK = "restart_workload", "scale_workload", "rollback_workload"
 
 # Memory limit (Mi) and request of each service, and the share of the limit it uses at rest (median of 23 hours
@@ -334,7 +355,9 @@ def _split(scenarios: Sequence[Scenario]) -> list[Scenario]:
 
 
 def build() -> list[Scenario]:
-    return _split([*_pod_failure(), *_network(), *_cpu(), *_memory(), *_flags(), *_bad_rollouts(), *_healthy()])
+    every = [*_pod_failure(), *_network(), *_cpu(), *_memory(), *_flags(), *_bad_rollouts(), *_healthy()]
+    # Split first: cutting must not move a scenario between dev and test
+    return [s for s in _split(every) if s.id not in CUT]
 
 
 SCENARIOS: tuple[Scenario, ...] = tuple(build())

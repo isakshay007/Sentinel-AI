@@ -10,6 +10,8 @@ Newest first. One entry per task or session.
   after its JSON no longer discards the answer.
 - Fixed in the recorder and replay: short metric windows are read every 15 s, not every minute.
 - Verified: full suite, ruff and mypy; five dev recordings replayed before and after (about $0.80 of Gemini).
+- Decided with the owner: 75 scenarios instead of 107, to stay inside the budget. 32 near-repeats cut by design, not by
+  result; every service and fault type stays. A later window now orders what is left again, so the spacing holds.
 - Next: more recordings (window 2), then tune on dev, the full run, and the live subset.
 
 ## 2026-12-25 — P5-T2: metrics

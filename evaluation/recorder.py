@@ -558,9 +558,14 @@ async def _main(args: argparse.Namespace) -> int:
     if args.refill:
         print(f"refilled {len(await refill(Store(args.dir, args.out), Live(REFILL_PAUSE)))} recordings")
         return 0
-    wanted = [BY_ID[i] for i in args.only.split(",")] if args.only else recording_order()
     until = args.until or (datetime.now(UTC) + timedelta(hours=args.hours) if args.hours else None)
-    recorder = Recorder(runner.Kubectl(args.context), Store(args.dir, args.out))
+    store = Store(args.dir, args.out)
+    if args.only:
+        wanted = [BY_ID[i] for i in args.only.split(",")]
+    else:  # ordered without what is done, or skipping it would put two on the same target side by side
+        done = await store.done()
+        wanted = recording_order([s for s in SCENARIOS if s.id not in done])
+    recorder = Recorder(runner.Kubectl(args.context), store)
     task = asyncio.current_task()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

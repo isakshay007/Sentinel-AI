@@ -109,7 +109,7 @@ Exit: the Watcher runs only on ML detectors; retraining is one pipeline run; lin
 
 ## Phase 5 — Real evals (branch `v2/phase-5-evals`, 05-17 → 06-20)
 
-- [x] P5-T1 Scenario generator: fault × service × intensity, 100+ scenarios, ground truth from the injection
+- [x] P5-T1 Scenario generator: fault × service × intensity, 75 scenarios (107 generated, 32 near-repeats cut), ground truth from the injection
 - [x] P5-T2 Metrics: detection rate, time to detect, root-cause accuracy, time to recover, unsafe-action rate, cost
 - [ ] P5-T3 Baselines: thresholds-only and single-agent; 3 runs per scenario
 - [ ] P5-T4 Stronger judge model; 50 hand-labeled scenarios; report judge agreement

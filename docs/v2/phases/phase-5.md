@@ -3,7 +3,7 @@
 Branch: `v2/phase-5-evals` · Dates: 2027-05-17 → 2027-06-20 (started early, 2026-12-25) · Credit budget: $8
 
 ## Goal
-Sentinel's quality is a number with an error bar, against baselines, on 100+ scenarios it was not built on: how
+Sentinel's quality is a number with an error bar, against baselines, on 75 scenarios it was not built on: how
 often it detects a fault, how fast, whether it names the right cause, whether its fix is right, how often it would
 do harm, and what it costs. A pull request that makes those numbers worse fails CI.
 
@@ -22,9 +22,9 @@ Record each scenario once on GKE, replay it many times (ADR-0010).
 **Scenarios (T1).** A generator crosses fault templates with services and intensities: pod failure, network delay
 and loss, CPU and memory stress (Chaos Mesh), the demo's feature flags with their variants, and bad rollouts of
 services with a dependency address. Invalid pairs are left out by rule (memory stress on a service without a
-limit, say). About 110 scenarios, plus healthy ones with no fault, where the right answer is silence. Ground
-truth comes from the injection: service, category, the accepted categories, and the actions that fix it, written
-down before any system runs. A fixed split: **dev** (about 30, prompts may be tuned on them) and **test** (the
+limit, say). 107 generated, 75 kept to fit the budget (2026-12-25), 10 of them healthy, where the right answer is
+silence. Ground truth comes from the injection: service, category, the accepted categories, and the actions that fix it, written
+down before any system runs. A fixed split: **dev** (26, prompts may be tuned on them) and **test** (the
 rest, only reported).
 A recorder runs on the cluster as a Job, so a sleeping laptop does not stop it; it resumes after a preemption or
 in the next window, and re-records what a disruption touched.
@@ -71,7 +71,7 @@ before a window opens.
 ## Risks
 - **Tuning to the test.** The dev and test split is fixed before the first run; the test set is run for the report.
 - **Replay is not reality.** The live subset measures the gap; time to recover never comes from replay.
-- **Recording time.** About 13 minutes a scenario is about 23 cluster hours. The window reaper deletes a cluster after
+- **Recording time.** About 13 minutes a scenario is about 16 cluster hours for 75. The window reaper deletes a cluster after
   10 hours, so three windows of about 8. If time or credit runs short, intensities are cut first, never services
   or fault types.
 - **Few independent faults.** Services and intensities vary; the cluster and its load do not. Reported as such.

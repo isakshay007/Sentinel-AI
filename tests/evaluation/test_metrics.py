@@ -11,7 +11,7 @@ from evaluation.scenarios import BY_ID
 
 BAD_DEPLOY = "bad-address-checkout-cart"  # fixed by a rollback of checkout
 CACHE = "pod-failure-valkey-cart"  # noticed on cart, checkout, frontend or the proxy too
-NO_FIX = "flag-payment-paymentfailure-50pct"
+NO_FIX = "flag-payment-paymentfailure-100pct"
 
 
 def incident(**kw: object) -> M.Incident:
@@ -116,7 +116,7 @@ def test_time_to_recover_only_where_it_was_measured() -> None:
 
 def mixed(system: str = "a", runs: int = 1) -> list[M.Outcome]:
     """Half of ten bad rollouts noticed, the same half in every run."""
-    ids = [i for i in BY_ID if i.startswith("bad-address")][:10]
+    ids = [i for i in BY_ID if i.startswith("bad-")][:10]
     out = []
     for n, sid in enumerate(ids):
         target = BY_ID[sid].target or ""

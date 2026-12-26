@@ -373,7 +373,7 @@ Sentinel-AI/
 │   ├── k8s_server.py        #   Kubernetes reads and actions (namespaced ServiceAccount)
 │   └── alert_server.py      #   Notifications and incident tickets
 ├── evaluation/
-│   ├── scenarios.py         # 107 generated scenarios with ground truth (docs/evals/scenarios.md)
+│   ├── scenarios.py         # 75 generated scenarios with ground truth (docs/evals/scenarios.md)
 │   ├── recorder.py          # Records a scenario once on GKE, to be replayed
 │   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline

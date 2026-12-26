@@ -238,7 +238,7 @@ async def test_a_gap_in_the_samples_is_not_a_recording(rig: Rig) -> None:
 
 async def test_a_broken_cluster_stops_the_recorder(rig: Rig) -> None:
     rig.cluster.injects = False
-    three = [BY_ID[i] for i in ("delay-cart-300ms", "delay-ad-300ms", "delay-quote-300ms")]
+    three = [BY_ID[i] for i in ("delay-cart-300ms", "delay-ad-1000ms", "delay-quote-1000ms")]
     with pytest.raises(RuntimeError, match="in a row"):
         await rig.do(rig.recorder.run(three))
 

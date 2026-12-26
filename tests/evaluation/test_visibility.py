@@ -42,7 +42,7 @@ def test_a_service_that_goes_silent_is_visible() -> None:
 
 
 def test_only_the_target_and_what_depends_on_it_count() -> None:
-    assert not V.visible(recording("delay-ad-300ms", response_time_ms=300.0))
+    assert not V.visible(recording("delay-ad-1000ms", response_time_ms=300.0))
 
 
 def test_a_healthy_scenario_is_quiet_only_if_every_service_is() -> None:

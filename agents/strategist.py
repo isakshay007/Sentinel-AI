@@ -182,7 +182,8 @@ async def plan(
         return plans
     order = [i for i in dict.fromkeys(answer.ranking) if 0 <= i < len(plans)]
     ranked = [plans[i] for i in order] + [p for i, p in enumerate(plans) if i not in order]
-    if not context.get("cpu_busy"):  # the model likes to scale because it is gentle, not because it helps
+    busy = context.get("cpu_busy") or any(h.category == "cpu_overload" for h in diagnosis.hypotheses[:1])
+    if not busy:  # the model likes to scale because it is gentle, not because it helps
         ranked.sort(key=lambda p: any(a.tool == "scale_workload" for a in p.actions))
     for i, p in enumerate(plans):
         if why := answer.rationales.get(str(i)):

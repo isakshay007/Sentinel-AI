@@ -294,10 +294,12 @@ def merge(
         if all(x.category != h.category for x in hyps):
             hyps.append(h.model_copy(update={"confidence": round(h.confidence * ALTERNATIVE_FACTOR, 3)}))
     hyps.sort(key=lambda h: h.confidence, reverse=True)
+    # "Cannot decide" is the model's word against the facts when a metric or the cluster shows its own first cause
+    decisive = set(shown) - {"dependency", "unknown"}
     return Diagnosis(
         hypotheses=hyps,
         summary=without_links(answer.summary)[:400] or (hyps[0].cause if hyps else ""),
-        missing_data=answer.missing_data or baseline.missing_data,
+        missing_data=baseline.missing_data or (answer.missing_data and not (hyps and hyps[0].category in decisive)),
         degraded=False,
         quarantined=quarantined,
     )

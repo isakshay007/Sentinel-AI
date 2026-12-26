@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from agents import diagnostician
-from agents.schemas import Signal, TriageResult
+from agents.schemas import Diagnosis, Signal, TriageResult
 from tests.situations.ports import FakeMemory, FakeModel, FakeTools, fake_ports
 
 pytestmark = pytest.mark.anyio
@@ -206,3 +206,12 @@ def test_a_chatty_log_does_not_push_out_a_crashed_containers_last_words() -> Non
     assert len(shown) == 9
     assert "[pod cart-1] line 29" in shown and "[pod cart-1] line 0" not in shown and "[event] Killing: x" in shown
     assert diagnostician.pick([("log", "timeout")] * 9) == ["[log] timeout (x9)"]
+
+
+@pytest.mark.parametrize(("category", "missing"), [("latency_spike", False), ("memory_leak", True), ("unknown", True)])
+def test_the_model_cannot_call_a_cause_undecided_that_a_metric_shows(category: str, missing: bool) -> None:
+    answer = diagnostician.ModelAnswer.model_validate(
+        {"hypotheses": [{"cause": "c", "category": category, "confidence": 0.85}], "missing_data": True}
+    )
+    nothing = Diagnosis(hypotheses=[], summary="", degraded=True)
+    assert diagnostician.merge(answer, nothing, [], [], {"latency_spike", "unknown"}).missing_data is missing

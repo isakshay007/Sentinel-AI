@@ -176,6 +176,10 @@ def plans_for(hypothesis: Hypothesis, index: int, service: str, context: dict[st
             plan(f"Delete the leaking pod of {service}", [delete], rationale="Frees the memory; others keep serving.")
         plan(f"Restart {service}", [restart], rationale="Restarting frees the leaked memory until a code fix.")
     elif cat in ("cpu_overload", "latency_spike"):
+        # More replicas help a service that is short of CPU, not one that is slow for another reason
+        scale_first = cat == "cpu_overload" or bool(context.get("cpu_busy"))
+        if not scale_first:
+            plan(f"Restart {service}", [restart], rationale="It is slow with CPU to spare: new pods start afresh.")
         current = replicas or 1
         if current < registry.MAX_REPLICAS:
             plan(
@@ -186,5 +190,6 @@ def plans_for(hypothesis: Hypothesis, index: int, service: str, context: dict[st
                 ),
                 rationale="More replicas share the load.",
             )
-        plan(f"Restart {service}", [restart], rationale="Clears a stuck or overloaded process.")
+        if scale_first:
+            plan(f"Restart {service}", [restart], rationale="Clears a stuck or overloaded process.")
     return out

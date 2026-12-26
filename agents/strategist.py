@@ -32,7 +32,9 @@ ACTION_TOOLS = registry.ACTIONS
 SYSTEM = """You are the Strategist of Sentinel, an SRE agent for a Kubernetes microservice demo.
 Given the diagnosis and candidate plans, rank the candidates best first, and optionally propose at most one
 other plan using only these tools: %s (args: service, and replicas for scale_workload). Prefer the least risky
-plan that addresses the most likely cause. Answer with one JSON object and nothing else:
+plan that addresses the most likely cause. The candidates come in the order the runbook gives, each with its reason:
+change that order only for a fact in the diagnosis that speaks against it. More replicas help a service that is short of
+CPU, not one that is slow or failing for another reason. Answer with one JSON object and nothing else:
 {"ranking": [candidate indexes, best first], "rationales": {"<index>": one sentence},
  "proposed": null or {"title": str, "actions": [{"tool": str, "args": {...}}], "rationale": str}}"""
 
@@ -110,15 +112,24 @@ def candidates(
     return out[:MAX_PLANS]
 
 
-async def _ask(factory: LLMFactory, diagnosis: Diagnosis, plans: list[Plan], root: str) -> ModelAnswer:
+async def _ask(
+    factory: LLMFactory, diagnosis: Diagnosis, plans: list[Plan], root: str, context: dict[str, Any]
+) -> ModelAnswer:
     llm = factory(temperature=0.1, json_only=True)
     brief = {
         "root_service": root,
+        "short_of_cpu": bool(context.get("cpu_busy")),
         "hypotheses": [
             {"cause": h.cause, "category": h.category, "confidence": h.confidence} for h in diagnosis.hypotheses[:3]
         ],
         "candidates": [
-            {"index": i, "title": p.title, "tier": p.tier, "actions": [a.model_dump() for a in p.actions]}
+            {
+                "index": i,
+                "title": p.title,
+                "tier": p.tier,
+                "why": p.rationale,
+                "actions": [a.model_dump() for a in p.actions],
+            }
             for i, p in enumerate(plans)
         ],
     }
@@ -165,7 +176,7 @@ async def plan(
     if ports.llm is None or not plans:
         return plans
     try:
-        answer = await _ask(ports.llm, diagnosis, plans, root)
+        answer = await _ask(ports.llm, diagnosis, plans, root, context)
     except Exception as exc:  # no model, or no usable answer: the catalog's order stands
         logger.warning("[STRATEGIST] no model answer (%s); catalog order", str(exc)[:160])
         return plans

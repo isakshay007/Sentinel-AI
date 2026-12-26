@@ -521,6 +521,7 @@ class Commander:
         await self._status(iid, "investigating")
         context = await self._gather(root, s)
         evidence = await self._root_signal(signal, root)
+        context["cpu_busy"] = any(a.get("metric") == "cpu_percent" for a in evidence.anomalies)
         diagnosis = await diagnostician.diagnose(
             evidence,
             self.ports,

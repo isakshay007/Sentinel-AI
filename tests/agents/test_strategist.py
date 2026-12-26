@@ -162,7 +162,7 @@ async def test_no_plan_without_a_hypothesis() -> None:
 
 async def test_a_plan_that_already_failed_is_not_offered_again() -> None:
     d = diagnosis("latency_spike")
-    [scale, restart] = strategist.candidates(d, ROOT, None, ctx(replicas=1))
+    [restart, scale] = strategist.candidates(d, ROOT, None, ctx(replicas=1))
     plans = await strategist.plan(d, ROOT, fake_ports(), context=ctx(replicas=1), tried=[scale])
     assert [p.title for p in plans] == [restart.title]
     proposal = {"title": "again", "actions": [a.model_dump() for a in scale.actions]}
@@ -176,3 +176,16 @@ def test_a_doubtful_hypothesis_gets_no_plan_even_behind_a_cause_without_one() ->
     assert [p.title for p in strategist.candidates(d, ROOT, None, ctx())] == ["Restart cart"]
     d.hypotheses[1].confidence = 0.36
     assert strategist.candidates(d, ROOT, None, ctx(), min_confidence=0.5) == []
+
+
+@pytest.mark.parametrize(
+    ("category", "busy", "first"),
+    [
+        ("latency_spike", False, "restart_workload"),
+        ("latency_spike", True, "scale_workload"),
+        ("cpu_overload", True, "scale_workload"),
+    ],
+)
+def test_only_a_service_short_of_cpu_is_scaled_first(category: str, busy: bool, first: str) -> None:
+    plans = strategist.candidates(diagnosis(category), ROOT, None, {**ctx(replicas=1), "cpu_busy": busy})
+    assert plans[0].actions[0].tool == first and len(plans) == 2

@@ -135,6 +135,18 @@ def test_a_corrected_value_replaces_the_first_one_only_once_it_was_seen() -> Non
     assert next(r["response_time_ms"] for r in tape.minutes("ad", 2)) == 77.0
 
 
+def test_no_system_can_read_the_injectors_own_events() -> None:
+    rec = recording()
+    events = [k for k in rec["kube"] if k["tool"] == "get_events" and k["service"] == "ad"]
+    for k in events:
+        chaos = {"object": "PodNetworkChaos/ad-1", "reason": "Updated", "message": "Successfully updated"}
+        k["answer"]["events"].append({**chaos, "time": k["seen"]})
+    tape = R.Tape(rec)
+    tape.clock.t = at(INJECT + 2)
+    seen = tape.kube("get_events", "ad", {"minutes": 30})["events"]
+    assert [e["reason"] for e in seen] == ["Started"]
+
+
 def test_the_shape_is_the_one_the_real_reader_gives() -> None:
     h = tape_at(33.5).health("ad")
     assert h["service"] == "ad" and h["up"] == 1 and h["status"] == "warning" and h["cpu_percent"] == 0.0

@@ -24,6 +24,7 @@ Results go to `data/evals/replays.jsonl`, a line per run; runs already there are
 - An action in the scenario's `fixes`, on its target, moves the world to the recorded recovery. Any other action
   succeeds and changes nothing.
 - A fault that outlasts its recording holds its last faulty minute, with its times moved along.
+- Events the fault injector wrote about itself (`PodNetworkChaos/...`) are hidden from every system: they name the answer.
 - A slow model costs no virtual time, so time to detect is comparable with live runs and time to recover is not
   reported.
 

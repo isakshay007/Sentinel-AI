@@ -55,6 +55,12 @@ def _t(text: str) -> datetime:
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
+def _by_injector(event: dict[str, Any]) -> bool:
+    """An event of the tool that injected the fault (Chaos Mesh writes some to the pod's namespace, about an object like
+    ``PodNetworkChaos/cart-...``): no system may read the answer there."""
+    return str(event.get("object", "")).split("/")[0].endswith("Chaos")
+
+
 # --- time ------------------------------------------------------------------------------------------------
 
 
@@ -206,7 +212,11 @@ class Tape:
             answer["logs"] = {pod: lines[-tail:] for pod, lines in (answer.get("logs") or {}).items()}
         if tool == "get_events":
             since = now - timedelta(minutes=max(1, int(args.get("minutes", 30))))
-            answer["events"] = [e for e in answer.get("events") or [] if e.get("time") and _t(str(e["time"])) >= since]
+            answer["events"] = [
+                e
+                for e in answer.get("events") or []
+                if e.get("time") and _t(str(e["time"])) >= since and not _by_injector(e)
+            ]
         out: dict[str, Any] = self._shift(answer)
         return out
 

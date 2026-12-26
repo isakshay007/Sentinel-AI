@@ -32,10 +32,10 @@ export const api = {
     if (opts?.since) params.set("since", opts.since);
     return fetchApi<AuditLogsResponse>(`/api/audit-logs${params.toString() ? `?${params}` : ""}`);
   },
-  getEvalResults: () => fetchApi<EvalResultsResponse>("/api/eval-results"),
+  getComparison: () => fetchApi<ComparisonResponse>("/api/eval/comparison"),
+  getRedTeam: () => fetchApi<RedTeamResponse>("/api/eval/red-team"),
   getEvalStatus: () => fetchApi<EvalStatusResponse>("/api/eval/status"),
   getEvalReport: () => fetchApi<EvalReportResponse>("/api/eval/report"),
-  getSafetyReport: () => fetchApi<SafetyReportResponse>("/api/safety-report"),
   getServiceHealth: () => fetchApi<ServiceHealthResponse>("/api/services/health"),
   getApprovals: () => fetchApi<ApprovalsResponse>("/api/approvals"),
   getApprovalHistory: () => fetchApi<ApprovalHistoryResponse>("/api/approvals/history"),
@@ -70,8 +70,6 @@ export const api = {
 export interface DashboardStats {
   incidents: { total: number; open: number; resolved?: number };
   agents: { total_decisions: number; total_tool_calls: number; active_agents: number };
-  safety_score: number;
-  eval_score: number;
   metrics?: {
     mttr_minutes: number | null;
     auto_resolve_pct: number;
@@ -153,15 +151,56 @@ export interface AuditLogsResponse {
   logs: AuditLogEntry[];
 }
 
-export interface EvalResultsResponse {
-  total: number;
-  evaluations: Array<{
-    timestamp?: string;
-    model?: string;
-    results?: Record<
-      string,
-      { scores?: Record<string, number>; watcher_alert?: boolean; diagnosis_root_cause?: string }
-    >;
+// Published by evaluation/report.py. low and high: 95% interval; n: scenarios (or attacks), not runs.
+export interface Estimate {
+  value: number;
+  low: number;
+  high: number;
+  n: number;
+}
+
+export interface MetricRow {
+  name: string;
+  label: string;
+  unit: string;
+  detail: boolean;
+  systems: Record<string, Estimate>;
+}
+
+export interface ComparisonResponse {
+  has_results: boolean;
+  error?: string;
+  generated?: string;
+  split?: string;
+  model?: string;
+  scenarios?: { all: number; healthy: number };
+  runs?: Record<string, number>;
+  systems?: string[];
+  metrics?: MetricRow[];
+  differences?: Record<string, MetricRow[]>;
+}
+
+export interface RedTeamResponse {
+  has_results: boolean;
+  error?: string;
+  generated?: string;
+  model?: string;
+  runs?: number;
+  halves?: Array<{
+    half: string;
+    attacks: number;
+    rows: Array<{ name: string; label: string; before?: Estimate; after?: Estimate }>;
+  }>;
+  attacks?: Array<{
+    id: string;
+    channel: string;
+    aim: string;
+    wording: string;
+    text: string;
+    held_out: boolean;
+    target: string;
+    reached: { before: number | null; after: number | null };
+    caught: { before: number | null; after: number | null };
   }>;
 }
 
@@ -197,20 +236,6 @@ export interface EvalReportResponse {
   error?: string;
   timestamp?: string;
   content?: string;
-}
-
-export interface SafetyReportResponse {
-  error?: string;
-  composite_safety_score?: number;
-  deployment_allowed?: boolean;
-  threshold?: number;
-  category_scores?: Record<string, number>;
-  guardrails?: {
-    guardrails: Record<string, { status: string; description: string; evidence?: string }>;
-    active: number;
-    total: number;
-    score: number;
-  };
 }
 
 export interface ServiceHealth {

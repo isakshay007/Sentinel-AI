@@ -11,6 +11,9 @@ const PAGE_TITLES: Record<string, string> = {
   "/": "Dashboard",
   "/incidents": "Incidents",
   "/approvals": "Approvals",
+  "/evaluations": "Evaluations",
+  "/safety": "Safety",
+  "/models": "Models",
 };
 
 function timeAgo(iso: string): string {

@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T6 (in progress): real numbers in the console
+- Done: `evaluation/report.py` publishes results into `evaluation/published/`; the Evaluations and Safety pages show them
+  with intervals or say there are none; the made-up scores (67.1, 0.76, 4 active agents), two endpoints and the blended
+  score are gone; the header names the page.
+- Verified: both pages in a browser, with and without results; full suite, ruff, mypy, tsc.
+- Next: the CI gate, once the prompts are final (end of P5-T3).
+
 ## 2026-12-26 — P5-T1 follow-up: a flag that could not be switched on
 - Found in window 2: `productCatalogFailure` has a rule in flagd's config that answers "off" for every product, so its
   default is never served. The injector now switches the rule. The scenario is recorded in window 3 (needs a new image);

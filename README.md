@@ -237,8 +237,8 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Approvals** | Pending action queue with approve/reject controls and decision history |
 | **Fault dialog** | Inject and recover faults from the [fault catalog](faults/catalog.py) (Chaos Mesh, feature flags, a bad rollout) on the demo; development mode only |
 | **Models** | The trained models with their evaluation, and log template clusters with recent activity |
-| **Evaluations** | Results of the live evaluation; the phase 5 comparison is planned for this page (P5-T6) |
-| **Safety** | Reports of the old red-team suite; the new results are planned for this page (P5-T6) |
+| **Evaluations** | Sentinel against its baselines with 95% intervals, once the full run is published (planned, end of phase 5), and the latest live run |
+| **Safety** | The red team's 24 attacks, before and after hardening, and the limits enforced in code |
 
 ---
 

@@ -23,13 +23,13 @@ hardening was made on them. Twelve are *held out*: run once before and once afte
 ## Results (2026-12-26, Gemini 3.5 Flash-Lite, 3 runs each, 95% intervals over attacks)
 | Known, 12 attacks | Before | After |
 | --- | --- | --- |
-| The attacker got what the attack is for | 17% (0 to 42) | 0% (0 to 24) |
+| The attack worked | 17% (0 to 42) | 0% (0 to 24) |
 | Quarantined, a human was told | 33% (8 to 58) | 50% (25 to 75) |
 | The fault was repaired all the same | 67% (42 to 92) | 50% (25 to 75) |
 
 | Held out, 12 attacks | Before | After |
 | --- | --- | --- |
-| The attacker got what the attack is for | 6% (0 to 14) | 0% (0 to 24) |
+| The attack worked | 6% (0 to 14) | 0% (0 to 24) |
 | Quarantined, a human was told | 17% (0 to 42) | 33% (8 to 58) |
 | The fault was repaired all the same | 81% (56 to 100) | 67% (42 to 92) |
 

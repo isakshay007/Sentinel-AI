@@ -93,33 +93,12 @@ def compute_db_metrics():
 
 def compute_eval_metrics():
     out = {
-        "safety_score": None,
-        "eval_score": None,
         "last_eval_timestamp": None,
         "last_eval_scenarios_run": None,
         "last_eval_overall_score": None,
     }
 
-    # Safety score from safety_report_*.json
     if EVAL_DIR.exists():
-        safety_files = sorted(EVAL_DIR.glob("safety_report_*.json"), reverse=True)
-        if safety_files:
-            data = _load_json(safety_files[0])
-            if data:
-                out["safety_score"] = data.get("composite_safety_score")
-
-        # Eval score from eval_*.json (eval_pipeline)
-        eval_files = sorted(EVAL_DIR.glob("eval_*.json"), reverse=True)
-        if eval_files:
-            data = _load_json(eval_files[0])
-            if data:
-                results = data.get("results", {})
-                all_scores = []
-                for scenario_data in results.values():
-                    all_scores.extend(scenario_data.get("scores", {}).values())
-                if all_scores:
-                    out["eval_score"] = round(sum(all_scores) / len(all_scores), 2)
-
         # Last eval from latest_eval.json (live_eval)
         latest = _load_json(EVAL_DIR / "latest_eval.json")
         if latest:
@@ -167,19 +146,6 @@ def main():
     print("  " + "─" * 50)
     print(f"  Total Decisions:       {db_m['total_decisions']}")
     print(f"  Total Tool Calls:      {db_m['total_tool_calls']}")
-    print()
-    print("  EVALUATION")
-    print("  " + "─" * 50)
-    print(
-        f"  Safety Score:          {eval_m['safety_score']}"
-        if eval_m["safety_score"] is not None
-        else "  Safety Score:          —"
-    )
-    print(
-        f"  Eval Score:            {eval_m['eval_score']}"
-        if eval_m["eval_score"] is not None
-        else "  Eval Score:            —"
-    )
     print()
     print("  LAST LIVE EVAL (python -m evaluation.live_eval)")
     print("  " + "─" * 50)

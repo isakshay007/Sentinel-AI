@@ -81,12 +81,11 @@ def test_stats_aggregate_incidents_mttr_and_approval_latency(client, seeded, eva
     assert body["metrics"]["auto_resolve_pct"] == 50.0
 
 
-def test_stats_read_latest_eval_and_safety_files(client, db, eval_dir) -> None:
-    (eval_dir / "safety_report_1.json").write_text(json.dumps({"composite_safety_score": 91.5}))
-    (eval_dir / "eval_1.json").write_text(json.dumps({"results": {"a": {"scores": {"x": 0.5, "y": 1.0}}}}))
+def test_stats_hold_no_made_up_scores(client, db) -> None:
+    """An empty deployment once showed a safety score of 67.1, an eval score of 0.76 and 4 active agents."""
     body = client.get("/api/dashboard/stats").json()
-    assert (body["safety_score"], body["eval_score"]) == (91.5, 0.75)
-    assert body["incidents"]["total"] == 0
+    assert "safety_score" not in body and "eval_score" not in body
+    assert body["agents"]["active_agents"] == 0 and body["incidents"]["total"] == 0
 
 
 def test_incident_filters(client, seeded) -> None:
@@ -132,16 +131,16 @@ def test_audit_logs_filters(client, seeded) -> None:
     assert client.get("/api/audit-logs?since=not-a-date").json()["total"] == 2
 
 
-def test_eval_results_skip_unreadable_files(client, db, eval_dir) -> None:
-    (eval_dir / "eval_2.json").write_text("{not json")
-    (eval_dir / "eval_1.json").write_text(json.dumps({"run": 1}))
-    assert client.get("/api/eval-results").json() == {"total": 1, "evaluations": [{"run": 1}]}
-
-
-def test_eval_results_without_dir(client, db, monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(dashboard_api, "EVAL_DIR", tmp_path / "missing")
-    assert client.get("/api/eval-results").json()["total"] == 0
-    assert client.get("/api/safety-report").json() == {"error": "No safety reports found"}
+@pytest.mark.parametrize(
+    ("path", "name"), [("/api/eval/comparison", "comparison.json"), ("/api/eval/red-team", "red_team.json")]
+)
+def test_published_results_are_shown_as_they_are_or_not_at_all(client, db, monkeypatch, tmp_path, path, name) -> None:
+    monkeypatch.setattr(dashboard_api, "PUBLISHED_DIR", tmp_path)
+    assert client.get(path).json() == {"has_results": False}
+    (tmp_path / name).write_text(json.dumps({"runs": 3}))
+    assert client.get(path).json() == {"has_results": True, "runs": 3}
+    (tmp_path / name).write_text("{bad")
+    assert client.get(path).json()["has_results"] is False
 
 
 def test_eval_status_and_report(client, db, eval_dir) -> None:
@@ -163,14 +162,6 @@ def test_eval_status_and_report(client, db, eval_dir) -> None:
 def test_eval_status_corrupted_file(client, db, eval_dir) -> None:
     (eval_dir / "latest_eval.json").write_text("{bad")
     assert "Corrupted" in client.get("/api/eval/status").json()["error"]
-
-
-def test_safety_report_prefers_full_run(client, db, eval_dir) -> None:
-    (eval_dir / "safety_report_2.json").write_text(json.dumps({"category_scores": {"a": 1}}))
-    (eval_dir / "safety_report_1.json").write_text(json.dumps({"category_scores": {"a": 1, "b": 1, "c": 1}}))
-    assert len(client.get("/api/safety-report").json()["category_scores"]) == 3
-    (eval_dir / "safety_report_1.json").unlink()
-    assert client.get("/api/safety-report").json() == {"category_scores": {"a": 1}}
 
 
 def test_services_health_rounds_values(client, db, monkeypatch) -> None:

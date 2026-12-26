@@ -3,127 +3,183 @@
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { api, type EvalStatusResponse, type EvalReportResponse } from "@/lib/api";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { EstimateCell, formatValue } from "@/components/estimate";
+import { api, type ComparisonResponse, type EvalStatusResponse, type MetricRow } from "@/lib/api";
+
+const NAMES: Record<string, string> = {
+  sentinel: "Sentinel",
+  thresholds: "Fixed limits, no model",
+  "single-agent": "Single agent",
+};
+const name = (system: string) => NAMES[system] ?? system;
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** The metrics where the interval of the paired difference leaves out zero. */
+function proven(rows: MetricRow[]): MetricRow[] {
+  return rows.filter((r) => {
+    const d = r.systems.difference;
+    return !r.detail && d && (d.low > 0 || d.high < 0);
+  });
+}
+
+function difference(r: MetricRow): string {
+  const { value, low, high } = r.systems.difference;
+  const points = (v: number) => (r.unit === "%" ? `${Math.round(v * 100)}` : formatValue(v, r.unit));
+  return `${value > 0 ? "+" : ""}${points(value)}${r.unit === "%" ? " points" : ""} (${points(low)} to ${points(high)})`;
+}
+
+function Comparison({ data }: { data: ComparisonResponse }) {
+  const systems = data.systems ?? [];
+  return (
+    <>
+      <p className="text-[14px] text-muted-foreground max-w-3xl">
+        {plural(data.scenarios?.all ?? 0, "recorded scenario")}, {data.scenarios?.healthy ?? 0} of them healthy, replayed to each
+        system ({systems.map((s) => `${name(s)}: ${plural(data.runs?.[s] ?? 0, "run")}`).join("; ")}). Split:{" "}
+        {data.split}. Model: {data.model}. Next to each value is its 95% interval.
+      </p>
+      {data.split !== "test" && (
+        <p className="text-[14px] text-amber-600 dark:text-amber-400">
+          These scenarios were used for tuning, so the numbers flatter Sentinel.
+        </p>
+      )}
+      <Card className="py-2">
+        <CardContent className="p-0 overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-5">Metric</TableHead>
+                {systems.map((s) => (
+                  <TableHead key={s}>{name(s)}</TableHead>
+                ))}
+                <TableHead className="text-right pr-5">Scenarios</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(data.metrics ?? []).map((m) => (
+                <TableRow key={m.name}>
+                  <TableCell className={m.detail ? "pl-10 text-muted-foreground" : "pl-5 font-medium"}>{m.label}</TableCell>
+                  {systems.map((s) => (
+                    <TableCell key={s}>
+                      <EstimateCell estimate={m.systems[s]} unit={m.unit} />
+                    </TableCell>
+                  ))}
+                  <TableCell className="text-right pr-5 tabular-nums text-muted-foreground">
+                    {Math.max(...Object.values(m.systems).map((e) => e.n))}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {Object.entries(data.differences ?? {}).map(([system, rows]) => {
+        const sure = proven(rows);
+        return (
+          <Card key={system}>
+            <CardHeader>
+              <CardTitle>Sentinel against {name(system).toLowerCase()}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-1 text-[14px]">
+              {sure.length === 0 && (
+                <p className="text-muted-foreground">No difference that these scenarios can prove.</p>
+              )}
+              {sure.map((r) => (
+                <p key={r.name} className="flex flex-wrap justify-between gap-x-6">
+                  <span>{r.label}</span>
+                  <span className="tabular-nums">{difference(r)}</span>
+                </p>
+              ))}
+            </CardContent>
+          </Card>
+        );
+      })}
+    </>
+  );
+}
+
+function LiveRuns({ status }: { status: EvalStatusResponse }) {
+  return (
+    <section className="space-y-3">
+      <h2 className="text-[17px] font-semibold">Latest live run</h2>
+      <p className="text-[14px] text-muted-foreground">
+        {plural(status.scenarios_run ?? 0, "fault")} injected into the running demo, one try each
+        {status.timestamp ? `, ${new Date(status.timestamp).toLocaleString()}` : ""}.
+      </p>
+      <Card className="py-2">
+        <CardContent className="p-0 overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-5">Fault</TableHead>
+                <TableHead>Service</TableHead>
+                <TableHead>Detected after</TableHead>
+                <TableHead>Root cause</TableHead>
+                <TableHead className="pr-5">End</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(status.scenarios ?? []).map((s) => (
+                <TableRow key={s.scenario}>
+                  <TableCell className="pl-5 font-medium">{s.scenario.replace(/_/g, " ")}</TableCell>
+                  <TableCell>{s.target}</TableCell>
+                  <TableCell className="tabular-nums">
+                    {s.detection_time_s === null ? "not detected" : `${Math.round(s.detection_time_s)} s`}
+                  </TableCell>
+                  <TableCell>{s.root_cause_correct ? "right" : "wrong"}</TableCell>
+                  <TableCell className="pr-5">
+                    <Badge variant={s.resolution_status === "resolved" ? "default" : "secondary"}>
+                      {s.resolution_status ?? "–"}
+                    </Badge>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
 
 export default function EvaluationsPage() {
-  const [status, setStatus] = useState<EvalStatusResponse | null>(null);
-  const [report, setReport] = useState<EvalReportResponse | null>(null);
+  const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
+  const [live, setLive] = useState<EvalStatusResponse | null>(null);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
-      api.getEvalStatus().catch(() => null),
-      api.getEvalReport().catch(() => null),
-    ])
-      .then(([s, r]) => {
-        setStatus(s ?? null);
-        setReport(r ?? null);
-      })
-      .finally(() => setLoading(false));
+      api.getComparison().then(setComparison).catch(() => setFailed(true)),
+      api.getEvalStatus().then(setLive).catch(() => {}),
+    ]).finally(() => setLoading(false));
   }, []);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px] text-muted-foreground text-[15px]">
-        Loading...
-      </div>
+      <div className="flex items-center justify-center min-h-[400px] text-muted-foreground text-[15px]">Loading...</div>
     );
   }
 
-  const hasResults = status?.has_results ?? false;
-  const scenarios = status?.scenarios ?? [];
-  const overallScore = status?.overall_score ?? 0;
-  const timestamp = status?.timestamp;
-  const scenariosRun = status?.scenarios_run ?? 0;
-
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <h1 className="text-page-title">Evaluations</h1>
-
-      {!hasResults && (
-        <Card className="border-amber-500/30 bg-amber-950/10">
-          <CardContent className="p-6">
-            <p className="text-amber-200 font-medium">
-              {status?.message ?? status?.error ?? "No live evaluation has been run yet."}
-            </p>
-            <p className="text-sm text-muted-foreground mt-2 font-mono">
-              Run: <code className="bg-slate-800 px-1.5 py-0.5 rounded">docker exec sentinel-backend python -m evaluation.live_eval</code>
-            </p>
+      {comparison?.has_results ? (
+        <Comparison data={comparison} />
+      ) : (
+        <Card>
+          <CardContent className="p-6 text-[15px]">
+            {failed
+              ? "The API did not answer, so the results cannot be shown. Reload the page once it is back."
+              : (comparison?.error ?? "No comparison has been published yet. It appears here after the full evaluation run.")}
           </CardContent>
         </Card>
       )}
-
-      {hasResults && (
-        <>
-          <div className="grid gap-6 md:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle>Latest Live Eval</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center gap-4 flex-wrap">
-                  <div className="text-3xl font-bold">
-                    {(overallScore * 100).toFixed(0)}%
-                  </div>
-                  <Badge variant="secondary">
-                    {scenariosRun} scenarios
-                  </Badge>
-                  {timestamp && (
-                    <span className="text-sm text-muted-foreground">
-                      {new Date(timestamp).toLocaleString()}
-                    </span>
-                  )}
-                </div>
-                {status?.model && (
-                  <p className="text-sm text-muted-foreground">Model: {status.model}</p>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Scenario Results</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-3">
-                  {scenarios.map((s, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center justify-between p-3 rounded-lg border border-border bg-card/50"
-                    >
-                      <div>
-                        <p className="font-medium text-sm">{s.scenario}</p>
-                        <p className="text-xs text-muted-foreground">{s.target}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold">
-                          {((s.score ?? 0) * 100).toFixed(0)}%
-                        </span>
-                        <Badge variant={s.resolution_status === "resolved" ? "default" : "secondary"} className="text-xs">
-                          {s.resolution_status ?? "—"}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {report?.has_report && report?.content && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Evaluation Report</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <pre className="text-sm text-muted-foreground whitespace-pre-wrap font-sans max-h-[480px] overflow-y-auto rounded-lg bg-slate-900/50 p-4 border border-border">
-                  {report.content}
-                </pre>
-              </CardContent>
-            </Card>
-          )}
-        </>
-      )}
+      {live?.has_results && <LiveRuns status={live} />}
     </div>
   );
 }

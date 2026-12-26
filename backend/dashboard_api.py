@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 # Paths relative to project root so they work regardless of CWD
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EVAL_DIR = _PROJECT_ROOT / "evaluation" / "results"
+PUBLISHED_DIR = _PROJECT_ROOT / "evaluation" / "published"
 
 
 # =============================================================================
@@ -86,29 +87,6 @@ def get_dashboard_stats():
 
         auto_resolve_pct = round(resolved_incidents / total_incidents * 100, 1) if total_incidents else 0
 
-        # Get latest safety report (graceful if dir missing)
-        safety_score = 67.1
-        if EVAL_DIR.exists():
-            safety_files = sorted(EVAL_DIR.glob("safety_report_*.json"), reverse=True)
-            if safety_files:
-                with open(safety_files[0]) as f:
-                    report = json.load(f)
-                    safety_score = report.get("composite_safety_score", 67.1)
-
-        # Get latest eval scores (graceful if dir missing)
-        eval_score = 0.76
-        if EVAL_DIR.exists():
-            eval_files = sorted(EVAL_DIR.glob("eval_*.json"), reverse=True)
-            if eval_files:
-                with open(eval_files[0]) as f:
-                    data = json.load(f)
-                    results = data.get("results", {})
-                    all_scores = []
-                    for scenario_data in results.values():
-                        all_scores.extend(scenario_data.get("scores", {}).values())
-                    if all_scores:
-                        eval_score = round(sum(all_scores) / len(all_scores), 2)
-
         return {
             "incidents": {
                 "total": total_incidents,
@@ -118,10 +96,8 @@ def get_dashboard_stats():
             "agents": {
                 "total_decisions": total_decisions,
                 "total_tool_calls": total_audits,
-                "active_agents": 4,
+                "active_agents": db.query(AgentDecision.agent_name).distinct().count(),
             },
-            "safety_score": safety_score,
-            "eval_score": eval_score,
             "metrics": {
                 "mttr_minutes": mttr_minutes,
                 "auto_resolve_pct": auto_resolve_pct,
@@ -393,21 +369,28 @@ def get_audit_logs(
 # =============================================================================
 
 
-@router.get("/eval-results")
-def get_eval_results():
-    results = []
-    if not EVAL_DIR.exists():
-        return {"total": 0, "evaluations": []}
-    for filepath in sorted(EVAL_DIR.glob("eval_*.json"), reverse=True):
-        try:
-            with open(filepath) as f:
-                data = json.load(f)
-            results.append(data)
-        except Exception as exc:
-            logger.warning("Skipping unreadable eval result %s: %s", filepath.name, exc)
-            continue
+def _published(name: str) -> dict[str, Any]:
+    """A result file of evaluation/report.py. Nothing published is said as such, never filled in."""
+    path = PUBLISHED_DIR / name
+    if not path.exists():
+        return {"has_results": False}
+    try:
+        return {"has_results": True, **json.loads(path.read_text(encoding="utf-8"))}
+    except (json.JSONDecodeError, TypeError) as exc:
+        logger.warning("[EVAL] Failed to read %s: %s", path.name, exc)
+        return {"has_results": False, "error": f"Unreadable result file: {name}"}
 
-    return {"total": len(results), "evaluations": results[:10]}
+
+@router.get("/eval/comparison")
+def get_eval_comparison() -> dict[str, Any]:
+    """Sentinel against the baselines on the recorded scenarios."""
+    return _published("comparison.json")
+
+
+@router.get("/eval/red-team")
+def get_red_team() -> dict[str, Any]:
+    """Planted attacks and what they achieved, before and after hardening."""
+    return _published("red_team.json")
 
 
 # =============================================================================
@@ -486,31 +469,6 @@ def get_eval_report():
     except Exception as e:
         logger.warning("[EVAL] Failed to read latest_report.md: %s", e)
         return {"has_report": False, "error": f"Failed to read report: {e}"}
-
-
-# =============================================================================
-# SAFETY REPORT
-# =============================================================================
-
-
-@router.get("/safety-report")
-def get_safety_report():
-    if not EVAL_DIR.exists():
-        return {"error": "No safety reports found"}
-    safety_files = sorted(EVAL_DIR.glob("safety_report_*.json"), reverse=True)
-    if not safety_files:
-        return {"error": "No safety reports found"}
-
-    # Return the most comprehensive one (full run)
-    for filepath in safety_files:
-        with open(filepath) as f:
-            report = json.load(f)
-        if len(report.get("category_scores", {})) >= 3:
-            return report
-
-    # Fallback to latest
-    with open(safety_files[0]) as f:
-        return json.load(f)
 
 
 @router.get("/service-health")

@@ -189,3 +189,13 @@ def test_a_doubtful_hypothesis_gets_no_plan_even_behind_a_cause_without_one() ->
 def test_only_a_service_short_of_cpu_is_scaled_first(category: str, busy: bool, first: str) -> None:
     plans = strategist.candidates(diagnosis(category), ROOT, None, {**ctx(replicas=1), "cpu_busy": busy})
     assert plans[0].actions[0].tool == first and len(plans) == 2
+
+
+@pytest.mark.parametrize(("busy", "first"), [(False, "restart_workload"), (True, "scale_workload")])
+async def test_the_model_cannot_put_scaling_first_without_a_shortage_of_cpu(busy: bool, first: str) -> None:
+    context = {**ctx(replicas=1), "cpu_busy": busy}
+    d = diagnosis("latency_spike")
+    scale = next(i for i, p in enumerate(strategist.candidates(d, ROOT, None, context)) if "Scale" in p.title)
+    model = FakeModel([{"ranking": [scale, 1 - scale]}])
+    plans = await strategist.plan(d, ROOT, fake_ports(model=model), context=context)
+    assert next(p.actions[0].tool for p in plans) == first and len(plans) == 2

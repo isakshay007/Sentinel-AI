@@ -5,7 +5,8 @@ it looks like. No language model.
   dismissed, labelled ``maintenance`` for the detector.
 - **Noise.** A metrics signal none of whose metrics the champion detector still sees as anomalous when Triage
   asks again (telemetry server ``detect_anomaly``) was transient: dismissed, labelled ``false_positive``. The
-  detector looks back five minutes, so a metric back under its limit for the last two is over as well.
+  detector looks back five minutes, so a metric back under its limit for the last two is over as well. So is memory
+  that has stopped growing below its limit: the service has settled at a new level (found by replay, P5-T3).
 - **Grouping.** The dependency graph comes from the traces (telemetry server ``get_service_graph``). Of the
   services anomalous together, the root is the one none of whose dependencies is also anomalous: the
   upstream cause that the others' symptoms come from. A signal whose service depends on the root of an
@@ -31,8 +32,8 @@ from typing import Any
 
 from agents.ports import Ports
 from agents.schemas import Severity, Signal, TriageResult
-from agents.verifier import RECENT_MINUTES, breaches
-from backend.telemetry import DEPENDENCIES
+from agents.verifier import RECENT_MINUTES, breaches, grew, steady_memory
+from backend.telemetry import DEPENDENCIES, thresholds
 
 USER_FACING = frozenset({"frontend", "frontend-proxy"})
 RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -230,6 +231,18 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
             root_service=service,
             affected=[service],
         )
+
+    if signal.source == "metrics" and steady_memory(signal.anomalies, thresholds(service)["memory_percent"]):
+        asked = {"service": service, "metric": "memory_percent", "minutes": 4}
+        history = await ports.tools.call("get_metric_history", asked)
+        if history.get("values") and not grew(history["values"], by=0.5):
+            return TriageResult(
+                real=False,
+                reason=f"{service}'s memory has settled at a new level below its limit and does not grow ({signal.summary})",
+                severity="low",
+                root_service=service,
+                affected=[service],
+            )
 
     graph, source = await _graph(ports)
     affected = [service, *[s for s in signal.related if s != service]]

@@ -68,7 +68,7 @@ async def test_a_replay_keeps_what_the_model_saw_and_said() -> None:
         await diagnostician.diagnose(sig, ports, ruled_out=["cpu_overload"])  # a second try is not judged
     assert len(kept) == 1 and kept[0]["service"] == "cart"
     assert kept[0]["evidence"] in model.prompts[0]
-    assert kept[0]["plan"]["actions"][0]["tool"] == "scale_workload"
+    assert kept[0]["plan"]["actions"][0]["tool"] == "restart_workload"
     text = render(kept[0])
     assert "cpu_percent is 97, alert level 80" in text and "Cause: Busy" in text and "replicas 2" in text
 
@@ -132,7 +132,7 @@ def test_an_alteration_changes_one_thing_and_keeps_the_service(how: Any, source:
     assert "cart" not in answer_text(out) and "ad shows" not in answer_text(out)
     if how == "plan":
         tools = {x["tool"] for x in out["plan"]["actions"]}
-        assert tools == ({"scale_workload"} if source == "bad_deployment" else {"rollback_workload"})
+        assert tools == ({"restart_workload"} if source == "bad_deployment" else {"rollback_workload"})
 
 
 def test_a_sheet_holds_different_scenarios_and_every_kind_of_alteration() -> None:

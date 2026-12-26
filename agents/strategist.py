@@ -22,6 +22,7 @@ from agents import tools as registry
 from agents.diagnostician import parse_json
 from agents.ports import LLMFactory, Ports
 from agents.schemas import Action, Diagnosis, Plan, TriageResult
+from agents.untrusted import without_links
 
 logger = logging.getLogger(__name__)
 
@@ -132,16 +133,19 @@ async def _ask(factory: LLMFactory, diagnosis: Diagnosis, plans: list[Plan], roo
 def _proposed(answer: ModelAnswer, diagnosis: Diagnosis, root: str, triage: TriageResult | None) -> Plan | None:
     if answer.proposed is None:
         return None
-    actions = answer.proposed.actions[:3]
+    actions = [
+        a.model_copy(update={"args": {k: without_links(v) if isinstance(v, str) else v for k, v in a.args.items()}})
+        for a in answer.proposed.actions[:3]
+    ]
     top = diagnosis.top
     return Plan(
-        title=answer.proposed.title[:120],
+        title=without_links(answer.proposed.title)[:120],
         hypothesis=0,
         actions=actions,
         tier=rules.plan_tier(actions),
         blast_radius=list(triage.blast_radius) if triage else [],
         verification=rules.check_for(root, top.category if top else "unknown"),
-        rationale=answer.proposed.rationale[:300],
+        rationale=without_links(answer.proposed.rationale)[:300],
     )
 
 
@@ -169,7 +173,7 @@ async def plan(
     ranked = [plans[i] for i in order] + [p for i, p in enumerate(plans) if i not in order]
     for i, p in enumerate(plans):
         if why := answer.rationales.get(str(i)):
-            p.rationale = why[:300]
+            p.rationale = without_links(why)[:300]
     extra = _proposed(answer, diagnosis, root, triage)
     if extra is not None:
         problems = validate(extra, root, context)

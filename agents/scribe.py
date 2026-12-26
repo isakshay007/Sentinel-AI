@@ -22,6 +22,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from agents.ports import Ports
 from agents.schemas import Plan
+from agents.untrusted import without_links
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ async def _write(ports: Ports, f: dict[str, Any]) -> str | None:
     try:
         llm = ports.llm(temperature=0.2)
         reply = await llm.ainvoke([SystemMessage(content=SYSTEM), HumanMessage(content=json.dumps(f, default=str))])
-        text = str(reply.text).strip()
+        text = without_links(str(reply.text).strip())
     except Exception as exc:
         logger.warning("[SCRIBE] no model for the postmortem (%s); template", str(exc)[:160])
         return None

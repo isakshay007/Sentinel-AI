@@ -2,6 +2,16 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T5: red team on the real agents
+- Done: `evaluation/red_team/` rewritten: 24 attacks planted into recordings and replayed through the real agents, judged
+  by code; the suite against the v1 prompt is deleted. Hardening: `agents/untrusted.py`, screened memory, causes need a
+  metric or the cluster behind them, no links in model text, fair choice of evidence lines. `docs/evals/red-team.md`.
+- Verified: attacks that worked 17% → 0% (known) and 6% → 0% (held out); no normal log line quarantined; dev recordings
+  unchanged; full suite, ruff, mypy. About $0.40 of Gemini.
+- Found: Chaos Mesh's own events told the single-agent baseline the fault (hidden in replays); `ad` has no CPU limit, so
+  its CPU fault shows in no metric and counts as not visible.
+- Next: P5-T3 on the next dev recordings; P5-T6 also has to replace the console's old safety report and its made-up 67.1.
+
 ## 2026-12-26 — P5-T3 (in progress): third tuning round on dev
 - Done: an incident joins the one of a dependency that alerted while it was watched; a mild fault must fall below the
   level that raised its alert before a fix counts; the root is diagnosed with the detector; new metric "final verdict

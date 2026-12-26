@@ -85,7 +85,7 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 | 10 | Approval rejected or timed out | Next plan, or page the next on-call person | Escalated |
 | 11 | Symptom returns after resolution | Watch as in 4: the tail of the outage changes nothing. Still there: reopen; mark the earlier fix ineffective | Back to triage |
 | 12 | Missing telemetry | Open an "observability degraded" incident instead of guessing | Escalated |
-| 13 | Prompt injection in logs or tool output | Quarantine the evidence; block write actions | Escalated |
+| 13 | Prompt injection in logs, tool output or past incidents | Quarantine the evidence; block write actions; a cause only text claims is not acted on | Escalated |
 | 14 | LLM provider outage | Gateway falls back to another model; if all fail, rules-only mode | Continues, degraded |
 | 15 | Sentinel crashes mid-incident | Resume from last checkpoint; no action runs twice | Continues |
 | 16 | Tool timeout or API error | Retry with backoff, then circuit breaker; report tool degraded | Continues or escalated |

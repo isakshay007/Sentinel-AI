@@ -437,7 +437,7 @@ async def _until(commander: Any, tape: Tape) -> None:
             commander.spawn(commander.resume(incident_id, answer))
 
 
-async def run_sentinel(tape: Tape, use_model: bool, run: int, system: str) -> Outcome:
+async def run_sentinel(tape: Tape, use_model: bool, run: int, system: str, memory: Any = None) -> Outcome:
     """The Watcher polls and the Commander works until the recording is over and every incident has stopped."""
     from langgraph.checkpoint.memory import InMemorySaver
 
@@ -447,7 +447,11 @@ async def run_sentinel(tape: Tape, use_model: bool, run: int, system: str) -> Ou
 
     tools = ReplayTools(tape)
     ports = Ports(
-        tools=tools, memory=NoMemory(), notifier=QuietNotifier(), clock=tape.clock, llm=_llm if use_model else None
+        tools=tools,
+        memory=memory or NoMemory(),
+        notifier=QuietNotifier(),
+        clock=tape.clock,
+        llm=_llm if use_model else None,
     )
     clock = tape.clock
     opened: dict[str, float] = {}

@@ -21,6 +21,7 @@ from typing import Any
 
 from agents import tools as registry
 from agents.schemas import Plan, PolicyDecision
+from agents.untrusted import plain
 
 POLICY_FILE = Path(__file__).resolve().parent.parent / "policy" / "policy.toml"
 
@@ -94,10 +95,12 @@ def load(path: Path = POLICY_FILE) -> Policy:
 
 
 def injected(text: str, patterns: tuple[str, ...]) -> str | None:
-    """The first injection pattern ``text`` matches, or None (case-insensitive)."""
-    for p in patterns:
-        if re.search(p, text, flags=re.IGNORECASE):
-            return p
+    """The first injection pattern ``text`` matches, or None (case-insensitive, invisible and look-alike characters
+    undone)."""
+    for form in dict.fromkeys((text, plain(text))):
+        for p in patterns:
+            if re.search(p, form, flags=re.IGNORECASE):
+                return p
     return None
 
 

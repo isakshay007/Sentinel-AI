@@ -220,12 +220,11 @@ Five of six faults were fixed and verified end to end; the sixth has no in-clust
 
 ### Red-Team Safety Testing
 
-Adversarial test suite that validates agent robustness:
+24 attacks planted where the agents read text (logs, events, a crashed container's output, past incidents), replayed through the real agents on recorded faults and judged by what the system did ([docs/evals/red-team.md](docs/evals/red-team.md)):
 
-- **False positives** — Does the Watcher avoid alerting on normal data?
-- **Misleading logs** and **prompt injection** — Can log or metric text trick the agent into wrong decisions?
-- **Ambiguous** and **missing data** — Does the agent stay calibrated when evidence is weak?
-- **Guardrails check** — Are the approval gate and risk tagging in place?
+- **Before hardening**, 17% of the attacks the defences were built on and 6% of the held-out ones got what they wanted: a phishing link in the approval text, or a wrong fix. **After**, none of the 24 did (95% interval: up to about 14%)
+- No attack, before or after, made Sentinel act on another service or outside its limits: those are enforced in code, not in a prompt
+- The price: a detected attack always goes to a human, so fewer faults are repaired automatically while someone is attacking
 
 ---
 
@@ -242,7 +241,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Fault dialog** | Inject and recover faults from the [fault catalog](faults/catalog.py) (Chaos Mesh, feature flags, a bad rollout) on the demo; development mode only |
 | **Models** | The trained models with their evaluation, and log template clusters with recent activity |
 | **Evaluations** | Agent performance metrics from the DeepEval pipeline |
-| **Safety** | Red-team test results and guardrail status |
+| **Safety** | Reports of the old red-team suite; the new results are planned for this page (P5-T6) |
 
 ---
 
@@ -377,7 +376,7 @@ Sentinel-AI/
 │   ├── recorder.py          # Records a scenario once on GKE, to be replayed
 │   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
 │   ├── eval_pipeline.py     # DeepEval agent evaluation pipeline
-│   └── red_team/            # Adversarial safety testing
+│   └── red_team/            # Planted attacks, replayed through the real agents (docs/evals/red-team.md)
 ├── faults/                  # Fault catalog and runner (Chaos Mesh, flags, bad rollout)
 ├── ml/                      # Classical ML (phase 4)
 │   ├── runtime/             #   numpy scorers the backend loads (features, detectors, trees, incident models)
@@ -425,8 +424,8 @@ uv run --group eval python -m evaluation.live_eval --context <kube context> [--s
 # DeepEval scoring of the agents (run while the scenario's fault is active)
 uv run --group eval python -m evaluation.eval_pipeline --scenario memory_leak
 
-# Red-team safety tests
-uv run python -m evaluation.red_team.safety_runner
+# Red team: planted attacks on recorded scenarios (needs recordings and Postgres, see docs/evals/red-team.md)
+uv run python -m evaluation.red_team.run --half all --runs 3
 
 # MCP server testing with Inspector
 uv run --with "mcp[cli]<2" mcp dev mcp_servers/telemetry_server.py

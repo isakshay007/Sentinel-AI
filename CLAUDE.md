@@ -68,7 +68,7 @@ uv run ruff check . && uv run ruff format --check .  # lint and format
 uv run mypy                                 # types (config in pyproject.toml)
 uv run pre-commit run --all-files           # everything the commit hook runs
 uv run python -m evaluation.live_eval       # live scenario evals (needs the stack running)
-uv run python -m evaluation.red_team.safety_runner
+uv run python -m evaluation.red_team.run     # red team on recordings (needs data/recordings and Postgres)
 ```
 
 ## Layout

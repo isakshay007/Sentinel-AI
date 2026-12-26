@@ -10,6 +10,9 @@ rather than calling the fix a failure and trying another (situation 16).
 Two ways a first look is wrong, both found by replay (P5-T3): the last minutes of an outage arrive late, so a fix
 that seems to have failed is looked at once more; and a service that answers nothing has no slow request and no
 error either, so silence where there was traffic before is not recovery.
+
+A fault can also be real and stay below the fixed limits: 7% errors, limit 10%. Those limits then prove nothing, and
+the metric must be back under the level that raised the alert.
 """
 
 from __future__ import annotations
@@ -44,6 +47,28 @@ def breaches(service: str, metrics: dict[str, Any]) -> list[str]:
     ]
     if metrics.get("up") == 0:
         out.insert(0, "no available replica")
+    return out
+
+
+def unmoved(service: str, signal: Signal, after: dict[str, Any]) -> list[str]:
+    """Metrics that raised the alert below the fixed limit and are still over the alert's own level. Not memory: a
+    service rests at its own level, which can be over the alert's (``email`` at 70%, alert at 60%), and what makes a
+    leak is growth. Not restarts: a counter that remembers those before the fix."""
+    fixed = thresholds(service)
+    out = []
+    for a in signal.anomalies:
+        metric = str(a.get("metric"))
+        if metric not in fixed or metric in ("restarts", "memory_percent") or signal.service != service:
+            continue
+        level, before, now = a.get("threshold"), a.get("value"), after.get(metric)
+        if (
+            not isinstance(level, int | float)
+            or not isinstance(before, int | float)
+            or not isinstance(now, int | float)
+        ):
+            continue
+        if before < fixed[metric] and level <= now < fixed[metric]:
+            out.append(f"{metric} {now} >= {level}, the level that raised the alert")
     return out
 
 
@@ -123,6 +148,7 @@ async def _look(plan: Plan, signal: Signal, service: str, ports: Ports, fixed_at
         if settled(workload, fixed_at):
             reason = f"{service} back under every threshold; its pods are ready and none restarted since the fix"
             return Verification(recovered=True, before=before, after=after, reason=reason)
+    still += unmoved(service, signal, after)
     if not still:
         return Verification(recovered=True, before=before, after=after, reason=f"{service} back under every threshold")
     reason = ("worse: " if worse else "not recovered: ") + "; ".join(still)

@@ -23,7 +23,7 @@ from collections.abc import Awaitable
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from agents import rules
 from agents.ports import LLMFactory, Ports
@@ -62,6 +62,14 @@ class _ModelHypothesis(BaseModel):
     confidence: float = Field(ge=0, le=1)
     evidence: list[str] = Field(default_factory=list)
     ruled_out: list[str] = Field(default_factory=list)
+
+    @field_validator("evidence", "ruled_out", mode="before")
+    @classmethod
+    def _as_text(cls, value: Any) -> Any:
+        """Models sometimes write a list entry as an object, {"category": .., "reason": ..}: keep its words."""
+        if not isinstance(value, list):
+            return value
+        return [": ".join(str(x) for x in v.values()) if isinstance(v, dict) else v for v in value]
 
 
 class ModelAnswer(BaseModel):

@@ -9,7 +9,8 @@ it looks like. No language model.
 - **Grouping.** The dependency graph comes from the traces (telemetry server ``get_service_graph``). Of the
   services anomalous together, the root is the one none of whose dependencies is also anomalous: the
   upstream cause that the others' symptoms come from. A signal whose service depends on the root of an
-  incident already open joins that incident instead of opening a second (situation 8).
+  incident already open joins that incident instead of opening a second (situation 8). So does one whose dependency
+  raised its own alert while this one was being watched, and still shows it (found by replay, P5-T3).
 - **Recent change.** A rollout of the root in the last 30 minutes is attached for the Diagnostician.
 - **Severity and blast radius.** Every service that calls the root, directly or not, is in the blast radius.
   Critical when the root is down, a user-facing service shows symptoms, or three or more services do; a
@@ -182,8 +183,25 @@ async def _healthy(ports: Ports, service: str) -> bool:
     return not breaches(service, {**(now.get("metrics") or {}), "up": now.get("up")})
 
 
+async def _watched_cause(
+    signal: Signal, ports: Ports, graph: dict[str, list[str]], active: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """The incident, still being watched, of a service this one depends on that is failing too: the likelier cause.
+    Not when the two depend on each other: each would wait for the other."""
+    below = callees(graph, signal.service)
+    found: dict[str, dict[str, Any]] = {}
+    for inc in active:
+        other = inc.get("root_service")
+        if not inc.get("signal") or other not in below or signal.service in callees(graph, other):
+            continue
+        if not await subsided(ports, Signal.model_validate(inc["signal"])):
+            found.setdefault(other, inc)
+    return found[root_of(graph, sorted(found), sorted(found)[0])] if found else None
+
+
 async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | None = None) -> TriageResult:
-    """``active``: the other incidents still open, as ``{"id": ..., "root_service": ...}``."""
+    """``active``: the other incidents still open, as ``{"id": ..., "root_service": ...}``; one not triaged yet also
+    has its ``signal``, and its root is only the service that alerted."""
     from agents.policy import load
 
     policy = ports.policy or load()
@@ -214,6 +232,8 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
 
     for inc in active or []:
         other = inc.get("root_service")
+        if inc.get("signal"):
+            continue
         if other and other != service and other in callees(graph, service) and not await _healthy(ports, other):
             return TriageResult(
                 real=True,
@@ -223,6 +243,18 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
                 affected=affected,
                 parent_incident_id=str(inc["id"]),
             )
+
+    cause = await _watched_cause(signal, ports, graph, active or [])
+    if cause is not None:
+        other = str(cause["root_service"])
+        return TriageResult(
+            real=True,
+            reason=f"{service} depends on {other}, which alerted too (incident {str(cause['id'])[:8]}): a cascade",
+            severity=signal.severity,
+            root_service=other,
+            affected=affected,
+            parent_incident_id=str(cause["id"]),
+        )
 
     radius = callers(graph, root)
     change = await _recent_change(ports, root) if signal.source != "missing_telemetry" else None

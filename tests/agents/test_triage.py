@@ -191,3 +191,30 @@ async def test_looking_again_brings_the_values_up_to_date() -> None:
     assert now.summary == "cpu_percent=96.0, response_time_ms=160.0" and now.severity == "critical"
     blind = FakeTools({"get_current_metrics": {"error": "timed out"}})
     assert await triage.look_again(first, fake_ports(blind)) == first
+
+
+WATCHED = {"id": "cart-incident", "root_service": "cart", "signal": slow().model_dump(mode="json")}
+
+
+@pytest.mark.parametrize(
+    ("still_failing", "graph", "parent"),
+    [
+        (True, {"checkout": ["cart"]}, "cart-incident"),
+        (False, {"checkout": ["cart"]}, None),  # cart's alert is already over
+        (True, {"checkout": ["email"]}, None),  # checkout does not depend on cart
+        (True, {"checkout": ["cart"], "cart": ["checkout"]}, None),  # each would wait for the other
+    ],
+)
+async def test_a_dependency_that_alerted_while_this_one_was_watched_is_the_cause(
+    still_failing: bool, graph: dict, parent: str | None
+) -> None:
+    tools = FakeTools(
+        {
+            "get_current_metrics": BROKEN,
+            "get_service_graph": {"graph": graph},
+            "detect_anomaly": lambda a: {"is_anomalous": a["service"] == "checkout" or still_failing},
+        }
+    )
+    result = await triage.triage(slow("checkout"), fake_ports(tools), [WATCHED])
+    assert result.parent_incident_id == parent
+    assert result.root_service == ("cart" if parent else "checkout")

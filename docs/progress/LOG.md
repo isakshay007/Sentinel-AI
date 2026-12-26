@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T3 (in progress): third tuning round on dev
+- Done: an incident joins the one of a dependency that alerted while it was watched; a mild fault must fall below the
+  level that raised its alert before a fix counts; the root is diagnosed with the detector; new metric "final verdict
+  right". Table in `docs/v2/tasks/P5-T3.md`.
+- Verified: full suite, ruff, mypy; 11 dev recordings × 3 (about $0.16 of Gemini, all passes).
+- Next: more dev recordings from window 2, then the full run.
+
 ## 2026-12-26 — P5-T3 (in progress): tuning on dev
 - Done: seven general fixes in the agents and the detector's evidence rule, each found on a dev recording and tested:
   memory alarms, watching before acting, a second look and a silence check in the Verifier, no "bad deployment" without

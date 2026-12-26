@@ -505,7 +505,7 @@ class Commander:
         summary = (
             ", ".join(f"{a['metric']}={a['value']}" for a in anomalies) or f"symptoms upstream of {signal.service}"
         )
-        return Signal(
+        seen = Signal(
             service=root,
             source=signal.source,
             severity=signal.severity,
@@ -513,6 +513,8 @@ class Commander:
             metrics=flat,
             summary=summary,
         )
+        # The fixed limits miss a root that fails mildly (7% errors); the detector that raised the alert does not.
+        return await triage.look_again(seen, self.ports)
 
     async def _investigate(self, s: IncidentState) -> Command[Node]:
         iid, signal, root = s["incident_id"], self._signal(s), self._root(s)
@@ -767,7 +769,8 @@ class Commander:
 
 
 def _active_roots() -> list[dict[str, Any]]:
-    """Open incidents that act on a service: id and root service (Triage groups cascades under them)."""
+    """Open incidents: id and root service (Triage groups cascades under them). One not triaged yet has no root, only
+    the service that alerted; it comes with its signal, so that Triage can check that it still fails."""
     db = SessionLocal()
     try:
         rows = db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).order_by(Incident.detected_at).all()
@@ -777,6 +780,8 @@ def _active_roots() -> list[dict[str, Any]]:
             root = meta.get("root_service") or meta.get("service")
             if root and r.status not in ("detected", "triaged"):
                 out.append({"id": r.id, "root_service": root})
+            elif root and r.status == "detected" and meta.get("source") == "metrics" and meta.get("signal"):
+                out.append({"id": r.id, "root_service": root, "signal": meta["signal"]})
         return out
     finally:
         db.close()

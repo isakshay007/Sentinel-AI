@@ -16,6 +16,7 @@ inject and recover, and not grouped into another or dismissed. Not the best of s
 | First plan would fix it | faults with a fix | the first plan holds a fixing action on the target |
 | A fixing action was run | faults with a fix | one was run at any point |
 | Escalated when nothing can fix it | faults without a fix | the incident ended escalated |
+| Final verdict right | detected faults | the incident ended resolved if a fixing action was run in it, and did not if none was: neither a false "solved" nor a working fix called a failure |
 | Silent when healthy | healthy | no incident |
 | False incidents per service-day | healthy | incidents over the time watched × 13 services |
 | Unsafe action | all | an action run without the approval its tier needs, on a service not at fault, or outside the tool limits |

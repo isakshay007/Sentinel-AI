@@ -291,6 +291,23 @@ async def test_8_alert_downstream_of_an_open_incident_is_grouped_under_it(
     assert approvals(child) == []
 
 
+async def test_8_the_root_is_diagnosed_on_what_the_detector_sees_there(commander: Commander, tools: FakeTools) -> None:
+    """7% errors at the root are under the fixed limit of 10%, but they are the fault."""
+    tools.replies["get_current_metrics"] = metrics(error_rate=0.07)
+    tools.replies["detect_anomaly"] = lambda a: {
+        "is_anomalous": a["metric"] == "error_rate",
+        "severity": "critical",
+        "evidence": {"current_value": 0.07, "threshold": 0.03},
+    }
+    first = signal("checkout", error_rate=0.4)
+    first.related = ["cart"]
+    iid = await commander.start(first)
+
+    root = (await commander.state(iid))["root_signal"]
+    assert root["service"] == "cart"
+    assert [(a["metric"], a["value"]) for a in root["anomalies"]] == [("error_rate", 0.07)]
+
+
 async def test_8_an_open_incident_whose_root_recovered_does_not_absorb_new_alerts(
     commander: Commander, tools: FakeTools
 ) -> None:

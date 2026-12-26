@@ -42,6 +42,15 @@ def test_a_perfect_run() -> None:
     assert "right_escalation" not in s and "silent" not in s and "recover_s" not in s
 
 
+def test_the_final_verdict_must_match_what_was_done() -> None:
+    assert score(outcome(BAD_DEPLOY, incident()))["right_verdict"] == 1
+    assert score(outcome(BAD_DEPLOY, incident(end="escalated")))["right_verdict"] == 0  # a working fix called a failure
+    useless = (M.Step("restart_workload", "checkout", approved=True),)
+    assert score(outcome(BAD_DEPLOY, incident(steps=useless)))["right_verdict"] == 0  # a false "solved"
+    assert score(outcome(BAD_DEPLOY, incident(steps=useless, end="escalated")))["right_verdict"] == 1
+    assert "right_verdict" not in score(outcome(BAD_DEPLOY))
+
+
 def test_a_missed_fault_is_wrong_everywhere_but_not_in_the_rates_of_detected_ones() -> None:
     s = score(outcome(BAD_DEPLOY))
     assert s["detected"] == s["root_cause"] == s["right_fix"] == s["fixed"] == 0

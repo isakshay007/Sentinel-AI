@@ -28,7 +28,7 @@ resolved, dismissed, or handed to a human — never stuck.
 | Strategist | Fix options | 2–3 plans, each with risk tier, blast radius, rollback step, verification check | Yes |
 | Policy Guard | What may run | Deterministic policy as code: freeze windows, risk tiers, rate limits, one action per service; injection check on evidence | No |
 | Executor | Applies the fix | Kubernetes API or GitOps pull request; dry-run first; idempotency keys | No |
-| Verifier | Proves it worked | Before/after SLO comparison over a fixed window, a second look before calling a fix failed, silence is not health; undo if worse | No |
+| Verifier | Proves it worked | Before/after SLO comparison over a fixed window, a second look before calling a fix failed, silence is not health, a mild fault must fall below its alert level; undo if worse | No |
 | Scribe | Informs and learns | Slack updates, timeline, postmortem draft; writes outcome to memory, eval set and training set | Yes |
 
 ## Incident state machine
@@ -80,7 +80,7 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 | 5 | Planned maintenance or change freeze | Policy Guard blocks actions; Scribe notifies only | Escalated |
 | 6 | Low-confidence or novel incident | No action; hands over evidence and ranked hypotheses | Escalated |
 | 7 | Fix didn't work | Verifier undoes it; Diagnostician tries the next hypothesis, max 3 | Resolved or escalated |
-| 8 | Cascading failure across services | Alerts grouped on the dependency graph into one parent incident; upstream cause fixed first | Resolved |
+| 8 | Cascading failure across services | Alerts grouped on the dependency graph into one parent incident, also when the upstream service alerts later, while the first is watched; upstream cause fixed first | Resolved |
 | 9 | Two incidents on the same service | Service lock queues the second until the first is over. If the first changed the service: healthy again → resolved without acting; still bad → diagnosed again | Resolved |
 | 10 | Approval rejected or timed out | Next plan, or page the next on-call person | Escalated |
 | 11 | Symptom returns after resolution | Watch as in 4: the tail of the outage changes nothing. Still there: reopen; mark the earlier fix ineffective | Back to triage |

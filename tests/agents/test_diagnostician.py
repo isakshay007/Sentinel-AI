@@ -143,3 +143,12 @@ async def test_a_bad_deployment_needs_a_deployment(recent: bool, top: str) -> No
     context = {"history": {"recent_deploy": recent, "revisions": [{}, {}]}}
     d = await diagnostician.diagnose(SIG, fake_ports(tools(), FakeModel([answer])), context=context)
     assert d.top is not None and d.top.category == top
+
+
+async def test_list_entries_written_as_objects_keep_the_answer() -> None:
+    odd = {"category": "service_down", "reason": "up is 1"}
+    answer = {**ANSWER, "hypotheses": [{**ANSWER["hypotheses"][0], "ruled_out": [odd]}]}  # type: ignore[dict-item]
+    model = FakeModel([answer])
+    d = await diagnostician.diagnose(SIG, fake_ports(tools(), model))
+    assert not d.degraded and len(model.prompts) == 1
+    assert d.hypotheses[0].ruled_out == ["service_down: up is 1"]

@@ -116,3 +116,31 @@ async def test_silence_is_recovery_only_for_a_service_that_was_silent_before(poi
     assert v.recovered is recovered
     if not recovered:
         assert "answered no request" in v.reason and sum(clock.slept) == verifier.SILENT_AFTER
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "recovered"),
+    [
+        (0.07, 0.076, False),  # never over the fixed 10%: being under it proves nothing
+        (0.07, 0.01, True),
+        (0.30, 0.05, True),  # was over the fixed limit, and is well under it now
+    ],
+)
+async def test_a_mild_fault_must_fall_below_the_level_that_raised_the_alert(
+    before: float, after: float, recovered: bool
+) -> None:
+    mild = signal("cart", error_rate=before)
+    mild.anomalies[0]["threshold"] = 0.03
+    tools = FakeTools({"get_current_metrics": metrics(error_rate=after)})
+    v = await verifier.verify(PLAN, mild, "cart", fake_ports(tools))
+    assert v.recovered is recovered
+    if not recovered:
+        assert "the level that raised the alert" in v.reason
+
+
+async def test_memory_at_the_level_a_service_rests_at_is_recovery() -> None:
+    """``email`` rests at 70% of its limit; the alert came at 60%, for the growth."""
+    leak = signal("email", memory_percent=76.0)
+    leak.anomalies[0]["threshold"] = 60.0
+    tools = FakeTools({"get_current_metrics": metrics(memory_percent=70.0)})
+    assert (await verifier.verify(PLAN, leak, "email", fake_ports(tools))).recovered

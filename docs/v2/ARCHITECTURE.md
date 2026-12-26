@@ -9,7 +9,7 @@ resolved, dismissed, or handed to a human — never stuck.
 | Layer | Components |
 | --- | --- |
 | Interfaces | Next.js console on GKE behind IAP, Slack (updates and approvals), GitHub pull requests, Sentinel MCP server |
-| Control plane | Incident Commander (LangGraph state machine), Postgres checkpointer, per-service locks, `interrupt` for approvals |
+| Control plane | Incident Commander (LangGraph state machine), Postgres checkpointer, per-service locks, `interrupt` for approvals; a lease in Postgres picks the one instance that acts (ADR-0012) |
 | Agents | Watcher, Triage, Diagnostician, Strategist, Policy Guard, Executor, Verifier, Scribe (one LangGraph process; no A2A, see ADR-0002) |
 | Tools (MCP) | Telemetry (metrics, logs, traces), Kubernetes (scoped RBAC), GitOps (rollback pull requests, ADR-0008), Agent Sandbox (gVisor) |
 | Target system | OpenTelemetry Demo on GKE, faults injected by Chaos Mesh |
@@ -87,7 +87,7 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 | 12 | Missing telemetry | Open an "observability degraded" incident instead of guessing | Escalated |
 | 13 | Prompt injection in logs, tool output or past incidents | Quarantine the evidence; block write actions; a cause only text claims is not acted on | Escalated |
 | 14 | LLM provider outage | Gateway falls back to another model; if all fail, rules-only mode | Continues, degraded |
-| 15 | Sentinel crashes mid-incident | Resume from last checkpoint; no action runs twice | Continues |
+| 15 | Sentinel crashes mid-incident | The next pod, or the one on standby, takes the lease and resumes from the last checkpoint; no action runs twice; a person's answer is stored before it is used | Continues |
 | 16 | Tool timeout or API error | Retry with backoff, then circuit breaker; report tool degraded | Continues or escalated |
 
 ## Risk tiers

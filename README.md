@@ -98,6 +98,13 @@ Every LLM call goes through [`backend/llm.py`](backend/llm.py) (Gemini Flash-Lit
 cost and budgets). Tool calls have timeouts, retries with backoff for reads and dry-runs, and a circuit breaker
 per MCP server (`GET /api/tools/health`).
 
+### Releases of Sentinel itself
+
+The backend goes out as an **Argo Rollout**. The new release runs beside the old one, looks on without acting, and is
+judged by Sentinel's own service levels (`backend/canary_check.py`): does its API answer, does its Watcher see? Then it
+takes over, or it is taken away. A lease in Postgres makes sure that only one instance ever acts
+([ADR-0012](docs/adr/0012-one-acts-two-may-run.md)). Measured on kind; on GKE from the next window on.
+
 ### Always-On Watcher Loop
 
 The Watcher runs as a **continuous background loop** (every 15 s by default). Each poll checks liveness from the Kubernetes API (a Deployment with no available replica is down at once) and scores every service's last minutes with the **champion ML detector** (an Isolation Forest or an LSTM autoencoder, below). A signal that persists for consecutive polls starts an incident in the Commander, unless the service already has an open incident; a service whose telemetry goes missing while it has running pods opens an "observability degraded" incident instead of a guess. Liveness and missing telemetry stay facts: no model decides them.

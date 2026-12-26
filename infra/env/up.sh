@@ -63,6 +63,7 @@ kubectl --context "$CTX" apply -k "$ROOT/deploy/k8s/overlays/gke"
 kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeout=15m
 "$ROOT/deploy/otel-demo/install.sh" "$CTX" gke
 "$ROOT/deploy/chaos-mesh/install.sh" "$CTX"
+"$ROOT/deploy/argo-rollouts/install.sh" "$CTX" # Sentinel's backend is a Rollout (P6-T4)
 # Argo CD deploys Sentinel (deploy/helm/sentinel: backend, console, ServiceAccount, Role, and with a host the
 # Ingress) from branch `deploy`; after the demo, whose namespace holds the Role.
 "$ROOT/deploy/argocd/install.sh" "$CTX" "$HOST"

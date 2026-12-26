@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P6-T4 (in progress): releases that prove themselves first
+- Done: leases in Postgres (`agents/leases.py`): two instances may run, one acts (ADR-0012); the backend is an Argo Rollout
+  with a release check by its own service levels; answers of people are stored before they are used.
+- Verified: two-instance tests on Postgres; on kind a good release took over in 171 s, and a release that could not read
+  telemetry, though ready by its probe, was taken away after 172 s.
+- Next: a release that crashes on start, then GKE with a real bad release (P6-T5).
+
 ## 2026-12-26 — P6-T2 (in progress): Sentinel's own SLOs
 - Done: `backend/slo.py`, SLOs S6 to S8 and four alerts in Terraform, among them one for a Watcher that stopped looking.
 - Verified: tests; metrics sent to Google Cloud and queried back; the definitions accepted by Cloud Monitoring.

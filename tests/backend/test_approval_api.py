@@ -18,11 +18,8 @@ class FakeCommander:
         self.resumed: list[tuple[str, Any]] = []
         self.waiting: dict[str, Any] | None = None
 
-    def resume(self, incident_id: str, value: Any) -> None:  # the real one is a coroutine, spawned
+    async def answer(self, incident_id: str, value: Any) -> None:
         self.resumed.append((incident_id, value))
-
-    def spawn(self, _: Any) -> None:
-        pass
 
     async def waiting_on(self, incident_id: str) -> dict[str, Any] | None:
         return self.waiting

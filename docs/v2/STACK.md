@@ -37,7 +37,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | Platform | GKE Standard, one zonal Spot node, short windows (ADR-0004) + kind locally | Runs everything: Sentinel, console, target system, vLLM; gVisor for the sandbox. kind runs the same manifests on the laptop (ADR-0003) | Kubernetes |
 | | Terraform | All cloud resources as code | IaC |
 | | Helm | Packages Sentinel; installs the OTel Demo, Chaos Mesh, Argo | |
-| | Argo CD + Argo Rollouts | GitOps deploys for Sentinel **and** GitOps remediation PRs for the target system; canary with automated rollback | CI/CD, canary, rollback |
+| | Argo CD + Argo Rollouts (ADR-0012) | GitOps deploys for Sentinel **and** GitOps remediation PRs for the target system; canary with automated rollback | CI/CD, canary, rollback |
 | | GitHub Actions + Workload Identity Federation | CI and deploys with no service-account keys | CI/CD, security |
 | | Artifact Registry, Secret Manager, IAP | Images, secrets, console login | Security |
 | Target system | OpenTelemetry Demo + Chaos Mesh | A realistic microservice app and real faults to fix; `faults/` catalogs Chaos Mesh experiments, the demo's flagd flags and bad deploys (P2-T3) | Chaos engineering |

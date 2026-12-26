@@ -215,7 +215,8 @@ async def poll(commander: Commander, in_grace: bool = False, standby: bool = Fal
     except Exception as e:
         logger.warning("[WATCHER_LOOP] telemetry unavailable: %s", e)
         health = {}
-    slo.polled(complete=any(h.get("status") != "unknown" for h in health.values()))
+    readable = any(h.get("status") != "unknown" for h in health.values())
+    judged = unjudged = 0  # services the detector could and could not look at
 
     for service in SERVICES:
         down = await _check_service_liveness(service)
@@ -248,7 +249,9 @@ async def poll(commander: Commander, in_grace: bool = False, standby: bool = Fal
         except Exception as e:
             logger.warning("[WATCHER_LOOP] check_anomalies failed for %s: %s", service, e)
             _anomaly_streak[service] = 0
+            unjudged += 1
             continue
+        judged += 1
         if anomaly is None:
             _anomaly_streak[service] = 0
             continue
@@ -261,6 +264,7 @@ async def poll(commander: Commander, in_grace: bool = False, standby: bool = Fal
             else:
                 _first_bad[service] = _as_time(anomaly.get("minute"))  # only the tail of what is over: not bad yet
 
+    slo.polled(complete=readable and judged >= unjudged)
     related = [a["service"] for a, _ in confirmed]
     signals = [to_signal(a, related, source) for a, source in confirmed]
     for sig in [] if standby else signals:

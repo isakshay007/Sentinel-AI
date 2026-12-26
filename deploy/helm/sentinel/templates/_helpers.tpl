@@ -20,3 +20,8 @@ cloud.google.com/neg: '{"ingress": true}'
 cloud.google.com/backend-config: '{"default": "sentinel-iap"}'
 {{- end }}
 {{- end }}
+
+{{- /* The release: the commit whose image runs, cut to what a label may hold */ -}}
+{{- define "sentinel.release" -}}
+{{- .Values.rollout.release | default .Values.image.tag | trunc 63 -}}
+{{- end }}

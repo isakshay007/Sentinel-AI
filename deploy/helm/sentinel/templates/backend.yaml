@@ -1,21 +1,37 @@
 {{- if not .Values.image.tag }}
 {{- fail "image.tag is required: the commit SHA whose image CI pushed" }}
 {{- end }}
-apiVersion: apps/v1
-kind: Deployment
+# An Argo Rollout instead of a Deployment (P6-T4): the new release runs next to the old one, is judged
+# (canary-check.yaml), and only then replaces it. The Watcher's lease (agents/leases.py) keeps the two from acting at
+# once. A release that never becomes ready, or is judged unfit, is taken away and the old one stays.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: sentinel-backend
   namespace: {{ .Release.Namespace }}
   labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
 spec:
-  replicas: 1  # the Watcher loop runs in the process: two replicas would open every incident twice
+  replicas: 1
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 300
+  progressDeadlineAbort: true
   strategy:
-    type: Recreate  # same reason: never two Watchers during a rollout
+    canary:
+      maxSurge: 1
+      maxUnavailable: 0  # the old release answers and watches until the new one has proved itself
+      steps:
+        - setWeight: 50  # one pod of each; the Service spreads requests over both
+        - pause: { duration: {{ .Values.rollout.settle | quote }} }  # until its standby Watcher has polled a few times
+        - analysis:
+            templates: [{ templateName: sentinel-release }]
+            args: [{ name: release, value: {{ include "sentinel.release" . | quote }} }]
   selector:
     matchLabels: {{- include "sentinel.selector" (list . "backend") | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "sentinel.labels" (list . "backend") | nindent 8 }}
+      labels:
+        {{- include "sentinel.labels" (list . "backend") | nindent 8 }}
+        sentinel/release: {{ include "sentinel.release" . | quote }}
     spec:
       serviceAccountName: sentinel
       automountServiceAccountToken: true  # the Kubernetes tools act as this ServiceAccount
@@ -52,7 +68,7 @@ spec:
             - { name: WATCHER_POLL_INTERVAL, value: {{ .Values.watcher.pollIntervalSeconds | quote }} }
             - { name: SENTINEL_MODEL_SOURCE, value: {{ .Values.models.source | quote }} }
             - { name: SENTINEL_OTLP_ENDPOINT, value: {{ .Values.otlpEndpoint | quote }} }
-            - { name: SENTINEL_VERSION, value: {{ .Values.image.tag | quote }} }
+            - { name: SENTINEL_VERSION, value: {{ include "sentinel.release" . | quote }} }
             - { name: SENTINEL_LOCATION, value: {{ .Values.gcp.location | quote }} }
             - { name: SENTINEL_CLUSTER, value: {{ .Values.gcp.cluster | quote }} }
             - { name: HOME, value: /tmp }  # tool caches go to the writable /tmp

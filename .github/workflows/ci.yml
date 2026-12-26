@@ -136,6 +136,11 @@ jobs:
             --set ingress.host=203-0-113-7.nip.io)
           grep -A1 '^  iap:' <<<"$out" | grep -q 'enabled: true'
           test "$(grep -c 'cloud.google.com/backend-config:.*sentinel-iap' <<<"$out")" = 2
+          # P6-T4: a release is judged by its own version, never by the old one's
+          test "$(grep -c "$GITHUB_SHA\"" <<<"$(grep -E 'sentinel/release:|SENTINEL_VERSION|name: release' <<<"$out")")" -ge 4
+          helm template argo-rollouts argo-rollouts --repo https://argoproj.github.io/argo-helm \
+            --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/argo-rollouts/install.sh)" \
+            -f deploy/argo-rollouts/values.yaml > /dev/null
           helm template argocd argo-cd --repo https://argoproj.github.io/argo-helm \
             --version "$(sed -n 's/^CHART_VERSION=\([^ ]*\).*/\1/p' deploy/argocd/install.sh)" \
             -f deploy/argocd/values.yaml > /dev/null

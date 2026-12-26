@@ -229,7 +229,7 @@ async def decide(action_id: str, approved: bool, decided_by: str, reason: str | 
     logger.info("[APPROVAL] %s %s by %s", action_id[:12], status, decided_by)
     if req.incident_id:
         answer = {"approved": approved, "by": decided_by, "reason": reason, "approval_id": action_id}
-        commander.spawn(commander.resume(req.incident_id, answer))
+        await commander.answer(req.incident_id, answer)
     return get_by_id(action_id) or req
 
 
@@ -286,7 +286,7 @@ async def decide_escalation(request: Request, incident_id: str, decision: HumanD
 
     answer = {"action": decision.action, "plan": decision.plan, "by": decision.decided_by, "note": decision.note}
     emit_incident_event(incident_id, "human_decision", answer)
-    commander.spawn(commander.resume(incident_id, answer))
+    await commander.answer(incident_id, answer)
     return {"status": "accepted", "incident_id": incident_id, **answer}
 
 

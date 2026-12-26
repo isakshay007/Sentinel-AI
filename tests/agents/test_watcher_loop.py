@@ -252,3 +252,23 @@ async def test_detection_is_timed_from_the_first_bad_minute(
         await watcher_loop.poll(commander)  # type: ignore[arg-type]
     await commander.drain()
     assert timed == [first]
+
+
+@pytest.mark.parametrize(
+    ("blind", "failing", "complete"), [(False, False, True), (True, False, False), (False, True, False)]
+)
+async def test_a_poll_that_cannot_see_or_judge_is_not_complete(
+    db: None, quiet: dict[str, Any], monkeypatch: pytest.MonkeyPatch, blind: bool, failing: bool, complete: bool
+) -> None:
+    polled: list[bool] = []
+    monkeypatch.setattr(watcher_loop.slo, "polled", lambda complete: polled.append(complete))
+    if blind:
+        quiet["unknown"] = set(watcher_loop.SERVICES)
+    if failing:
+
+        async def broken(_service: str) -> None:
+            raise RuntimeError("no such model")
+
+        monkeypatch.setattr(watcher_loop, "check_anomalies", broken)
+    await watcher_loop.poll(FakeCommander())  # type: ignore[arg-type]
+    assert polled == [complete]

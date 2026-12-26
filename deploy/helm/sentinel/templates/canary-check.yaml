@@ -1,0 +1,58 @@
+# Is the new release fit to take over? The check runs in the new release's own image (backend/canary_check.py): one that
+# cannot even run it fails it. Its Service selects the release by its label, so it never reaches the old one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-canary
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
+spec:
+  selector:
+    {{- include "sentinel.selector" (list . "backend") | nindent 4 }}
+    sentinel/release: {{ include "sentinel.release" . | quote }}
+  ports:
+    - { name: http, port: 8000, targetPort: http }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: sentinel-release
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "sentinel.labels" (list . "backend") | nindent 4 }}
+spec:
+  args:
+    - name: release
+  metrics:
+    - name: fit-to-take-over
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 300
+            template:
+              metadata:
+                labels: {{- include "sentinel.labels" (list . "release-check") | nindent 18 }}
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 10001
+                  runAsGroup: 10001
+                  seccompProfile: { type: RuntimeDefault }
+                containers:
+                  - name: check
+                    image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+                    imagePullPolicy: {{ .Values.image.pullPolicy }}
+                    command: [python, -m, backend.canary_check]
+                    args:
+                      - --url=http://sentinel-canary:8000
+                      - --version={{ "{{args.release}}" }}
+                      - --seconds={{ .Values.rollout.checkSeconds }}
+                    resources:
+                      requests: { cpu: 50m, memory: 64Mi }
+                      limits: { memory: 256Mi }
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities: { drop: [ALL] }

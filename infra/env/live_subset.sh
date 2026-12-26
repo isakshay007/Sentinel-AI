@@ -37,10 +37,11 @@ gcloud secrets versions access latest --secret=db-password |
   k -n sentinel create secret generic postgres --from-file=password=/dev/stdin --dry-run=client -o yaml | k apply -f -
 k apply -k "$ROOT/deploy/k8s/overlays/gke"
 k -n sentinel rollout status statefulset/postgres --timeout=15m
+"$ROOT/deploy/argo-rollouts/install.sh" "$CTX"
 # The chart's defaults: no Slack, no rollback pull requests, no public address. The console has no image for this tag.
 helm upgrade --install sentinel "$ROOT/deploy/helm/sentinel" --kube-context "$CTX" -n sentinel --set image.tag="$tag"
 k -n sentinel scale deploy/sentinel-console --replicas=0
-k -n sentinel rollout status deploy/sentinel-backend --timeout=10m
+k -n sentinel wait rollout/sentinel-backend --for=jsonpath='{.status.phase}'=Healthy --timeout=10m
 
 forward() { while true; do k -n sentinel port-forward "$1" "$2" >/dev/null 2>&1 || true; sleep 1; done; }
 forward svc/sentinel-backend "$API:8000" & A=$!

@@ -28,7 +28,10 @@ DIAGNOSE_WITHIN_S = 180.0  # from the incident to its first diagnosis, the 120 s
 EXPORT_SECONDS = 60
 BUCKETS = (15.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 240.0, 300.0, 600.0)
 COUNTERS = {  # name -> its yes/no label, what it counts
-    "sentinel_polls": ("complete", "polls of the Watcher; complete: telemetry could be read"),
+    "sentinel_polls": (
+        "complete",
+        "polls of the Watcher; complete: telemetry was read and the detector could judge it",
+    ),
     "sentinel_detections": (
         "in_time",
         f"incidents opened; in time: within {DETECT_WITHIN_S:.0f} s of the first bad minute",
@@ -37,6 +40,7 @@ COUNTERS = {  # name -> its yes/no label, what it counts
     "sentinel_http_requests": ("ok", "API requests; ok: not a server error"),
 }
 
+_tally: dict[str, dict[bool, int]] = {name: {True: 0, False: 0} for name in COUNTERS}  # this process, since it began
 _provider: MeterProvider | None = None
 _counters: dict[str, Counter] = {}
 _detect: Histogram | None = None
@@ -73,7 +77,13 @@ def stop() -> None:
     _counters.clear()
 
 
+def tally() -> dict[str, dict[str, int]]:
+    """This instance's own counts since it began, endpoint or not: what a canary is judged by."""
+    return {name: {"good": n[True], "bad": n[False]} for name, n in _tally.items()}
+
+
 def _count(name: str, good: bool) -> None:
+    _tally[name][good] += 1
     if counter := _counters.get(name):
         counter.add(1, {COUNTERS[name][0]: str(good).lower(), "version": tracing.VERSION})
 

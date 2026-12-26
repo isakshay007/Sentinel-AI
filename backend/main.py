@@ -33,6 +33,7 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 APPROVAL_SWEEP_SECONDS = 30
+ANSWER_SECONDS = 2  # how long an answer given to the other instance may lie
 LEASE_CHECK_SECONDS = 5  # how soon a standby notices that nobody leads
 
 
@@ -63,6 +64,16 @@ async def _sweep_forever(commander: Commander) -> None:
             log.exception("Approval sweep failed")
 
 
+async def _answers_forever(commander: Commander) -> None:
+    """Take the answers people gave to an instance that does not act, or that died before it used them."""
+    while True:
+        try:
+            await commander.take_answers()
+        except Exception:
+            log.exception("Taking answers failed")
+        await asyncio.sleep(ANSWER_SECONDS)
+
+
 async def _lead_forever(commander: Commander, watch: bool, shadow: bool) -> None:
     """Do what only one instance may do while this one holds the Watcher's lease; otherwise look on silently."""
     from backend import detection
@@ -79,7 +90,7 @@ async def _lead_forever(commander: Commander, watch: bool, shadow: bool) -> None
                 for t in tasks:
                     await _stop(t)
                 log.info("This instance %s", "leads" if now else "is on standby")
-                tasks = [spawn(_sweep_forever(commander))] if now else []
+                tasks = [spawn(_sweep_forever(commander)), spawn(_answers_forever(commander))] if now else []
                 if watch:
                     tasks.append(spawn(_run_watcher_forever(commander, standby=not now)))
                 if now and watch and shadow:

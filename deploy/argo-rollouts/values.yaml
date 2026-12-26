@@ -1,0 +1,9 @@
+# Argo Rollouts for Sentinel's own releases (P6-T4), sized for one Spot node: one controller, no dashboard, no
+# notifications.
+controller:
+  replicas: 1
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 256Mi }
+dashboard:
+  enabled: false

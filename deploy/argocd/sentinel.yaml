@@ -20,6 +20,8 @@ spec:
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - { group: apps, kind: Deployment }
+    - { group: argoproj.io, kind: Rollout }
+    - { group: argoproj.io, kind: AnalysisTemplate }
     - { group: "", kind: Service }
     - { group: "", kind: ServiceAccount }
     - { group: rbac.authorization.k8s.io, kind: Role }

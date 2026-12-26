@@ -72,14 +72,34 @@ async def test_an_incident_one_instance_works_on_is_not_picked_up_by_the_other(o
         assert incident(iid).status == "resolved" and others.writes() == []
 
 
-async def test_an_approval_may_arrive_at_the_other_instance(open_commander: Any) -> None:
-    tools_a, tools_b = FakeTools(), FakeTools()
-    async with open_commander(fake_ports(tools_a)) as a, open_commander(fake_ports(tools_b)) as b:
+async def test_an_approval_given_to_the_standby_is_carried_out_by_the_leader(open_commander: Any) -> None:
+    """A release on trial never acts on the cluster, whoever talks to it."""
+    leading, trial = FakeTools(), FakeTools()
+    async with open_commander(fake_ports(leading)) as a, open_commander(fake_ports(trial)) as b:
+        assert a.leases and await a.leases.take(WATCHER)
         iid = await a.start(signal("cart", cpu_percent=97.0))
-        assert len(approvals(iid)) == 1
-        assert await b.resume(iid, {"approved": True, "by": "akshay"})
-        assert incident(iid).status == "resolved"
-        assert (tools_a.writes(), tools_b.writes()) == ([], ["scale_workload"])
+        [approval] = approvals(iid)
+        await b.answer(iid, {"approved": True, "by": "akshay", "approval_id": approval.id})
+        await b.idle()
+        assert not b.acts and incident(iid).status == "awaiting_approval"
+        assert await a.take_answers() == [iid]
+        assert incident(iid).status == "resolved" and "answer" not in incident(iid).metadata_
+        assert (leading.writes(), trial.writes()) == (["scale_workload"], [])
+
+
+async def test_an_answer_outlives_the_process_it_was_given_to_and_counts_once(open_commander: Any) -> None:
+    tools = FakeTools()
+    async with open_commander(fake_ports(tools)) as a:
+        iid = await a.start(signal("cart", cpu_percent=97.0))
+        [approval] = approvals(iid)
+        await a.answer(iid, {"approved": True, "by": "akshay", "approval_id": "an older question"})
+        assert await a.take_answers() == []  # and it is not kept for the next one
+        await a.answer(iid, {"approved": True, "by": "akshay", "approval_id": approval.id})  # then a dies
+    async with open_commander(fake_ports(tools)) as b:
+        both = await asyncio.gather(b.take_answers(), b.take_answers())
+        await b.idle()
+    assert sorted(map(len, both)) == [0, 1]
+    assert incident(iid).status == "resolved" and tools.writes() == ["scale_workload"]
 
 
 async def test_what_a_dead_instance_left_is_picked_up_once(open_commander: Any) -> None:

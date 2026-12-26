@@ -35,6 +35,12 @@ slack:
   channel: ""
   secretName: slack
 
+# How a new release takes over (templates/backend.yaml, canary-check.yaml)
+rollout:
+  settle: 100s  # the new instance's Watcher polls every 30 s, first after 15
+  checkSeconds: 60
+  release: ""  # default: image.tag
+
 watcher:
   enabled: true
   pollIntervalSeconds: 30

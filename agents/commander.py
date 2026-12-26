@@ -36,7 +36,7 @@ from langgraph.types import Command, interrupt
 from sqlalchemy.dialects.postgresql import insert
 
 from agents import diagnostician, executor, locks, policy, scribe, strategist, triage, verifier
-from agents.leases import Leases
+from agents.leases import WATCHER, Leases
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
 from backend import llm, slo, tracing
@@ -240,6 +240,31 @@ def _add_usage(incident_id: str, usage: dict[str, Any]) -> None:
         db.close()
 
 
+def _answers() -> list[tuple[str, dict[str, Any]]]:
+    db = SessionLocal()
+    try:
+        rows = db.query(Incident).filter(
+            Incident.status.in_(ACTIVE_STATES), Incident.metadata_["answer"].as_string().isnot(None)
+        )
+        return [
+            (i.id, dict((i.metadata_ or {}).get("answer") or {})) for i in rows if (i.metadata_ or {}).get("answer")
+        ]
+    finally:
+        db.close()
+
+
+def _forget_answer(incident_id: str, value: dict[str, Any]) -> None:
+    """Drop the answer, unless the next question has been answered meanwhile."""
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        if inc is not None and (inc.metadata_ or {}).get("answer") == value:
+            inc.metadata_ = {k: v for k, v in (inc.metadata_ or {}).items() if k != "answer"}
+            db.commit()
+    finally:
+        db.close()
+
+
 def _spent(incident_id: str) -> tuple[float, float]:
     """What the model has cost so far: this incident, and today."""
     db = SessionLocal()
@@ -289,6 +314,7 @@ class Commander:
     ) -> None:
         self.ports = ports or production()
         self.leases = leases  # None: the only process on this database
+        self._answering: set[str] = set()
         self._broken: set[str] = set()  # stopped on an error here: not tried again by this process on its own
         self.graph = self._build().compile(checkpointer=checkpointer)
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -347,6 +373,36 @@ class Commander:
             return False
         await self._run(incident_id, Command(resume=value))
         return True
+
+    @property
+    def acts(self) -> bool:
+        """Whether this process may move incidents forward: the only one, or the one with the Watcher's lease. A release
+        that has not proved itself yet never touches the cluster."""
+        return self.leases is None or WATCHER in self.leases.held
+
+    async def answer(self, incident_id: str, value: dict[str, Any]) -> None:
+        """A person's answer to a waiting incident. It is stored first, so it survives a crash, and it reaches the acting
+        process wherever it was given."""
+        await _db(_update_incident, incident_id, answer=value)
+        if self.acts:
+            self.spawn(self.take_answers())
+
+    async def take_answers(self) -> list[str]:
+        """Go on with every incident whose answer has come."""
+        taken = []
+        for incident_id, value in await _db(_answers):
+            if incident_id in self._answering:
+                continue
+            self._answering.add(incident_id)
+            try:
+                waiting = await self.waiting_on(incident_id)
+                if waiting and value.get("approval_id") == waiting.get("approval_id"):
+                    taken.append(incident_id)
+                    await self.resume(incident_id, value)
+                await _db(_forget_answer, incident_id, value)  # used, or for a question no longer asked
+            finally:
+                self._answering.discard(incident_id)
+        return taken
 
     async def reopen(self, incident_id: str, signal: Signal) -> None:
         """The symptom came back within the reopen window after resolution: triage again, the last fix marked ineffective

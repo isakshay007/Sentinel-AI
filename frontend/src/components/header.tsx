@@ -12,6 +12,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/evaluations": "Evaluations",
   "/safety": "Safety",
   "/models": "Models",
+  "/spending": "Spending",
 };
 
 export function Header() {

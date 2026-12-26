@@ -2,6 +2,19 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P6-T3: budgets that hold
+- Done: the model's spend per day is stored (`llm_days`), the caps survive restarts, approvals and reopenings; Spending
+  page and `/api/llm/spend`; an incident's page shows its cost.
+- Verified: tests against Postgres; the page in a browser with seeded data.
+
+## 2026-12-26 — P6-T1: a trace for every incident
+- Started phase 6 while phase 5's last recordings run (owner's decision); design in `docs/v2/phases/phase-6.md`.
+- Done: `backend/tracing.py`; the incident's id is its trace's id; spans for steps, model and tool calls by the GenAI
+  conventions, without any evidence or prompt text.
+- Verified: a replayed incident sent to Google Cloud and read back, 39 spans under one root; tests for approvals, restarts,
+  reopenings and errors.
+- Next: P6-T2 (Sentinel's own SLOs).
+
 ## 2026-12-26 — P5-T6 (in progress): scores that gate CI
 - Done: `evaluation/gate.py` and the CI job *Agent scores*: ten dev scenarios, recorded model answers, a baseline per
   scenario. Live runs lose their blended score and model-written report; `report live` publishes them next to their

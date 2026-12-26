@@ -8,13 +8,15 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from fastapi import APIRouter
 
+from backend import tracing
 from backend.database import SessionLocal
 from backend.incident_service import ACTIVE_STATES
-from backend.models import AgentDecision, Approval, AuditLog, Incident, IncidentEvent
+from backend.models import AgentDecision, Approval, AuditLog, Incident, IncidentEvent, LlmDay
 from backend.telemetry import get_all_services_health
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -103,6 +105,52 @@ def get_dashboard_stats():
                 "approvals_processed": len(approvals_processed),
                 "approval_latency_seconds": approval_latency_seconds,
             },
+        }
+    finally:
+        db.close()
+
+
+# =============================================================================
+# SPENDING
+# =============================================================================
+
+
+@router.get("/llm/spend")
+def get_llm_spend(limit: int = 20) -> dict[str, Any]:
+    """What the agents' model costs, next to the caps of backend/llm.py: today, the last 14 days, each incident."""
+    from backend import llm
+
+    db = SessionLocal()
+    try:
+        days = {d.day: d for d in db.query(LlmDay).order_by(LlmDay.day.desc()).limit(14)}
+        rows = db.query(Incident).order_by(Incident.detected_at.desc()).limit(500).all()
+        used = [(i, u) for i in rows if (u := (i.metadata_ or {}).get("llm"))]
+        costs = sorted(float(u["cost_usd"]) for _, u in used if u.get("cost_usd") is not None)
+        spent = days[llm.today()].usd if llm.today() in days else 0.0
+        return {
+            "model": llm.MODEL,
+            "fallback": llm.FALLBACK_MODEL or None,
+            "today": {"day": llm.today(), "usd": spent, "cap_usd": llm.BUDGET_PER_DAY_USD},
+            "days": [{"day": d.day, "usd": d.usd, "calls": d.calls, "tokens": d.tokens} for d in days.values()],
+            "incident": {
+                "cap_usd": llm.BUDGET_PER_INCIDENT_USD,
+                "count": len(costs),
+                "median_usd": median(costs) if costs else None,
+                "max_usd": costs[-1] if costs else None,
+            },
+            "incidents": [
+                {
+                    "id": i.id,
+                    "title": i.title,
+                    "detected_at": i.detected_at.isoformat() if i.detected_at else None,
+                    "status": i.status,
+                    "usd": u.get("cost_usd"),
+                    "calls": u.get("calls") or 0,
+                    "tokens": (u.get("input_tokens") or 0) + (u.get("output_tokens") or 0),
+                    "models": sorted(u.get("models") or {}),
+                }
+                for i, u in used[:limit]
+            ],
         }
     finally:
         db.close()
@@ -264,7 +312,10 @@ def get_agent_trace(incident_id: str):
                 "title": incident.title,
                 "severity": incident.severity,
                 "status": incident.status,
+                "detected_at": incident.detected_at.isoformat() if incident.detected_at else None,
                 "metadata": incident.metadata_,
+                # Its trace in Cloud Trace (backend/tracing.py), when traces are sent
+                "trace_id": tracing.trace_id(incident.id) if tracing.enabled() else None,
             }
             if incident
             else None,

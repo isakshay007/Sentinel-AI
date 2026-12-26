@@ -9,7 +9,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, Index, String, Text
+from sqlalchemy import JSON, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
 
@@ -125,6 +125,16 @@ class ExecutedAction(Base):
     result: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class LlmDay(Base):
+    """What the agents' model cost on one day (UTC): the daily budget outlives a restart (P6-T3)."""
+
+    __tablename__ = "llm_days"
+    day: Mapped[str] = mapped_column(String, primary_key=True)
+    usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class Vector(UserDefinedType[list[float]]):

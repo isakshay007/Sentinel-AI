@@ -122,9 +122,9 @@ Exit: `docs/v2/reports/eval-<date>.md` with numbers vs baselines; CI gate active
 
 ## Phase 6 — SLOs, tracing and safe releases (branch `v2/phase-6-ops`, 06-21 → 07-18)
 
-- [ ] P6-T1 OpenTelemetry GenAI spans for every agent step and tool call → Cloud Trace
+- [x] P6-T1 OpenTelemetry GenAI spans for every agent step and tool call → Cloud Trace
 - [ ] P6-T2 SLOs for Sentinel: p95 time to detect, p95 time to diagnosis, API availability; burn-rate alerts
-- [ ] P6-T3 LLM budgets and cost per incident on the console
+- [x] P6-T3 LLM budgets and cost per incident on the console
 - [ ] P6-T4 Argo Rollouts canary for Sentinel with SLO-based analysis and automatic rollback
 - [ ] P6-T5 Game day: model provider outage, backend crash mid-incident, and a bad Sentinel release; postmortems
 

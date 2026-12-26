@@ -26,6 +26,8 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3",  # the Incident Commander's checkpoints (P3-T1)
     "psycopg[binary,pool]>=3.2",         # its async Postgres driver
     "numpy>=2",
+    "opentelemetry-sdk>=1.40",
+    "opentelemetry-exporter-otlp-proto-http>=1.40",
 ]
 
 [dependency-groups]

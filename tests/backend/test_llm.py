@@ -138,3 +138,26 @@ def test_get_llm_needs_the_project(monkeypatch) -> None:
     monkeypatch.setattr(telemetry, "PROJECT", "")
     with pytest.raises(RuntimeError, match="SENTINEL_GCP_PROJECT"):
         llm.get_llm()
+
+
+@pytest.mark.anyio
+async def test_a_model_call_is_a_span_with_its_tokens_and_cost(fakes) -> None:
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from backend import tracing
+
+    fakes(primary_fails=True)
+    exporter = InMemorySpanExporter()
+    tracing.start(exporter)
+    try:
+        await llm.get_llm().ainvoke([HumanMessage(content="what is wrong with cart?")])
+    finally:
+        tracing.stop()
+    broken, answered = exporter.get_finished_spans()
+    assert broken.name == f"chat {llm.MODEL}" and not broken.status.is_ok
+    seen = dict(answered.attributes or {})
+    assert seen["gen_ai.request.model"] == llm.FALLBACK_MODEL and seen["gen_ai.usage.input_tokens"] > 0
+    assert seen["sentinel.cost_usd"] == pytest.approx(
+        llm.price(llm.FALLBACK_MODEL, seen["gen_ai.usage.input_tokens"], seen["gen_ai.usage.output_tokens"])
+    )
+    assert "wrong with cart" not in answered.to_json()

@@ -175,3 +175,20 @@ def test_tools_health_lists_open_breakers(client) -> None:
         }
     finally:
         commander_mod.install(None)
+
+
+def test_spending_shows_days_incidents_and_caps(client, db) -> None:
+    from backend import llm
+    from backend.models import LlmDay
+
+    assert client.get("/api/llm/spend").json()["incident"]["median_usd"] is None
+    with SessionLocal() as s:
+        s.add(LlmDay(day=llm.today(), usd=0.03, calls=7, tokens=9000))
+        for n, usd in enumerate((0.001, 0.002, 0.02, None)):  # None: a model without a known price
+            s.add(Incident(title=f"i{n}", status="resolved", metadata_={"llm": {"cost_usd": usd, "calls": 2}}))
+        s.add(Incident(title="rules only", status="resolved", metadata_={}))
+        s.commit()
+    body = client.get("/api/llm/spend").json()
+    assert body["today"] == {"day": llm.today(), "usd": 0.03, "cap_usd": llm.BUDGET_PER_DAY_USD}
+    assert body["incident"] | {"cap_usd": 0} == {"cap_usd": 0, "count": 3, "median_usd": 0.002, "max_usd": 0.02}
+    assert len(body["incidents"]) == 4 and body["days"][0]["calls"] == 7

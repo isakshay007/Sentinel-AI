@@ -51,6 +51,8 @@ spec:
             - { name: WATCHER_ENABLED, value: {{ ternary "1" "0" .Values.watcher.enabled | quote }} }
             - { name: WATCHER_POLL_INTERVAL, value: {{ .Values.watcher.pollIntervalSeconds | quote }} }
             - { name: SENTINEL_MODEL_SOURCE, value: {{ .Values.models.source | quote }} }
+            - { name: SENTINEL_OTLP_ENDPOINT, value: {{ .Values.otlpEndpoint | quote }} }
+            - { name: SENTINEL_VERSION, value: {{ .Values.image.tag | quote }} }
             - { name: HOME, value: /tmp }  # tool caches go to the writable /tmp
             - { name: PYTHONUNBUFFERED, value: "1" }
             {{- with .Values.gitops }}

@@ -246,14 +246,14 @@ The Next.js 16 dashboard provides real-time operational visibility:
 
 | Layer | Technologies |
 |-------|-------------|
-| **Agents** | LangGraph, LangChain Core, Gemini 3.5 Flash-Lite on Vertex AI with Flash as fallback, cost per incident and budgets (`backend/llm.py`, ADR-0006, ADR-0007) |
+| **Agents** | LangGraph, LangChain Core, Gemini 3.5 Flash-Lite on Vertex AI with Flash as fallback, cost per incident and per day, with budgets that hold across restarts, shown on the console's Spending page (`backend/llm.py`, ADR-0006, ADR-0007) |
 | **Backend** | Python 3.11, uv, FastAPI, SQLAlchemy 2 (typed models), Alembic, PostgreSQL |
 | **Frontend** | Next.js 16.1.6, React, TypeScript, Tailwind CSS, Shadcn UI, Lucide Icons |
 | **Memory** | pgvector in Postgres, Vertex AI embeddings |
 | **Classical ML** | scikit-learn, PyTorch, LightGBM (numpy scoring and TreeSHAP in the backend), Drain3, Evidently, PySpark on Dataproc Serverless, BigQuery, Vertex AI Pipelines, Experiments and Model Registry |
 | **Protocols** | MCP (Model Context Protocol) |
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
-| **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
+| **Telemetry** | Every incident is one trace in Cloud Trace: agent steps, model calls with their cost, tool calls (`backend/tracing.py`, OpenTelemetry GenAI conventions). The shop: OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
 | **Quality** | pytest (473 tests, 86% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
 | **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform; Helm and Argo CD; keyless CI (Workload Identity Federation); Identity-Aware Proxy for the console; kind and Docker Compose for local development |

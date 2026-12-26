@@ -59,6 +59,7 @@ export const api = {
       `/api/faults/${encodeURIComponent(faultId)}/recover`,
       { method: "POST" },
     ),
+  getSpending: () => fetchApi<SpendingResponse>("/api/llm/spend"),
   getWatcherStatus: () => fetchApi<WatcherStatus>("/api/watcher/status"),
   getModels: () => fetchApi<ModelsResponse>("/api/ml/models"),
   getLogClusters: () => fetchApi<LogClustersResponse>("/api/ml/log-clusters"),
@@ -86,6 +87,25 @@ export interface Incident {
   resolved_at: string | null;
   root_cause: string | null;
   metadata: Record<string, unknown>;
+  trace_id?: string | null;
+}
+
+export interface SpendingResponse {
+  model: string;
+  fallback: string | null;
+  today: { day: string; usd: number; cap_usd: number };
+  days: Array<{ day: string; usd: number; calls: number; tokens: number }>;
+  incident: { cap_usd: number; count: number; median_usd: number | null; max_usd: number | null };
+  incidents: Array<{
+    id: string;
+    title: string;
+    detected_at: string | null;
+    status: string;
+    usd: number | null;
+    calls: number;
+    tokens: number;
+    models: string[];
+  }>;
 }
 
 export interface IncidentsResponse {

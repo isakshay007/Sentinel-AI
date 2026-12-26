@@ -41,7 +41,7 @@ GCP, Kubernetes, Spark) and what frontier labs hire for (agents, evals, post-tra
 | | GitHub Actions + Workload Identity Federation | CI and deploys with no service-account keys | CI/CD, security |
 | | Artifact Registry, Secret Manager, IAP | Images, secrets, console login | Security |
 | Target system | OpenTelemetry Demo + Chaos Mesh | A realistic microservice app and real faults to fix; `faults/` catalogs Chaos Mesh experiments, the demo's flagd flags and bad deploys (P2-T3) | Chaos engineering |
-| Observability | OpenTelemetry SDK + Collector → Google Cloud Observability | Metrics (Managed Prometheus), logs (Cloud Logging), traces (Cloud Trace, incl. GenAI agent spans), SLOs and burn-rate alerts (Cloud Monitoring) | Observability, SLOs |
+| Observability | OpenTelemetry SDK (Sentinel, straight to Google's OTLP endpoint, P6-T1) + Collector (the demo) → Google Cloud Observability | Metrics (Managed Prometheus), logs (Cloud Logging), traces (Cloud Trace, incl. GenAI agent spans), SLOs and burn-rate alerts (Cloud Monitoring) | Observability, SLOs |
 | Evals | pytest + DeepEval | One harness for unit tests, scenario evals, judge metrics and red-team cases | Testing, evals |
 | Safety | Model Armor | Prompt-injection and sensitive-data screening on every LLM input and output | AI security |
 | | GKE Agent Sandbox (gVisor) | Runs agent-written diagnostic scripts in isolation | AI security |

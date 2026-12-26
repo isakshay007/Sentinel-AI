@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from agents.commander import Commander, install
+from backend import tracing
 from backend.approval import router as approval_router
 from backend.background import spawn
 from backend.dashboard_api import router as dashboard_router
@@ -84,6 +85,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     else:
         log.warning("Migrations skipped or failed — tables may be missing")
 
+    if tracing.start():
+        log.info("Traces go to %s", tracing.ENDPOINT)
     async with contextlib.AsyncExitStack() as stack:
         commander: Commander | None = None
         try:
@@ -113,6 +116,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await _stop(sweeper)
         await _stop(shadow_task)
         install(None)
+    tracing.stop()
 
 
 app = FastAPI(title="SentinelAI", version="0.1.0", lifespan=lifespan)

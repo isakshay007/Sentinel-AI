@@ -53,6 +53,9 @@ mlExport:
 models:
   source: registry
 
+# Where Sentinel sends its own traces, as OTLP over HTTP (P6-T1, backend/tracing.py). Empty: nowhere.
+otlpEndpoint: https://telemetry.googleapis.com
+
 # Extra settings, e.g. SENTINEL_LLM_BUDGET_DAY_USD (see .env.example).
 env: {}
 

@@ -166,6 +166,7 @@ export default function IncidentDetailPage() {
   const incident = data?.incident;
   const trace = data?.trace ?? [];
   const auditLog = data?.audit_log ?? [];
+  const llm = (incident?.metadata as { llm?: { cost_usd: number | null; calls: number } })?.llm;
   const metricsSnapshot = (incident?.metadata as { metrics_snapshot?: Record<string, number> })?.metrics_snapshot;
 
   return (
@@ -201,6 +202,17 @@ export default function IncidentDetailPage() {
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
                   Impacted Service: <span className="text-blue-400 font-mono">{(incident?.metadata as Record<string, unknown>)?.service as string || 'system-core'}</span>
                 </p>
+                {llm && (
+                  <p className="text-slate-400 text-sm">
+                    Model cost: <span className="font-mono tabular-nums">{llm.cost_usd == null ? "unknown" : `$${llm.cost_usd.toFixed(4)}`}</span>
+                    {" "}for {llm.calls} {llm.calls === 1 ? "call" : "calls"}
+                  </p>
+                )}
+                {incident.trace_id && (
+                  <p className="text-slate-400 text-sm">
+                    Cloud Trace ID: <span className="font-mono select-all break-all">{incident.trace_id}</span>
+                  </p>
+                )}
               </div>
 
               <div className="flex bg-slate-950/40 rounded-xl border border-slate-800/50 shadow-2xl backdrop-blur-xl shrink-0 md:mr-6 lg:mr-8">

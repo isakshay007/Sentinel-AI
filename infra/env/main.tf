@@ -12,7 +12,8 @@ locals {
     "iap.googleapis.com",            # the console's login (P2-T8)
     "monitoring.googleapis.com",
     "secretmanager.googleapis.com",
-    "sts.googleapis.com", # GitHub OIDC → Google token exchange (P2-T7)
+    "telemetry.googleapis.com", # Sentinel's own traces over OTLP (P6-T1)
+    "sts.googleapis.com",       # GitHub OIDC → Google token exchange (P2-T7)
   ]
 }
 
@@ -141,9 +142,10 @@ resource "google_service_account" "agents" {
 
 resource "google_project_iam_member" "agents" {
   for_each = toset([
-    "roles/monitoring.viewer", # Managed Prometheus queries
-    "roles/logging.viewer",    # Cloud Logging search
-    "roles/aiplatform.user",   # Gemini on Vertex AI (ADR-0006)
+    "roles/monitoring.viewer",      # Managed Prometheus queries
+    "roles/logging.viewer",         # Cloud Logging search
+    "roles/aiplatform.user",        # Gemini on Vertex AI (ADR-0006)
+    "roles/telemetry.tracesWriter", # Sentinel's own traces (P6-T1)
   ])
   project = var.project_id
   role    = each.value

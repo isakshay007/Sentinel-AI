@@ -19,10 +19,12 @@ waiting half may be re-entered.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
+import time
 import uuid
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypedDict
@@ -31,13 +33,15 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
+from sqlalchemy.dialects.postgresql import insert
 
 from agents import diagnostician, executor, locks, policy, scribe, strategist, triage, verifier
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
+from backend import llm, tracing
 from backend.database import SessionLocal
 from backend.incident_service import ACTIVE_STATES, emit_incident_event, transition_incident_status
-from backend.models import AgentDecision, Approval, Incident
+from backend.models import AgentDecision, Approval, Incident, LlmDay
 from backend.telemetry import thresholds
 
 logger = logging.getLogger(__name__)
@@ -70,6 +74,7 @@ class IncidentState(TypedDict, total=False):
     incident_id: str
     signal: dict[str, Any]
     run: int  # 0, then one more on every reopen
+    began: float  # when this run began, Unix seconds
     triage: dict[str, Any]
     context: dict[str, Any]  # what the Diagnostician read: workload, rollout history, recent change
     diagnosis: dict[str, Any]
@@ -218,13 +223,60 @@ def _add_usage(incident_id: str, usage: dict[str, Any]) -> None:
             models[m] = models.get(m, 0) + n
         merged["models"] = models
         inc.metadata_ = {**(inc.metadata_ or {}), "llm": merged}
+        spent = {
+            "usd": cost_new or 0.0,
+            "calls": int(usage.get("calls") or 0),
+            "tokens": int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0),
+        }
+        row = insert(LlmDay).values(day=llm.today(), **spent)
+        db.execute(
+            row.on_conflict_do_update(
+                index_elements=["day"], set_={k: getattr(LlmDay, k) + v for k, v in spent.items()}
+            )
+        )
         db.commit()
+    finally:
+        db.close()
+
+
+def _spent(incident_id: str) -> tuple[float, float]:
+    """What the model has cost so far: this incident, and today."""
+    db = SessionLocal()
+    try:
+        inc, day = db.get(Incident, incident_id), db.get(LlmDay, llm.today())
+        used = ((inc.metadata_ or {}).get("llm") or {}) if inc else {}
+        return float(used.get("cost_usd") or 0.0), day.usd if day else 0.0
     finally:
         db.close()
 
 
 async def _db(fn: Any, *args: Any, **kwargs: Any) -> Any:
     return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+AGENT_OF: dict[str, str] = {  # the rest are the Commander's own steps
+    "triage": "triage",
+    "investigate": "diagnostician",
+    "plan": "strategist",
+    "policy_check": "policy_guard",
+    "execute": "executor",
+    "verify": "verifier",
+    "postmortem": "scribe",
+}
+
+
+def _traced(name: Node, fn: Callable[[IncidentState], Awaitable[Any]]) -> Any:
+    """The step as a span of the incident's trace, with where it leads."""
+
+    @functools.wraps(fn)
+    async def run(s: IncidentState) -> Any:
+        with tracing.step(s["incident_id"], int(s.get("run") or 0), name, AGENT_OF.get(name, "commander")) as span:
+            out = await fn(s)
+            if isinstance(out, Command) and isinstance(out.goto, str):
+                span.set_attribute("sentinel.next", out.goto)
+            return out
+
+    return run
 
 
 # --- the Commander ------------------------------------------------------------------------------------------
@@ -271,7 +323,13 @@ class Commander:
         logger.info("[COMMANDER] incident %s opened for %s (%s)", incident_id[:8], signal.service, signal.source)
         await self._run(
             incident_id,
-            {"incident_id": incident_id, "signal": signal.model_dump(mode="json"), "run": 0, "attempts": 0},
+            {
+                "incident_id": incident_id,
+                "signal": signal.model_dump(mode="json"),
+                "run": 0,
+                "attempts": 0,
+                "began": time.time(),
+            },
         )
         return incident_id
 
@@ -317,6 +375,7 @@ class Commander:
             {
                 "signal": signal.model_dump(mode="json"),
                 "run": int(state.get("run", 0)) + 1,
+                "began": time.time(),
                 "attempts": 0,
                 "failed": failed,
                 "tried": [*(state.get("tried") or []), *([last] if last else [])],
@@ -373,11 +432,11 @@ class Commander:
     # --- running -----------------------------------------------------------------------------------------
 
     async def _run(self, incident_id: str, value: Any) -> None:
-        from backend import llm
-
         lock = self._running.setdefault(incident_id, asyncio.Lock())
         async with lock:
-            with llm.track() as usage:
+            before, day = await _db(_spent, incident_id)
+            llm.remember_day(day)
+            with llm.track(before) as usage:
                 try:
                     await self.graph.ainvoke(value, _config(incident_id))
                 except Exception as exc:
@@ -386,7 +445,30 @@ class Commander:
                     await _db(emit_incident_event, incident_id, "commander_error", {"error": str(exc)[:500]})
             if usage.calls:
                 await _db(_add_usage, incident_id, usage.as_dict())
+            if tracing.enabled():
+                try:
+                    await self._end_trace(incident_id)
+                except Exception:  # a trace is never worth an incident
+                    logger.exception("[COMMANDER] no root span for incident %s", incident_id[:8])
         await self._wake()
+
+    async def _end_trace(self, incident_id: str) -> None:
+        """Send the trace's root once the incident is over: resolved, dismissed or grouped, and not merely waiting."""
+        snap = await self.graph.aget_state(_config(incident_id))
+        s = snap.values
+        if snap.next or not s.get("began"):
+            return
+        meta = await _db(_get_meta, incident_id) or {}
+        top = ((s.get("diagnosis") or {}).get("hypotheses") or [{}])[0]
+        outcome = {
+            "service": s["signal"]["service"],
+            "root_service": self._root(s),  # type: ignore[arg-type]  # the state's values
+            "category": top.get("category"),
+            "status": await _db(_status_of, incident_id),
+            "llm.cost_usd": (meta.get("llm") or {}).get("cost_usd"),
+            "llm.calls": (meta.get("llm") or {}).get("calls"),
+        }
+        tracing.end_run(incident_id, int(s.get("run") or 0), float(s["began"]), outcome)
 
     async def _wake(self) -> None:
         """Resume the oldest incident queued on each service whose lock is free."""
@@ -415,7 +497,8 @@ class Commander:
         g: StateGraph[IncidentState] = StateGraph(IncidentState)
 
         def add(name: Node, fn: Any, *destinations: Node) -> None:
-            g.add_node(name, fn, destinations=destinations or None)  # nodes return a Command or a state update
+            # Nodes return a Command or a state update
+            g.add_node(name, _traced(name, fn), destinations=destinations or None)
 
         add("observe", self._observe, "triage")
         add("triage", self._triage, "investigate", "dismiss", "escalate", "group")
@@ -792,6 +875,15 @@ def _active_roots() -> list[dict[str, Any]]:
                 root = meta.get("root_service") or meta.get("service")
                 out.append({"id": r.id, "root_service": root, "fixed_at": meta["fixed_at"]})
         return out
+    finally:
+        db.close()
+
+
+def _status_of(incident_id: str) -> str | None:
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        return str(inc.status) if inc else None
     finally:
         db.close()
 

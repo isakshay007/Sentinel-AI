@@ -11,6 +11,7 @@ import {
   CheckSquare,
   ScrollText,
   Brain,
+  Coins,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,7 @@ const navItems = [
   { href: "/evaluations", icon: FlaskConical, label: "Evaluations" },
   { href: "/safety", icon: Shield, label: "Safety" },
   { href: "/models", icon: Brain, label: "Models" },
+  { href: "/spending", icon: Coins, label: "Spending" },
 ];
 
 export function Sidebar() {

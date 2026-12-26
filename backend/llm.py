@@ -26,8 +26,9 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import LLMResult
 from langchain_core.runnables import Runnable
+from opentelemetry.trace import Span
 
-from backend import telemetry
+from backend import telemetry, tracing
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class Usage:
     output_tokens: int = 0
     cost_usd: float | None = 0.0
     models: dict[str, int] = field(default_factory=dict)
+    before_usd: float = 0.0  # what the same incident had already spent when this run began
 
     def add(self, model: str, input_tokens: int, output_tokens: int, cost: float | None) -> None:
         self.calls += 1
@@ -93,19 +95,27 @@ _day_lock = threading.Lock()
 _day_spend: dict[str, float] = {}
 
 
-def _today() -> str:
+def today() -> str:
     return datetime.now(UTC).date().isoformat()
+
+
+def remember_day(usd: float) -> None:
+    """The day's spend as stored (llm_days): after a restart, or when another instance spends too."""
+    with _day_lock:
+        day = today()
+        _day_spend[day] = max(_day_spend.get(day, 0.0), usd)
 
 
 def spent_today() -> float:
     with _day_lock:
-        return _day_spend.get(_today(), 0.0)
+        return _day_spend.get(today(), 0.0)
 
 
 @contextmanager
-def track() -> Iterator[Usage]:
-    """Collect the usage of every LLM call made inside the block, including in the tasks it awaits."""
-    usage = Usage()
+def track(before_usd: float = 0.0) -> Iterator[Usage]:
+    """Collect the usage of every LLM call made inside the block, including in the tasks it awaits. ``before_usd``: what
+    the incident spent in earlier runs; it counts against its budget."""
+    usage = Usage(before_usd=before_usd)
     token = _current.set(usage)
     try:
         yield usage
@@ -122,8 +132,10 @@ def price(model: str, input_tokens: int, output_tokens: int) -> float | None:
 
 def _check_budget() -> None:
     usage = _current.get()
-    if usage is not None and usage.cost_usd is not None and usage.cost_usd >= BUDGET_PER_INCIDENT_USD:
-        raise BudgetExceeded(f"incident LLM budget spent: ${usage.cost_usd:.4f} of ${BUDGET_PER_INCIDENT_USD:.2f}")
+    if usage is not None and usage.cost_usd is not None:
+        spent = usage.before_usd + usage.cost_usd
+        if spent >= BUDGET_PER_INCIDENT_USD:
+            raise BudgetExceeded(f"incident LLM budget spent: ${spent:.4f} of ${BUDGET_PER_INCIDENT_USD:.2f}")
     spent = spent_today()
     if spent >= BUDGET_PER_DAY_USD:
         raise BudgetExceeded(f"daily LLM budget spent: ${spent:.4f} of ${BUDGET_PER_DAY_USD:.2f}")
@@ -138,7 +150,7 @@ def _record(model: str, input_tokens: int, output_tokens: int) -> None:
         logger.warning("No price for %s; its cost is not counted against the budget", model)
         return
     with _day_lock:
-        day = _today()
+        day = today()
         _day_spend[day] = _day_spend.get(day, 0.0) + cost
 
 
@@ -149,16 +161,32 @@ class _UsageHandler(BaseCallbackHandler):
 
     def __init__(self, model: str) -> None:
         self.model = model
+        self.spans: dict[Any, Span] = {}  # by LangChain's run id
 
-    def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
+    def on_chat_model_start(self, serialized: Any, messages: Any, *, run_id: Any, **kwargs: Any) -> None:
+        self.spans[run_id] = tracing.model_call("chat", self.model)
+
+    def on_llm_end(self, response: LLMResult, *, run_id: Any = None, **kwargs: Any) -> None:
+        used = [0, 0]
         for gens in response.generations:
             for gen in gens:
                 meta = getattr(getattr(gen, "message", None), "usage_metadata", None) or {}
-                _record(self.model, int(meta.get("input_tokens", 0)), int(meta.get("output_tokens", 0)))
+                tokens = int(meta.get("input_tokens", 0)), int(meta.get("output_tokens", 0))
+                _record(self.model, *tokens)
+                used = [used[0] + tokens[0], used[1] + tokens[1]]
+        if span := self.spans.pop(run_id, None):
+            cost = price(self.model, *used)
+            span.set_attributes({"gen_ai.usage.input_tokens": used[0], "gen_ai.usage.output_tokens": used[1]})
+            if cost is not None:
+                span.set_attribute("sentinel.cost_usd", cost)
+            span.end()
         if self.model != MODEL:
             logger.info("LLM answered by the fallback model %s", self.model)
 
-    def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
+    def on_llm_error(self, error: BaseException, *, run_id: Any = None, **kwargs: Any) -> None:
+        if span := self.spans.pop(run_id, None):
+            tracing.failed(span, error)
+            span.end()
         logger.warning("LLM call to %s failed: %s", self.model, str(error)[:200])
 
 
@@ -217,4 +245,11 @@ async def embed(texts: list[str], query: bool = False) -> list[list[float]]:
         output_dimensionality=EMBED_DIM,
     )
     task = "RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
-    return await model.aembed_documents(texts, task_type=task, output_dimensionality=EMBED_DIM)
+    span = tracing.model_call("embeddings", EMBED_MODEL)
+    try:
+        return await model.aembed_documents(texts, task_type=task, output_dimensionality=EMBED_DIM)
+    except Exception as exc:
+        tracing.failed(span, exc)
+        raise
+    finally:
+        span.end()

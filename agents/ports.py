@@ -20,6 +20,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 
 from agents import tools as registry
+from backend import tracing
 
 if TYPE_CHECKING:
     from agents.policy import Policy
@@ -112,6 +113,13 @@ class McpTools:
         server = registry.server(tool)
         if server is None:
             return {"error": f"unknown tool {tool}", "tool": tool}
+        with tracing.tool(tool, server.rsplit(".", 1)[-1], args.get("service"), bool(args.get("dry_run"))) as span:
+            out = await self._call(tool, server, args)
+            if out.get("error"):
+                tracing.failed(span, "unavailable" if out.get("degraded") else "tool_error")
+            return out
+
+    async def _call(self, tool: str, server: str, args: dict[str, Any]) -> dict[str, Any]:
         breaker = self.breakers.setdefault(server, Breaker())
         name = server.rsplit(".", 1)[-1]
         if not breaker.allow(self._now()):

@@ -39,6 +39,22 @@ def _metrics(out: dict[str, Any]) -> dict[str, Any]:
     return m
 
 
+def steady_memory(anomalies: list[dict[str, Any]], limit: float) -> bool:
+    """The alert is about nothing but memory, and it is below its limit. A service settles at a new level after a restart
+    or with more traffic (56% before, 65% after): that is a fault only while it goes on growing (``grew``)."""
+    return bool(anomalies) and all(
+        a.get("metric") == "memory_percent" and float(a.get("value") or 0.0) < limit for a in anomalies
+    )
+
+
+def grew(values: list[Any], by: float) -> bool:
+    """Whether a series ends ``by`` higher than it began, half against half, so that one noisy minute decides nothing.
+    Yes when there is too little to tell. ``values``: numbers, or (time, number) as the telemetry tools give them."""
+    v = [float(x[1] if isinstance(x, list | tuple) else x) for x in values]
+    half = len(v) // 2
+    return half == 0 or sum(v[-half:]) / half - sum(v[:half]) / half >= by
+
+
 def breaches(service: str, metrics: dict[str, Any]) -> list[str]:
     out = [
         f"{name} {value} >= {limit}"

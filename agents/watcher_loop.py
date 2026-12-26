@@ -25,7 +25,8 @@ from typing import Any
 
 from agents.commander import Commander
 from agents.schemas import Signal
-from agents.verifier import RECENT_MINUTES
+from agents.verifier import RECENT_MINUTES, grew, steady_memory
+from backend import telemetry
 from backend.database import SessionLocal
 from backend.detection import check as check_anomalies  # the champion ML detector (P4-T3)
 from backend.incident_service import ACTIVE_STATES
@@ -84,9 +85,16 @@ async def _check_service_liveness(service: str) -> dict[str, Any] | None:
 async def _still_there(anomaly: dict[str, Any]) -> bool:
     """Whether an anomaly is over its limit in the last RECENT_MINUTES as well, not only in the outage before them.
 
-    Yes when it cannot tell: a failed read, a metric that does not look back, or no request answered in the short
+    Memory below its limit counts only while it grows. Yes when it cannot tell: a failed read, a metric that does not look back, or no request answered in the short
     window (telemetry says 0 ms then), which a service that hangs looks like."""
     found = anomaly.get("anomalies") or []
+    if steady_memory(found, telemetry.thresholds(anomaly["service"])["memory_percent"]):
+        try:
+            history = await telemetry.get_metric_history(anomaly["service"], "memory_percent", 6)
+        except Exception as exc:
+            logger.warning("[WATCHER_LOOP] memory of %s unreadable: %s", anomaly["service"], exc)
+            return True
+        return not history["values"] or grew(history["values"], by=0.75)
     if not found or any(a.get("metric") not in WINDOWED or a.get("threshold") is None for a in found):
         return True
     try:

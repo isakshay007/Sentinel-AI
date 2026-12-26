@@ -257,3 +257,27 @@ async def test_an_after_effect_joins_the_incident_just_fixed(minutes_ago: int, m
     signal = slow("checkout").model_copy(update={"anomalies": [{"metric": metric, "value": 1.0}]})
     result = await triage.triage(signal, ports, active)
     assert result.parent_incident_id == ("cart-incident" if joins else None)
+
+
+@pytest.mark.parametrize(
+    ("values", "metric", "value", "real"),
+    [
+        ([65.2, 65.7, 64.8, 65.0], "memory_percent", 65.0, False),  # a new level after a restart
+        ([66.6, 70.0, 73.4, 76.5], "memory_percent", 76.5, True),  # a leak
+        ([97.0, 97.1, 97.0, 97.0], "memory_percent", 97.0, True),  # no growth left before the limit
+        ([], "memory_percent", 65.0, True),  # nothing to tell from
+        ([65.0, 65.0, 65.0, 65.0], "error_rate", 0.2, True),  # another metric
+    ],
+)
+async def test_memory_that_has_settled_below_its_limit_is_no_fault(
+    values: list[float], metric: str, value: float, real: bool
+) -> None:
+    tools = FakeTools(
+        {
+            "get_current_metrics": BROKEN,
+            "get_metric_history": {"values": [[n, v] for n, v in enumerate(values)]},
+            "detect_anomaly": {"is_anomalous": True},
+        }
+    )
+    signal = slow("email").model_copy(update={"anomalies": [{"metric": metric, "value": value}]})
+    assert (await triage.triage(signal, fake_ports(tools))).real is real

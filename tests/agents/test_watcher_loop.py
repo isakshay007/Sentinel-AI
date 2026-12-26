@@ -237,3 +237,26 @@ async def test_an_anomaly_must_still_show_in_the_last_minutes(
     c = FakeCommander()
     await watcher_loop.poll(c)  # type: ignore[arg-type]
     assert bool(await watcher_loop.poll(c)) is raised  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("values", "value", "raised"),
+    [
+        ([65.6, 65.0, 65.0, 65.6, 65.6, 66.2], 66.2, False),  # settled, with its usual noise
+        ([61.8, 62.7, 63.6, 64.4, 65.2, 65.7], 65.7, True),  # still climbing
+        ([95.0, 95.0, 95.0, 95.0, 95.0, 95.0], 95.0, True),  # over its limit
+    ],
+)
+async def test_memory_below_its_limit_alerts_only_while_it_grows(
+    db: None, quiet: dict[str, Any], monkeypatch: pytest.MonkeyPatch, values: list[float], value: float, raised: bool
+) -> None:
+    async def history(_service: str, _metric: str, _minutes: int) -> dict[str, Any]:
+        return {"values": list(enumerate(values))}
+
+    monkeypatch.setattr(watcher_loop.telemetry, "get_metric_history", history)
+    quiet["anomalies"][SVC] = anomaly(value=value)
+    c = FakeCommander()
+    for _ in range(2):
+        await watcher_loop.poll(c)  # type: ignore[arg-type]
+    await c.drain()
+    assert bool(c.started) is raised

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -174,3 +174,69 @@ def test_one_action_that_resolves_scores_best() -> None:
     assert (
         one > live_eval.score_scenario({**base, "tool_count": 3}) > live_eval.score_scenario({**base, "tool_count": 5})
     )
+
+
+def test_every_live_scenario_is_a_generated_one_too() -> None:
+    from evaluation.scenarios import BY_ID
+
+    for s in live_eval.LIVE_SCENARIOS:
+        twin = BY_ID[s["id"]]
+        fault = catalog.get(s["fault"])
+        assert twin.target == fault.target and twin.category == fault.category
+        assert twin.fault is not None and twin.fault.mechanism == fault.mechanism
+        assert twin.fault.bad_env == fault.bad_env
+        assert set(s["services"]) <= twin.detects
+
+
+def test_a_live_run_is_written_as_a_replay_would_be(db: None, monkeypatch, tmp_path) -> None:
+    from backend.database import SessionLocal
+    from backend.models import Incident
+    from evaluation.metrics import score
+    from evaluation.replay import read_results
+    from evaluation.scenarios import BY_ID
+
+    began = datetime(2027, 1, 1, 12)
+    rows = [("old", -600, 0), ("ours", 90, 400), ("handed over", 120, 700)]
+    with SessionLocal() as s:
+        for iid, opened, resolved in rows:
+            at = [began + timedelta(seconds=x) for x in (opened, resolved)]
+            meta = {"service": "checkout", "llm": {"cost_usd": 0.002, "calls": 3, "input_tokens": 10}}
+            if iid == "handed over":
+                meta = {"service": "checkout", "escalation": "3 fixes tried"}  # the script closed it afterwards
+            s.add(
+                Incident(
+                    id=iid,
+                    title="",
+                    severity="high",
+                    status="resolved",
+                    detected_at=at[0],
+                    resolved_at=at[1],
+                    metadata_=meta,
+                )
+            )
+        s.commit()
+    listed = [
+        {
+            "id": iid,
+            "status": "resolved",
+            "detected_at": (began + timedelta(seconds=a)).isoformat(),
+            "resolved_at": (began + timedelta(seconds=b)).isoformat(),
+        }
+        for iid, a, b in rows
+    ]
+    monkeypatch.setattr(live_eval, "api_get", lambda path: {"incidents": listed})
+    scenario = next(s for s in live_eval.LIVE_SCENARIOS if s["name"] == "bad_deployment")
+    result = {"injected_at": began.isoformat(), "recovered_at": (began + timedelta(seconds=500)).isoformat()}
+    live_eval.record_outcome(scenario, result, 2, tmp_path / "live.jsonl")
+    [o] = read_results(tmp_path / "live.jsonl")
+    assert (
+        o.run == 2
+        and o.usd == 0.002
+        and [(i.opened_s, i.end, i.resolved_s) for i in o.incidents]
+        == [
+            (90, "resolved", 400),
+            (120, "escalated", None),
+        ]
+    )
+    s = score(o, BY_ID[o.scenario])
+    assert s["detected"] == 1 and s["recover_s"] == 400

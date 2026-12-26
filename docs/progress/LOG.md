@@ -2,6 +2,16 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-25 — P5-T3 (in progress): replay engine, baselines, first findings
+- Done: `evaluation/replay.py` (the real Watcher and Commander on a recording, virtual clock), the thresholds-only and
+  single-agent baselines, outcome records from the live eval, `docs/evals/replay.md`.
+- Fixed in the agents, found by replay: the Watcher reopened incidents its own fix had just solved; two incidents on one
+  service could roll it back twice, which brings the bad version back. Also: the model now sees `OOMKilled`, and text
+  after its JSON no longer discards the answer.
+- Fixed in the recorder and replay: short metric windows are read every 15 s, not every minute.
+- Verified: full suite, ruff and mypy; five dev recordings replayed before and after (about $0.80 of Gemini).
+- Next: more recordings (window 2), then tune on dev, the full run, and the live subset.
+
 ## 2026-12-25 — P5-T2: metrics
 - Done: `evaluation/metrics.py` (every phase 5 metric from one record per run, 95% intervals over scenarios, paired
   comparison of systems), `evaluation/visibility.py` (did a fault show in any metric at all), `docs/evals/metrics.md`.

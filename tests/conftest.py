@@ -57,6 +57,7 @@ def pg_engine(pg_url: str) -> Iterator[Engine]:
 @pytest.fixture
 def db(pg_engine: Engine) -> Iterator[None]:
     """Empty every table before the test; the test uses the app's own SessionLocal."""
+    import backend.models  # noqa: F401 - registers the tables, whatever the test itself imports
     from backend.database import Base
 
     tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)

@@ -187,6 +187,16 @@ async def test_cut_logs_are_read_again_later(rig: Rig, tmp_path: Path) -> None:
     assert await R.refill(rig.store, rig.source) == []
 
 
+async def test_windows_with_a_value_a_minute_are_read_again(rig: Rig, tmp_path: Path) -> None:
+    await rig.do(rig.recorder.run([SLOW]))
+    rec = R.load(tmp_path / f"{SLOW.id}.json.gz")
+    assert rec["window_step_s"] == R.WINDOW_STEP_S
+    del rec["window_step_s"]  # as the first recordings were
+    await rig.store.save({**rec, "windows": {}})
+    assert await R.refill(rig.store, rig.source) == [SLOW.id]
+    assert set(R.load(tmp_path / f"{SLOW.id}.json.gz")["windows"]) == {str(w) for w in R.WINDOWS}
+
+
 async def test_what_is_recorded_is_not_recorded_again(rig: Rig) -> None:
     await rig.do(rig.recorder.run([SLOW]))
     before = len(rig.cluster.log)

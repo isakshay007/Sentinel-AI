@@ -51,6 +51,7 @@ REREAD = timedelta(minutes=12)  # late samples correct the last minutes
 MAX_GAP_S = 180
 QUIET_S = 600  # longest wait for a quiet shop; half way, what is still unwell is restarted
 WINDOWS = (1, 2, 3, 10, 15)  # minutes; 5 is in ``rows``
+WINDOW_STEP_S = 15  # a value a minute made a replay read a window up to a minute older than a live query would
 MAX_LOG_LINES = 20_000  # per service: payment writes 350 a minute, and 2000 lost the start of its own faults
 REFILL_PAUSE = 2.0  # half the quota, so a refill cannot starve a recorder that is running
 ATTEMPTS = 2
@@ -114,7 +115,7 @@ class Live:
             if metric not in WINDOWED:
                 continue
             wide = query.replace("[5m]", f"[{minutes}m]")
-            series = await telemetry.prom_range_vector(wide, label, start.timestamp(), end.timestamp(), 60)
+            series = await telemetry.prom_range_vector(wide, label, start.timestamp(), end.timestamp(), WINDOW_STEP_S)
             for service, points in series.items():
                 if service in telemetry.SERVICES:
                     for ts, value in points:
@@ -307,16 +308,24 @@ async def read_logs(
     return logs, cut
 
 
+async def read_windows(source: Source, start: datetime, end: datetime) -> dict[str, list[Row]]:
+    return {str(w): await source.windows(start, end, w) for w in WINDOWS}
+
+
 async def refill(store: Store, source: Source) -> list[str]:
-    """Read the cut logs of the local recordings again: Cloud Logging keeps them 30 days after the cluster is gone."""
+    """Read what older recordings lack again: logs that were cut (Cloud Logging keeps them 30 days, with or without
+    the cluster) and windows with a value a minute."""
     done = []
     for path in sorted(store.directory.glob("*.json.gz")):
         rec = load(path)
-        if not rec["logs_cut"]:
+        coarse = rec.get("window_step_s") != WINDOW_STEP_S
+        if not rec["logs_cut"] and not coarse:
             continue
         start, end = (datetime.fromisoformat(rec["times"][k]) for k in ("started", "ended"))
         logs, rec["logs_cut"] = await read_logs(source, rec["logs_cut"], start - HISTORY, end)
         rec["logs"] |= logs
+        if coarse:
+            rec["windows"], rec["window_step_s"] = await read_windows(source, start - HISTORY, end), WINDOW_STEP_S
         await store.save(rec)
         done.append(rec["scenario"])
         logger.info("%s: %s", rec["scenario"], {s: len(lines) for s, lines in logs.items()})
@@ -500,7 +509,8 @@ class Recorder:
             "times": {k: t.isoformat() for k, t in times.items()},
             "rows": sampler.rows,
             "kube": sampler.kube,
-            "windows": {str(w): await self.source.windows(start, end, w) for w in WINDOWS},
+            "windows": await read_windows(self.source, start, end),
+            "window_step_s": WINDOW_STEP_S,
             "logs": logs,
             "logs_cut": cut,  # services with more than MAX_LOG_LINES: the oldest lines are missing
             "graph": graph,
@@ -570,7 +580,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=datetime.fromisoformat,
         help="the same as a time with a zone: a restarted Job keeps the window's end",
     )
-    parser.add_argument("--refill", action="store_true", help="only read the cut logs of the recordings in --dir again")
+    parser.add_argument("--refill", action="store_true", help="only read again what the recordings in --dir lack")
     parser.add_argument("--only", help="comma-separated scenario ids (default: all, in recording order)")
     parser.add_argument("--dir", type=Path, default=LOCAL)
     parser.add_argument("--out", help="gs:// directory to keep the recordings in as well")

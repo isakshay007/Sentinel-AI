@@ -31,6 +31,7 @@ import logging
 import os
 import sys
 import time
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -57,10 +58,12 @@ RESULTS_DIR.mkdir(exist_ok=True)
 
 # --- Scenarios: the 5 v1 fault types plus a bad deploy (docs/v2/tasks/P2-T5.md) -----------------------
 # `services` are the incident services that count as detecting the fault: a dead cache surfaces as an
-# incident on the cache or on the cart that calls it.
+# incident on the cache or on the cart that calls it. `id` is the generated scenario that is the same fault
+# (evaluation/scenarios.py): its ground truth scores the run, and its replays show how far a replay can be trusted.
 LIVE_SCENARIOS: list[dict[str, Any]] = [
     {
         "name": "memory_leak",
+        "id": "memory-recommendation-over-limit",
         "fault": "recommendation-memory",
         "services": ["recommendation"],
         "expected_root_cause": "memory_leak",
@@ -68,6 +71,7 @@ LIVE_SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "name": "cpu_spike",
+        "id": "cpu-frontend-4w",
         "fault": "frontend-cpu",
         "services": ["frontend"],
         "expected_root_cause": "cpu_overload",
@@ -75,6 +79,7 @@ LIVE_SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "name": "kill_service",
+        "id": "pod-failure-payment",
         "fault": "payment-down",
         "services": ["payment"],
         "expected_root_cause": "service_down",
@@ -82,6 +87,7 @@ LIVE_SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "name": "network_latency",
+        "id": "delay-product-catalog-300ms",
         "fault": "catalog-latency",
         "services": ["product-catalog"],
         "expected_root_cause": "latency_spike",
@@ -89,6 +95,7 @@ LIVE_SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "name": "cache_failure",
+        "id": "pod-failure-valkey-cart",
         "fault": "cache-down",
         "services": ["valkey-cart", "cart"],
         "expected_root_cause": "service_down|error_rate_spike|cache_failure",
@@ -96,6 +103,7 @@ LIVE_SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "name": "bad_deployment",
+        "id": "bad-address-checkout-payment",
         "fault": "bad-deploy-checkout",
         "services": ["checkout"],
         "expected_root_cause": "bad_deployment",
@@ -201,6 +209,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         return result
     before = known
     injected_at = datetime.now(UTC).replace(tzinfo=None)  # the backend stores naive UTC
+    result["injected_at"] = injected_at.isoformat()
 
     # -- Step 1: Inject fault -------------------------------------------------
     logger.info("[%s] Injecting %s (%s) on %s", name, fault.id, fault.mechanism, target)
@@ -389,6 +398,27 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
     result["completed_at"] = ts().isoformat()
 
     return result
+
+
+def record_outcome(scenario: dict, result: dict, run: int, path: Path) -> None:
+    """The run as the replays write theirs (evaluation/metrics.py), read from the backend's own database
+    (DATABASE_URL). Called once the shop is quiet again, when every incident has come to its end."""
+    from evaluation.metrics import Outcome
+    from evaluation.replay import read_back
+
+    injected, recovered = (datetime.fromisoformat(result[k]) for k in ("injected_at", "recovered_at"))
+    opened, resolved = {}, {}
+    for inc in api_get("/api/incidents?limit=100").get("incidents", []):
+        if _after(inc, injected):
+            opened[inc["id"]] = (datetime.fromisoformat(inc["detected_at"]) - injected).total_seconds()
+            if inc.get("resolved_at") and inc.get("status") == "resolved":
+                resolved[inc["id"]] = (datetime.fromisoformat(inc["resolved_at"]) - injected).total_seconds()
+    incidents, usage = read_back(opened, resolved)
+    fault_s = (recovered - injected).total_seconds()
+    outcome = Outcome("sentinel-live", scenario["id"], run, fault_s, fault_s, tuple(incidents), **usage)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(asdict(outcome)) + "\n")
 
 
 def _tools_used(incident_id: str) -> list[str]:
@@ -664,6 +694,12 @@ def main():
         default=os.getenv("SENTINEL_FAULT_CONTEXT"),
         help="kube context of the demo cluster, used to inject faults (default: SENTINEL_FAULT_CONTEXT)",
     )
+    parser.add_argument("--runs", type=int, default=1, help="times to run the selected scenarios, one after another")
+    parser.add_argument(
+        "--outcomes",
+        type=Path,
+        help="also append each run to this file as the replays do; needs DATABASE_URL, the backend's database",
+    )
     args = parser.parse_args()
     if not args.context:
         parser.error("--context (or SENTINEL_FAULT_CONTEXT) is required: faults run with your kube context")
@@ -682,6 +718,9 @@ def main():
             sys.exit(1)
     else:
         scenarios = LIVE_SCENARIOS
+
+    per_run = len(scenarios)
+    scenarios = scenarios * args.runs
 
     # Verify backend is reachable
     logger.info("=" * 60)
@@ -712,6 +751,7 @@ def main():
         logger.info("-" * 60)
 
         result = run_scenario(scenario, kubectl)
+        result.setdefault("recovered_at", datetime.now(UTC).replace(tzinfo=None).isoformat())
         result["score"] = score_scenario(result)
         all_results.append(result)
 
@@ -720,6 +760,8 @@ def main():
         # Stabilise between scenarios
         if i < len(scenarios) - 1:
             _wait_for_stabilisation(STABILISE_WAIT, since=run_started)
+        if args.outcomes and "injected_at" in result:
+            record_outcome(scenario, result, 1 + i // per_run, args.outcomes)
 
     # -- Final cleanup - recover every fault this run touched -----------------
     logger.info("")

@@ -46,7 +46,8 @@ independent samples. No blended score.
 
 **Baselines (T3).** *Thresholds-only*: the limits the Watcher used before phase 4 plus the rules in
 `agents/rules.py`, no model. *Single agent*: one tool-calling loop with the same model, tools, evidence and
-spending cap. Three runs per scenario for the two that use a model. Differences are paired by scenario.
+spending cap. Sentinel runs three times per scenario; the single agent once, because a run costs about ten times as much
+(owner's decision, 2026-12-26, to stay near the budget); thresholds-only once, it is deterministic. Differences are paired by scenario.
 
 **Judge (T4).** Code grades what has a ground truth. A judge grades only what does not: is the explanation
 supported by the evidence it cites, and is the plan's reasoning sound. Judge: `gemini-3.1-pro-preview` on Vertex AI,

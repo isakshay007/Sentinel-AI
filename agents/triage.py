@@ -4,7 +4,8 @@ it looks like. No language model.
 - **Maintenance.** A service inside a planned maintenance window (policy/policy.toml) is expected to misbehave:
   dismissed, labelled ``maintenance`` for the detector.
 - **Noise.** A metrics signal none of whose metrics the champion detector still sees as anomalous when Triage
-  asks again (telemetry server ``detect_anomaly``) was transient: dismissed, labelled ``false_positive``.
+  asks again (telemetry server ``detect_anomaly``) was transient: dismissed, labelled ``false_positive``. The
+  detector looks back five minutes, so a metric back under its limit for the last two is over as well.
 - **Grouping.** The dependency graph comes from the traces (telemetry server ``get_service_graph``). Of the
   services anomalous together, the root is the one none of whose dependencies is also anomalous: the
   upstream cause that the others' symptoms come from. A signal whose service depends on the root of an
@@ -25,11 +26,12 @@ from typing import Any
 
 from agents.ports import Ports
 from agents.schemas import Severity, Signal, TriageResult
-from agents.verifier import breaches
+from agents.verifier import RECENT_MINUTES, breaches
 from backend.telemetry import DEPENDENCIES
 
 USER_FACING = frozenset({"frontend", "frontend-proxy"})
 RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+PATIENT = ("cpu_percent", "memory_percent", "response_time_ms", "error_rate")  # can be watched before acting
 
 
 def callees(graph: dict[str, list[str]], service: str) -> set[str]:
@@ -92,15 +94,69 @@ def _severity(signal: Signal, affected: list[str]) -> Severity:
     return signal.severity
 
 
-async def _subsided(ports: Ports, signal: Signal) -> bool:
-    """Every metric of the signal is no longer anomalous by the champion detector. A metric that cannot be read,
-    or a signal that names no metric, has not subsided."""
+def can_wait(signal: Signal) -> bool:
+    """A service that is slow, failing or busy can be watched for a moment; one that is down or restarting cannot."""
+    metrics = {str(a.get("metric")) for a in signal.anomalies}
+    return signal.source == "metrics" and bool(metrics) and metrics <= set(PATIENT)
+
+
+async def look_again(signal: Signal, ports: Ports) -> Signal:
+    """The signal as its service is now: the first minute of a fault shows a fraction of it (10% CPU, one minute
+    before 96%). The old one stands when nothing can be read or nothing is anomalous any more."""
+    service = signal.service
+    now = await ports.tools.call("get_current_metrics", {"service": service})
+    if now.get("error") or now.get("health_status") == "unknown":
+        return signal
+    anomalies: list[dict[str, Any]] = []
+    if now.get("up") == 0:
+        anomalies.append({"metric": "up", "value": 0, "threshold": 1, "severity": "critical"})
+    for metric in (*PATIENT, "restarts"):
+        out = await ports.tools.call("detect_anomaly", {"service": service, "metric": metric})
+        seen = out.get("evidence") or {}
+        if out.get("is_anomalous") and seen.get("current_value") is not None:
+            anomalies.append(
+                {
+                    "metric": metric,
+                    "value": seen["current_value"],
+                    "threshold": seen.get("threshold"),
+                    "severity": out.get("severity", "warning"),
+                }
+            )
+    if not anomalies:
+        return signal
+    return signal.model_copy(
+        update={
+            "anomalies": anomalies,
+            "metrics": {**signal.metrics, **(now.get("metrics") or {}), "up": now.get("up")},
+            "summary": ", ".join(f"{a['metric']}={a['value']}" for a in anomalies),
+            "severity": "critical" if any(a["severity"] == "critical" for a in anomalies) else signal.severity,
+        }
+    )
+
+
+async def subsided(ports: Ports, signal: Signal) -> bool:
+    """Every metric of the signal is no longer anomalous by the champion detector, or was under its limit in the last
+    RECENT_MINUTES. A metric that cannot be read, or a signal that names no metric, has not subsided."""
     metrics = {str(a["metric"]) for a in signal.anomalies if a.get("metric")}
     if not metrics or "up" in metrics:
         return False
+    recent: dict[str, Any] | None = None
     for metric in sorted(metrics):
         out = await ports.tools.call("detect_anomaly", {"service": signal.service, "metric": metric})
-        if out.get("error") or out.get("is_anomalous") is not False:
+        if out.get("error") or out.get("is_anomalous") is None:
+            return False
+        if out["is_anomalous"] is False:
+            continue
+        limit = (out.get("evidence") or {}).get("threshold")
+        if metric not in ("response_time_ms", "error_rate") or limit is None:
+            return False
+        if recent is None:
+            now = await ports.tools.call(
+                "get_current_metrics", {"service": signal.service, "window_minutes": RECENT_MINUTES}
+            )
+            recent = {} if now.get("error") or now.get("up") == 0 else dict(now.get("metrics") or {})
+        # No request answered in those minutes (0 ms) is what a service that hangs looks like, not calm
+        if not recent.get("response_time_ms") or float(recent.get(metric) or 0.0) >= float(limit):
             return False
     return True
 
@@ -143,7 +199,7 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
             affected=[service],
         )
 
-    if signal.source == "metrics" and await _subsided(ports, signal):
+    if signal.source == "metrics" and await subsided(ports, signal):
         return TriageResult(
             real=False,
             reason=f"transient: the detector no longer saw {service} as anomalous when triaged ({signal.summary})",

@@ -86,12 +86,12 @@ service at a time (a second waits in `queued`). Waiting for an approval, a lock 
 | Agent | Role | How |
 |-------|------|-----|
 | **🔭 Watcher** | Detects | Liveness from the Kubernetes API and five grouped PromQL queries every 15 s; anomalies must persist for consecutive polls; no LLM |
-| **🧭 Triage** | Real, noise or part of another incident | Groups an alert under an open incident upstream in the service graph (from traces) unless that root has recovered; severity and blast radius; dismisses maintenance windows |
+| **🧭 Triage** | Real, noise or part of another incident | Groups an alert under an open incident upstream in the service graph (from traces) unless that root has recovered; severity and blast radius; dismisses maintenance windows and disturbances that end within two minutes |
 | **🔬 Diagnostician** | Root cause | Gathers metrics, logs, pod status, events and rollout history in parallel, looks up similar past incidents, returns ranked hypotheses with evidence and ruled-out alternatives (Gemini JSON validated by Pydantic, rules if every model fails); evidence that tries to instruct the agents is quarantined |
 | **📋 Strategist** | Fix options | 2–3 plans from a rule catalog fitted to the cluster (no rollback without an earlier revision, no pod delete on one replica), ranked by the model; risk tier from the tool registry, never from the model; a plan already tried is never offered again |
 | **🛡️ Policy Guard** | What may run | Deterministic, from [`policy/policy.toml`](policy/policy.toml): freeze windows, risk tiers, hourly rate limits, quarantined evidence, injection text in the plan |
 | **⚡ Executor** | Applies | Server-side dry-run of the whole plan first, then the Kubernetes MCP server; a rollback is also recorded as a pull request (GitOps MCP) |
-| **✅ Verifier** | Proves it worked | Compares the service's signals over a window after the fix (180 s by default); undoes a reversible fix that did not help, then the next plan or hypothesis; escalates after 3 tries or when it cannot read telemetry |
+| **✅ Verifier** | Proves it worked | Compares the service's signals over a window after the fix (180 s by default), looks again before calling a fix failed, and does not take a silent service for a healthy one; undoes a reversible fix that did not help, then the next plan or hypothesis; escalates after 3 tries or when it cannot read telemetry |
 | **📝 Scribe** | Informs and learns | Slack thread per incident (approve and reject buttons), timeline, postmortem draft; writes the outcome to memory |
 
 Every LLM call goes through [`backend/llm.py`](backend/llm.py) (Gemini Flash-Lite, Flash fallback, per-incident

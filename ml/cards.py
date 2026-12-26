@@ -82,7 +82,8 @@ on its own service, from injection to recovery + 5 minutes; false alarms are epi
 ## Explanations
 An alarm needs the score over the threshold and at least one metric past its normal range: more than 3 spreads
 above the service's normal (robust z-score), a restart, or down. It lists those metrics, with that bound as the
-threshold.
+threshold. Memory must also be near its limit (85%) or have grown by 3 spreads within the detector's window: pods that
+run for hours rest higher than the ones the normal was learned from.
 
 ## Limits
 {chr(10).join(f"- {limit}" for limit in LIMITS)}

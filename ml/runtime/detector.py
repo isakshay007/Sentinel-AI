@@ -29,6 +29,7 @@ METRIC_OF = {
     "down": "up",
 }
 REPORT_Z = 3.0  # a z-feature at least this high is reported as a moved metric
+MEMORY_HIGH = 85.0  # percent of the limit: from here on memory counts whether it still grows or not
 
 
 @dataclass
@@ -42,10 +43,17 @@ class Verdict:
     score: float
     threshold: float
     contributions: dict[str, float] = field(default_factory=dict)  # feature -> its value at the last minute
+    steady_memory: bool = False  # above its normal, but neither near the limit nor growing: see _steady_memory
+
+    @property
+    def moved(self) -> list[str]:
+        return [
+            f for f, v in self.contributions.items() if _moved(f, v) and not (f == "memory_z" and self.steady_memory)
+        ]
 
     @property
     def evidence(self) -> bool:
-        return any(_moved(f, v) for f, v in self.contributions.items())
+        return bool(self.moved)
 
     @property
     def anomalous(self) -> bool:
@@ -89,24 +97,26 @@ class Detector:
     def score(self, history: Sequence[Mapping[str, Any]]) -> Verdict:
         """One service: its minutes, oldest first."""
         x = self.windows([history])
-        contributions = {f: float(x[0, -1, i]) for i, f in enumerate(F.FEATURES)}
-        return Verdict(float(self.scores(x)[0]), self.threshold, contributions)
+        return self._verdict(float(self.scores(x)[0]), x[0], history)
 
-    def alarms(self, x: np.ndarray) -> np.ndarray:
-        """Whether each window alarms, as ``score(...).anomalous`` would say: score over the threshold and a metric
-        past its normal range at the last minute. The evaluation counts exactly what the Watcher acts on."""
-        last = x[:, -1]
-        evidence = np.zeros(len(x), dtype=bool)
-        for i, f in enumerate(F.FEATURES):
-            evidence |= np.array([_moved(f, float(v)) for v in last[:, i]], dtype=bool)
-        return (self.scores(x) >= self.threshold) & evidence
+    def _verdict(self, score: float, window: np.ndarray, history: Sequence[Mapping[str, Any]]) -> Verdict:
+        contributions = {f: float(window[-1, i]) for i, f in enumerate(F.FEATURES)}
+        return Verdict(score, self.threshold, contributions, _steady_memory(window, history))
+
+    def alarms(self, histories: Sequence[Sequence[Mapping[str, Any]]]) -> np.ndarray:
+        """Whether each service's minutes alarm, as ``score(...).anomalous`` says. The evaluation counts exactly what
+        the Watcher acts on."""
+        x = self.windows(histories)
+        scores = self.scores(x)
+        return np.array(
+            [self._verdict(float(s), w, h).anomalous for s, w, h in zip(scores, x, histories, strict=True)], dtype=bool
+        )
 
     def anomalies(self, row: Mapping[str, Any], verdict: Verdict) -> list[dict[str, Any]]:
         """The metrics that moved, as the Signal lists them: metric, value, threshold (normal + 3 spreads), severity."""
         service = str(row.get("service", ""))
-        moved = [f for f, v in verdict.contributions.items() if _moved(f, v)]
         out = []
-        for f in moved:
+        for f in verdict.moved:
             metric = METRIC_OF[f]
             value = row.get(metric)
             critical = f in ("down", "restarts") or verdict.score >= 1.5 * verdict.threshold
@@ -139,6 +149,19 @@ def _moved(feature: str, value: float) -> bool:
     if feature == "restarts":
         return value >= 0.5
     return value >= REPORT_Z
+
+
+def _steady_memory(window: np.ndarray, history: Sequence[Mapping[str, Any]]) -> bool:
+    """Memory that neither grew by REPORT_Z spreads within the window nor is near the limit. The baseline comes from
+    windows of a few hours; after six, email rests at 66% and payment at 74% of their limits, past "normal" for good
+    and harmless, and each raised a memory leak (found on the evaluation's dev recordings, P5-T3)."""
+    if len(window) < 2:
+        return False  # a detector that sees one minute cannot tell growth from rest
+    value = history[-1].get("memory_percent") if history else None
+    if value is not None and float(value) >= MEMORY_HIGH:
+        return False
+    z = window[:, F.FEATURES.index("memory_z")]
+    return bool(z[-1] - z.min() < REPORT_Z)
 
 
 def save(directory: Path, meta: Mapping[str, Any], baseline: F.Baseline, arrays: Mapping[str, np.ndarray]) -> None:

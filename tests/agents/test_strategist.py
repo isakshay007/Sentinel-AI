@@ -169,3 +169,10 @@ async def test_a_plan_that_already_failed_is_not_offered_again() -> None:
     model = FakeModel([{"ranking": [0], "proposed": proposal}])
     plans = await strategist.plan(d, ROOT, fake_ports(model=model), context=ctx(replicas=1), tried=[scale])
     assert [p.title for p in plans] == [restart.title]  # the model cannot bring it back either
+
+
+def test_a_doubtful_hypothesis_gets_no_plan_even_behind_a_cause_without_one() -> None:
+    d = diagnosis("dependency", "error_spike")  # 0.8 and 0.7
+    assert [p.title for p in strategist.candidates(d, ROOT, None, ctx())] == ["Restart cart"]
+    d.hypotheses[1].confidence = 0.36
+    assert strategist.candidates(d, ROOT, None, ctx(), min_confidence=0.5) == []

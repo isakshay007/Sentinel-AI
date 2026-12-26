@@ -145,3 +145,49 @@ async def test_the_type_prior_is_attached_for_the_diagnostician() -> None:
 async def test_no_model_means_no_prior() -> None:
     tools = FakeTools({"get_current_metrics": BROKEN, "classify_incident": {"available": False}})
     assert (await triage.triage(slow(), fake_ports(tools))).type_prior is None
+
+
+@pytest.mark.parametrize(
+    ("recent", "over"),
+    [
+        ({"response_time_ms": 20.0, "error_rate": 0.0}, True),
+        ({"response_time_ms": 400.0, "error_rate": 0.0}, False),
+        ({"response_time_ms": 0.0, "error_rate": 0.0}, False),  # nothing answered: a service that hangs
+    ],
+)
+async def test_what_ended_two_minutes_ago_is_over_though_the_detector_still_sees_it(recent: dict, over: bool) -> None:
+    tools = FakeTools(
+        {
+            "get_current_metrics": {"up": 1, "metrics": recent},
+            "detect_anomaly": {"is_anomalous": True, "evidence": {"current_value": 300.0, "threshold": 65.0}},
+        }
+    )
+    assert (await triage.triage(slow(), fake_ports(tools))).real is not over
+    assert {"service": "cart", "window_minutes": 2} in tools.called("get_current_metrics")
+
+
+def test_only_a_service_that_still_works_can_be_watched() -> None:
+    def sig(*metrics: str, source: str = "metrics") -> Signal:
+        return Signal(service="cart", source=source, severity="high", anomalies=[{"metric": m} for m in metrics])  # type: ignore[arg-type]
+
+    assert triage.can_wait(sig("response_time_ms", "error_rate"))
+    assert not triage.can_wait(sig("error_rate", "restarts"))
+    assert not triage.can_wait(sig("up", source="liveness"))
+    assert not triage.can_wait(sig(source="missing_telemetry"))
+
+
+async def test_looking_again_brings_the_values_up_to_date() -> None:
+    def seen(args: dict) -> dict:
+        value = {"cpu_percent": 96.0, "response_time_ms": 160.0}.get(args["metric"])
+        return {
+            "is_anomalous": value is not None,
+            "severity": "critical",
+            "evidence": {"current_value": value, "threshold": 9.0},
+        }
+
+    first = Signal(service="cart", severity="high", anomalies=[{"metric": "cpu_percent", "value": 10.2}])
+    now = await triage.look_again(first, fake_ports(FakeTools({"get_current_metrics": BROKEN, "detect_anomaly": seen})))
+    assert [(a["metric"], a["value"]) for a in now.anomalies] == [("cpu_percent", 96.0), ("response_time_ms", 160.0)]
+    assert now.summary == "cpu_percent=96.0, response_time_ms=160.0" and now.severity == "critical"
+    blind = FakeTools({"get_current_metrics": {"error": "timed out"}})
+    assert await triage.look_again(first, fake_ports(blind)) == first

@@ -89,13 +89,18 @@ def candidates(
     triage: TriageResult | None,
     context: dict[str, Any],
     tried: list[Plan] | None = None,
+    min_confidence: float = 0.0,
 ) -> list[Plan]:
     """Catalog plans for the top hypothesis, topped up from the next ones: valid, distinct, and not one that
-    already failed in this incident (``tried``)."""
+    already failed in this incident (``tried``). A hypothesis below ``min_confidence`` gets no plan: too doubtful to
+    act on when it leads, it is no better behind a cause that has no plan of its own (found by replay, P5-T3: a
+    service restarted because the one it calls was down)."""
     radius = list(triage.blast_radius) if triage else []
     out: list[Plan] = []
     seen = [*(tried or [])]
     for i, h in enumerate(diagnosis.hypotheses):
+        if h.confidence < min_confidence:
+            continue
         for p in rules.plans_for(h, i, root, context):
             if not validate(p, root, context) and all(_signature(p) != _signature(q) for q in [*seen, *out]):
                 out.append(p.model_copy(update={"blast_radius": radius}))
@@ -147,11 +152,12 @@ async def plan(
     triage: TriageResult | None = None,
     context: dict[str, Any] | None = None,
     tried: list[Plan] | None = None,
+    min_confidence: float = 0.0,
 ) -> list[Plan]:
     """Up to three valid plans for the root service, best first, none of them one already ``tried``."""
     context = context or {}
     tried = tried or []
-    plans = candidates(diagnosis, root, triage, context, tried)
+    plans = candidates(diagnosis, root, triage, context, tried, min_confidence)
     if ports.llm is None or not plans:
         return plans
     try:

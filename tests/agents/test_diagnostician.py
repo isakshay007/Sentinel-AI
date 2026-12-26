@@ -134,3 +134,12 @@ async def test_a_failing_read_does_not_stop_the_diagnosis() -> None:
     t = tools(get_events=RuntimeError("API down"))
     d = await diagnostician.diagnose(SIG, fake_ports(t))
     assert d.top is not None
+
+
+@pytest.mark.parametrize(("recent", "top"), [(False, "crash_loop"), (True, "bad_deployment")])
+async def test_a_bad_deployment_needs_a_deployment(recent: bool, top: str) -> None:
+    """The model read "Container definition changed" in an event as a rollout the cluster never had."""
+    answer = {"hypotheses": [{"cause": "The definition changed", "category": "bad_deployment", "confidence": 0.8}]}
+    context = {"history": {"recent_deploy": recent, "revisions": [{}, {}]}}
+    d = await diagnostician.diagnose(SIG, fake_ports(tools(), FakeModel([answer])), context=context)
+    assert d.top is not None and d.top.category == top

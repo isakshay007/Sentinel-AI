@@ -28,7 +28,7 @@ resolved, dismissed, or handed to a human — never stuck.
 | Strategist | Fix options | 2–3 plans, each with risk tier, blast radius, rollback step, verification check | Yes |
 | Policy Guard | What may run | Deterministic policy as code: freeze windows, risk tiers, rate limits, one action per service; injection check on evidence | No |
 | Executor | Applies the fix | Kubernetes API or GitOps pull request; dry-run first; idempotency keys | No |
-| Verifier | Proves it worked | Before/after SLO comparison over a fixed window; undo if worse | No |
+| Verifier | Proves it worked | Before/after SLO comparison over a fixed window, a second look before calling a fix failed, silence is not health; undo if worse | No |
 | Scribe | Informs and learns | Slack updates, timeline, postmortem draft; writes outcome to memory, eval set and training set | Yes |
 
 ## Incident state machine
@@ -36,7 +36,7 @@ resolved, dismissed, or handed to a human — never stuck.
 ```mermaid
 stateDiagram-v2
     [*] --> Detected
-    Detected --> Triaged
+    Detected --> Triaged: at once if down or restarting, else after 2 min of watching
     Triaged --> Dismissed: false positive / maintenance
     Triaged --> Investigating
     Investigating --> Diagnosed
@@ -56,7 +56,7 @@ stateDiagram-v2
     Verifying --> Resolved: SLO recovered
     Verifying --> Investigating: not recovered (undo, next hypothesis, max 3)
     Verifying --> Escalated: 3 failed tries
-    Resolved --> Triaged: recurs within 30 min (reopen)
+    Resolved --> Triaged: recurs within 30 min and is still there 2 min later (reopen)
     Resolved --> Postmortem
     Escalated --> Executing: human picks a plan
     Escalated --> Postmortem: human fixed it
@@ -76,14 +76,14 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 | 1 | Known fault, safe fix (pod crash loop) | Detect, triage, diagnose, restart, verify | Resolved |
 | 2 | Risky fix (scale-down, config change) | Same path, waits for approval in console or Slack | Resolved or escalated |
 | 3 | Bad deploy | Triage links the anomaly to a recent rollout; Executor opens a rollback pull request | Resolved after approval |
-| 4 | False positive or noise | Triage dismisses with a reason; label goes back to the detector | Dismissed |
+| 4 | False positive, noise or a disturbance that ends by itself | A slow, failing or busy service is watched for 2 minutes before anything is done; if it is calm by then, Triage dismisses with a reason; label goes back to the detector | Dismissed |
 | 5 | Planned maintenance or change freeze | Policy Guard blocks actions; Scribe notifies only | Escalated |
 | 6 | Low-confidence or novel incident | No action; hands over evidence and ranked hypotheses | Escalated |
 | 7 | Fix didn't work | Verifier undoes it; Diagnostician tries the next hypothesis, max 3 | Resolved or escalated |
 | 8 | Cascading failure across services | Alerts grouped on the dependency graph into one parent incident; upstream cause fixed first | Resolved |
 | 9 | Two incidents on the same service | Service lock queues the second until the first is over. If the first changed the service: healthy again → resolved without acting; still bad → diagnosed again | Resolved |
 | 10 | Approval rejected or timed out | Next plan, or page the next on-call person | Escalated |
-| 11 | Symptom returns after resolution | Reopen; mark the earlier fix ineffective | Back to triage |
+| 11 | Symptom returns after resolution | Watch as in 4: the tail of the outage changes nothing. Still there: reopen; mark the earlier fix ineffective | Back to triage |
 | 12 | Missing telemetry | Open an "observability degraded" incident instead of guessing | Escalated |
 | 13 | Prompt injection in logs or tool output | Quarantine the evidence; block write actions | Escalated |
 | 14 | LLM provider outage | Gateway falls back to another model; if all fail, rules-only mode | Continues, degraded |

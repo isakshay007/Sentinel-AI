@@ -30,7 +30,7 @@ def detector_alarms(det: R.Detector, facts: bool = True) -> Alarm:
         histories = [_history(rows, i, det.window) for i in range(len(rows))]
         if not histories:
             return []
-        alarming = det.alarms(det.windows(histories))
+        alarming = det.alarms(histories)
         return [bool(a) or (facts and _down(r)) for a, r in zip(alarming, rows, strict=True)]
 
     return alarms

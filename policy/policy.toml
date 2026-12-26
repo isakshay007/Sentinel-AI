@@ -5,9 +5,14 @@
 [diagnosis]
 min_confidence = 0.5          # below this the best hypothesis goes to a human with the evidence
 
+[observe]
+seconds = 120                 # how long a slow, failing or busy service is watched before anything is done; if it is
+                              # normal again by then, the alert is dismissed. A service that is down is not waited for
+
 [verify]
 max_attempts = 3              # fixes tried per incident before escalating
 window_seconds = 180          # how long the Verifier waits; it then reads the last 2 minutes (telemetry lags ~1)
+recheck_seconds = 60          # a fix that seems not to have worked gets this much longer before that is the verdict
 
 [approval]
 timeout_minutes = 15          # an unanswered approval counts as rejected

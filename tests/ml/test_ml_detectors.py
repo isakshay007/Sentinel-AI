@@ -276,8 +276,10 @@ def test_an_alarm_needs_a_metric_past_its_normal_range_not_only_a_high_score() -
     calm, moved = det.score([offset]), det.score([leak])
     assert calm.score >= det.threshold and not calm.anomalous and det.anomalies(offset, calm) == []
     assert moved.anomalous and [a["metric"] for a in det.anomalies(leak, moved)] == ["memory_percent"]
-    x = det.windows([[offset], [leak]])
-    assert det.alarms(x).tolist() == [False, True]  # what the evaluation counts is what the Watcher acts on
+    assert det.alarms([[offset], [leak]]).tolist() == [
+        False,
+        True,
+    ]  # what the evaluation counts is what the Watcher acts on
 
 
 def test_an_evaluation_recording_is_never_training_data_nor_normal() -> None:
@@ -291,3 +293,22 @@ def test_an_evaluation_recording_is_never_training_data_nor_normal() -> None:
     ds = D.label(rows, evs)
     assert ds.labelled() == []
     assert sum(r["faulted"] for r in ds.rows) == 12  # 7 minutes and the lag: drift leaves them out
+
+
+def test_memory_alarms_when_it_grows_or_nears_the_limit_not_when_it_rests_higher_than_a_young_pod() -> None:
+    from ml.train.detectors import train_lstm
+
+    baseline = F.fit_baseline(normal_rows(300))
+    model = train_lstm(np.abs(np.random.default_rng(0).normal(0, 0.3, size=(64, 5, len(F.FEATURES)))), 4, epochs=3)
+    det = R.Detector({"name": "lstm", "kind": "lstm", "window": 5, "threshold": 0.0}, baseline, model)
+
+    def minutes(*memory: float) -> list[dict]:
+        return [row("cart", m, memory_percent=v) for m, v in enumerate(memory)]
+
+    rested = minutes(74.0, 74.0, 74.1, 74.1, 74.2)  # hours old: well past its normal 40%, and harmless
+    leak = minutes(41.0, 48.0, 56.0, 65.0, 74.2)
+    full = minutes(92.0, 92.0, 92.0, 92.0, 92.0)
+    assert det.alarms([rested, leak, full]).tolist() == [False, True, True]
+    slow = [{**r, "response_time_ms": 900.0} for r in rested]
+    verdict = det.score(slow)
+    assert [a["metric"] for a in det.anomalies(slow[-1], verdict)] == ["response_time_ms"]  # memory is not blamed

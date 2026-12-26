@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 # policy/policy.toml through ``Commander.policy``.
 
 Node = Literal[
+    "observe",
     "triage",
     "investigate",
     "plan",
@@ -284,7 +285,15 @@ class Commander:
 
     async def reopen(self, incident_id: str, signal: Signal) -> None:
         """The symptom came back within the reopen window after resolution: triage again, the last fix marked ineffective
-        (situation 11)."""
+        (situation 11). Unless it is over by the end of the observation: then it was the outage's tail, and the
+        incident stays resolved."""
+        if self.policy.observe_seconds and triage.can_wait(signal):
+            await self.ports.clock.sleep(self.policy.observe_seconds)
+            signal = await triage.look_again(signal, self.ports)
+            if await triage.subsided(self.ports, signal):
+                logger.info("[COMMANDER] incident %s stays resolved: %s is over", incident_id[:8], signal.summary)
+                await _db(emit_incident_event, incident_id, "echo", {"signal": signal.summary})
+                return
         state = (await self.graph.aget_state(_config(incident_id))).values
         plans, idx = state.get("plans") or [], state.get("plan_index", 0)
         last = plans[idx] if idx < len(plans) else None
@@ -408,6 +417,7 @@ class Commander:
         def add(name: Node, fn: Any, *destinations: Node) -> None:
             g.add_node(name, fn, destinations=destinations or None)  # nodes return a Command or a state update
 
+        add("observe", self._observe, "triage")
         add("triage", self._triage, "investigate", "dismiss", "escalate", "group")
         add("investigate", self._investigate, "plan", "escalate")
         add("plan", self._plan, "policy_check", "escalate")
@@ -424,7 +434,7 @@ class Commander:
         add("await_human", self._await_human, "policy_check", "resolve", "await_human")
         add("dismiss", self._dismiss)
         add("group", self._group)
-        g.add_edge(START, "triage")
+        g.add_edge(START, "observe")
         return g
 
     def _signal(self, s: IncidentState) -> Signal:
@@ -432,6 +442,17 @@ class Commander:
 
     def _root(self, s: IncidentState) -> str:
         return str((s.get("triage") or {}).get("root_service") or s["signal"]["service"])
+
+    async def _observe(self, s: IncidentState) -> Command[Node]:
+        """Watch before acting. Many disturbances end by themselves within minutes (a rollout, the after-effects of a
+        fault just fixed), and a fault's first minute says little about its cause. The incident is open meanwhile, so
+        detection is as fast as before; Triage dismisses what is over by now."""
+        signal = self._signal(s)
+        if s.get("run") or not self.policy.observe_seconds or not triage.can_wait(signal):  # reopen() has watched
+            return Command(goto="triage")
+        await self.ports.clock.sleep(self.policy.observe_seconds)
+        signal = await triage.look_again(signal, self.ports)
+        return Command(update={"signal": signal.model_dump(mode="json")}, goto="triage")
 
     async def _triage(self, s: IncidentState) -> Command[Node]:
         iid, signal = s["incident_id"], self._signal(s)
@@ -526,7 +547,9 @@ class Commander:
         diagnosis = Diagnosis.model_validate(s["diagnosis"])
         t = TriageResult.model_validate(s["triage"]) if s.get("triage") else None
         tried = [Plan.model_validate(p) for p in s.get("tried") or []]
-        plans = await strategist.plan(diagnosis, root, self.ports, t, s.get("context"), tried)
+        plans = await strategist.plan(
+            diagnosis, root, self.ports, t, s.get("context"), tried, self.policy.min_confidence
+        )
         for p in plans:
             p.verification.window_seconds = self.policy.verify_window_seconds
         await _db(_decision, iid, "strategist", [p.model_dump(mode="json") for p in plans])
@@ -661,7 +684,7 @@ class Commander:
         await self._status(iid, "verifying")
         plan = Plan.model_validate(s["plans"][idx])
         before = Signal.model_validate(s.get("root_signal") or s["signal"])
-        v = await verifier.verify(plan, before, root, self.ports)
+        v = await verifier.verify(plan, before, root, self.ports, self.policy.verify_recheck_seconds)
         await _db(_decision, iid, "verifier", v.model_dump(mode="json"), 1.0 if v.recovered else 0.0)
         update: dict[str, Any] = {"verification": v.model_dump(mode="json")}
         if v.recovered:

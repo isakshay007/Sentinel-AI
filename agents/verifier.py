@@ -6,6 +6,10 @@ grew by more than a quarter, or the service went down. ``restarts`` is a five-mi
 the restarts from before the fix, so when it is the only breach the pods decide: all ready, none waiting, none
 restarted since the fix. Unknown telemetry is neither: the Commander escalates
 rather than calling the fix a failure and trying another (situation 16).
+
+Two ways a first look is wrong, both found by replay (P5-T3): the last minutes of an outage arrive late, so a fix
+that seems to have failed is looked at once more; and a service that answers nothing has no slow request and no
+error either, so silence where there was traffic before is not recovery.
 """
 
 from __future__ import annotations
@@ -19,6 +23,8 @@ from backend.telemetry import thresholds
 
 WORSE_FACTOR = 1.25
 RECENT_MINUTES = 2  # short enough to leave out an outage that a fix has just ended
+BUSY_MINUTES = 30
+SILENT_AFTER = 360  # seconds since the fix: the five-minute windows then hold nothing from before it
 
 
 def _metrics(out: dict[str, Any]) -> dict[str, Any]:
@@ -68,9 +74,33 @@ def settled(workload: dict[str, Any], fixed_at: datetime) -> bool:
     return True
 
 
-async def verify(plan: Plan, signal: Signal, service: str, ports: Ports) -> Verification:
+async def _busy(service: str, ports: Ports) -> bool:
+    """Whether the service answered requests in most of the last half hour. Some never report latency."""
+    seen = await ports.tools.call(
+        "get_metric_history", {"service": service, "metric": "response_time_ms", "minutes": BUSY_MINUTES}
+    )
+    return not seen.get("error") and int(seen.get("data_points") or 0) >= BUSY_MINUTES // 2
+
+
+async def verify(plan: Plan, signal: Signal, service: str, ports: Ports, recheck_seconds: int = 0) -> Verification:
+    """``recheck_seconds``: how much longer a fix gets that does not seem to have worked."""
     fixed_at = ports.clock.now()
     await ports.clock.sleep(plan.verification.window_seconds)
+    v = await _look(plan, signal, service, ports, fixed_at)
+    if recheck_seconds and not (v.recovered or v.unknown or v.worse):
+        await ports.clock.sleep(recheck_seconds)
+        v = await _look(plan, signal, service, ports, fixed_at)
+    if v.recovered and not v.after.get("response_time_ms") and await _busy(service, ports):
+        waited = (ports.clock.now() - fixed_at).total_seconds()
+        await ports.clock.sleep(max(0.0, SILENT_AFTER - waited))
+        out = await ports.tools.call("get_current_metrics", {"service": service})
+        if not out.get("error") and not _metrics(out).get("response_time_ms"):
+            reason = f"not recovered: {service} has answered no request since the fix"
+            return Verification(recovered=False, before=v.before, after=_metrics(out), reason=reason)
+    return v
+
+
+async def _look(plan: Plan, signal: Signal, service: str, ports: Ports, fixed_at: datetime) -> Verification:
     # Only the minutes since the fix: the default five-minute windows would still average in the outage.
     minutes = max(1, min(5, plan.verification.window_seconds // 60 - 1))
     out = await ports.tools.call("get_current_metrics", {"service": service, "window_minutes": minutes})

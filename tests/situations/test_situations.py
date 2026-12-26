@@ -130,6 +130,31 @@ async def test_4_transient_signal_is_dismissed_and_labelled_for_the_detector(
     assert tools.writes() == []
 
 
+async def test_4_a_disturbance_that_ends_by_itself_is_watched_and_left_alone(open_commander: Any) -> None:
+    clock = FakeClock()
+    calm = metrics()  # the last two minutes; the detector's five still hold the disturbance
+    tools = FakeTools(
+        {
+            "get_current_metrics": lambda args: calm if args.get("window_minutes") == 2 else metrics(error_rate=0.06),
+            "detect_anomaly": lambda args: {
+                "is_anomalous": args["metric"] == "error_rate",
+                "evidence": {"current_value": 0.06, "threshold": 0.03},
+            },
+        }
+    )
+    async with open_commander(fake_ports(tools, clock=clock)) as c:
+        iid = await c.start(signal("cart", error_rate=0.08))
+    assert statuses(iid) == ["detected", "triaged", "dismissed"]
+    assert clock.slept == [120] and tools.writes() == []
+
+
+async def test_4_a_service_that_is_down_is_not_watched_first(open_commander: Any) -> None:
+    clock = FakeClock()
+    async with open_commander(fake_ports(FakeTools(), clock=clock)) as c:
+        await c.start(signal("cart", up=0))
+    assert clock.slept == []  # it already waits for approval
+
+
 async def test_4_maintenance_window_dismisses_as_expected(open_commander: Any) -> None:
     from datetime import timedelta
 
@@ -432,6 +457,19 @@ async def test_11_recurrence_reopens_and_marks_the_fix_ineffective(open_commande
     assert fix["plan"] == "Delete one failing pod of cart"
     assert any(i["kind"] == "outcome" and i.get("effective") is False for i in memory.items)
     assert events(iid, "reopened")
+
+
+async def test_11_the_tail_of_a_solved_outage_does_not_reopen_it(open_commander: Any) -> None:
+    tools = FakeTools({"get_workload_status": {"replicas": {"desired": 2}}})
+    memory = FakeMemory()
+    async with open_commander(fake_ports(tools, memory=memory)) as c:
+        iid = await c.start(signal("cart", restarts=4.0))
+        tools.replies["detect_anomaly"] = {"is_anomalous": False}
+        await c.reopen(iid, signal("cart", response_time_ms=300.0))
+    assert incident(iid).status == "resolved" and statuses(iid).count("resolved") == 1
+    assert events(iid, "echo") and not events(iid, "reopened")
+    assert "ineffective_fixes" not in incident(iid).metadata_
+    assert not any(i.get("effective") is False for i in memory.items)
 
 
 # 12 ─ missing telemetry ──────────────────────────────────────────────────────────────────────────────────

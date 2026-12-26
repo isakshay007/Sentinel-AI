@@ -44,6 +44,7 @@ CATEGORIES = (
 )
 MAX_CONFIDENCE = 0.95  # a model never gets to be certain
 ALTERNATIVE_FACTOR = 0.8  # rule hypotheses the model passed over keep this share of their prior
+NO_ROLLOUT_CONFIDENCE = 0.3  # a model's "bad deployment" when the cluster shows no recent one
 MAX_LINES = 25
 
 SYSTEM = """You are the Diagnostician of Sentinel, an SRE agent for a Kubernetes microservice demo.
@@ -202,17 +203,22 @@ async def _ask(factory: LLMFactory, prompt: str, ruled_out: list[str]) -> ModelA
         return ModelAnswer.model_validate(parse_json(str(reply.text)))
 
 
-def merge(answer: ModelAnswer, baseline: Diagnosis, ruled_out: list[str], quarantined: list[str]) -> Diagnosis:
+def merge(
+    answer: ModelAnswer, baseline: Diagnosis, ruled_out: list[str], quarantined: list[str], rolled_out: bool = True
+) -> Diagnosis:
+    """The model's hypotheses, then the rules' that it left out. ``rolled_out``: False when the rollout history was
+    read and holds no recent deploy, a fact the model does not overrule."""
     hyps: list[Hypothesis] = []
     for m in answer.hypotheses[:4]:
         cat = m.category if m.category in CATEGORIES else "unknown"
         if cat in ruled_out or any(x.category == cat for x in hyps):
             continue
+        limit = NO_ROLLOUT_CONFIDENCE if cat == "bad_deployment" and not rolled_out else MAX_CONFIDENCE
         hyps.append(
             Hypothesis(
                 cause=m.cause[:300],
                 category=cat,
-                confidence=round(min(m.confidence, MAX_CONFIDENCE), 3),
+                confidence=round(min(m.confidence, limit), 3),
                 evidence=[e[:200] for e in m.evidence[:6]],
                 ruled_out=[r[:200] for r in m.ruled_out[:4]],
             )
@@ -257,4 +263,6 @@ async def diagnose(
     except Exception as exc:  # every model failed, budget spent, or still malformed: rules-only mode
         logger.warning("[DIAGNOSTICIAN] no model answer (%s); using rules", str(exc)[:160])
         return baseline
-    return merge(answer, baseline, ruled_out, quarantined)
+    history = context.get("history") or {}
+    rolled_out = bool(context.get("recent_change")) or history.get("recent_deploy") is not False
+    return merge(answer, baseline, ruled_out, quarantined, rolled_out)

@@ -2,6 +2,16 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T3 (in progress): tuning on dev
+- Done: seven general fixes in the agents and the detector's evidence rule, each found on a dev recording and tested:
+  memory alarms, watching before acting, a second look and a silence check in the Verifier, no "bad deployment" without
+  a deploy, no plan for a doubtful cause, no reopening for an outage's tail. Table in `docs/v2/tasks/P5-T3.md`.
+  ADR-0011: watch before acting.
+- Verified: 591 tests, ruff, mypy; nine dev recordings × 3 before and after (about $0.31 of Gemini); the detector finds
+  the same 67 of 71 labelled runs. The test split was not looked at.
+- Running: the second recording window (49 scenarios to go).
+- Next: the new dev recordings, then the full run.
+
 ## 2026-12-25 — P5-T3 (in progress): replay engine, baselines, first findings
 - Done: `evaluation/replay.py` (the real Watcher and Commander on a recording, virtual clock), the thresholds-only and
   single-agent baselines, outcome records from the live eval, `docs/evals/replay.md`.

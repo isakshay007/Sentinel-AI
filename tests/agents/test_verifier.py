@@ -97,3 +97,22 @@ async def test_the_verifier_reads_only_the_minutes_since_the_fix() -> None:
     plan = PLAN.model_copy(update={"verification": Check(metric="error_rate", max_value=0.1, window_seconds=180)})
     await verifier.verify(plan, BEFORE, "cart", fake_ports(tools))
     assert tools.called("get_current_metrics") == [{"service": "cart", "window_minutes": 2}]
+
+
+async def test_a_fix_that_seems_to_have_failed_is_looked_at_once_more() -> None:
+    """The outage's last minutes arrive late: 14% errors three minutes after a rollback that worked."""
+    clock = FakeClock()
+    tools = FakeTools({"get_current_metrics": [metrics(error_rate=0.14), metrics()]})
+    v = await verifier.verify(PLAN, BEFORE, "cart", fake_ports(tools, clock=clock), recheck_seconds=60)
+    assert v.recovered and clock.slept == [90, 60]
+
+
+@pytest.mark.parametrize(("points", "recovered"), [(28, False), (3, True)])
+async def test_silence_is_recovery_only_for_a_service_that_was_silent_before(points: int, recovered: bool) -> None:
+    clock = FakeClock()
+    silent = metrics(response_time_ms=0.0, health_status="healthy")
+    tools = FakeTools({"get_current_metrics": silent, "get_metric_history": {"data_points": points}})
+    v = await verifier.verify(PLAN, BEFORE, "cart", fake_ports(tools, clock=clock))
+    assert v.recovered is recovered
+    if not recovered:
+        assert "answered no request" in v.reason and sum(clock.slept) == verifier.SILENT_AFTER

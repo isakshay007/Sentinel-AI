@@ -52,6 +52,7 @@ def health(service: str, status: str = "healthy") -> dict[str, Any]:
 def quiet(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Every service healthy and running; tests change ``world``."""
     world: dict[str, Any] = {"down": set(), "anomalies": {}, "unknown": set(), "replicas": 1}
+    watcher_loop._first_bad.clear()
     for d in (watcher_loop._anomaly_streak, watcher_loop._missing_streak):
         d.clear()
     watcher_loop._starting.clear()
@@ -237,3 +238,17 @@ async def test_an_anomaly_must_still_show_in_the_last_minutes(
     c = FakeCommander()
     await watcher_loop.poll(c)  # type: ignore[arg-type]
     assert bool(await watcher_loop.poll(c)) is raised  # type: ignore[arg-type]
+
+
+async def test_detection_is_timed_from_the_first_bad_minute(
+    db: None, quiet: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timed: list[Any] = []
+    monkeypatch.setattr(watcher_loop.slo, "detected", timed.append)
+    first = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    commander = FakeCommander()
+    for n in range(2):
+        quiet["anomalies"][SVC] = {**anomaly(), "minute": first + timedelta(minutes=n)}
+        await watcher_loop.poll(commander)  # type: ignore[arg-type]
+    await commander.drain()
+    assert timed == [first]

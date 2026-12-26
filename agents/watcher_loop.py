@@ -26,6 +26,7 @@ from typing import Any
 from agents.commander import Commander
 from agents.schemas import Signal
 from agents.verifier import RECENT_MINUTES
+from backend import slo
 from backend.database import SessionLocal
 from backend.detection import check as check_anomalies  # the champion ML detector (P4-T3)
 from backend.incident_service import ACTIVE_STATES
@@ -43,6 +44,7 @@ MISSING_THRESHOLD = 4  # polls with no telemetry from a running service before "
 
 _anomaly_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
 _missing_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
+_first_bad: dict[str, datetime] = {}  # the first bad minute of the current streak
 _starting: set[str] = set()  # services whose signal is being handed to the Commander
 _last_check: str | None = None
 
@@ -153,6 +155,14 @@ def recently_resolved(service: str, now: datetime | None = None, minutes: int = 
     return None
 
 
+def _as_time(minute: Any) -> datetime:
+    if isinstance(minute, str):
+        minute = datetime.fromisoformat(minute)
+    if not isinstance(minute, datetime):
+        return datetime.now(UTC)
+    return minute if minute.tzinfo else minute.replace(tzinfo=UTC)
+
+
 def to_signal(anomaly: dict[str, Any], related: list[str], source: str = "metrics") -> Signal:
     worst = anomaly.get("worst_severity", "warning")
     return Signal(
@@ -183,6 +193,7 @@ async def hand_over(commander: Commander, signal: Signal) -> str | None:
             await commander.reopen(earlier.id, signal)
             return earlier.id
         logger.info("[WATCHER_LOOP] signal for %s (%s): %s", service, signal.source, signal.summary)
+        slo.detected(_first_bad.get(service) or datetime.now(UTC))
         return await commander.start(signal)
     finally:
         _starting.discard(service)
@@ -203,10 +214,12 @@ async def poll(commander: Commander, in_grace: bool = False) -> list[Signal]:
     except Exception as e:
         logger.warning("[WATCHER_LOOP] telemetry unavailable: %s", e)
         health = {}
+    slo.polled(complete=any(h.get("status") != "unknown" for h in health.values()))
 
     for service in SERVICES:
         down = await _check_service_liveness(service)
         if down is not None:
+            _first_bad[service] = datetime.now(UTC)  # the Kubernetes API answers for this moment
             if not in_grace:
                 confirmed.append((down, "liveness"))
             _anomaly_streak[service] = 0
@@ -239,8 +252,13 @@ async def poll(commander: Commander, in_grace: bool = False) -> list[Signal]:
             _anomaly_streak[service] = 0
             continue
         _anomaly_streak[service] = _anomaly_streak.get(service, 0) + 1
-        if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD and await _still_there(anomaly):
-            confirmed.append((anomaly, "metrics"))
+        if _anomaly_streak[service] == 1:
+            _first_bad[service] = _as_time(anomaly.get("minute"))
+        if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD:
+            if await _still_there(anomaly):
+                confirmed.append((anomaly, "metrics"))
+            else:
+                _first_bad[service] = _as_time(anomaly.get("minute"))  # only the tail of what is over: not bad yet
 
     related = [a["service"] for a, _ in confirmed]
     signals = [to_signal(a, related, source) for a, source in confirmed]

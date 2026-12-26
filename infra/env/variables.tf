@@ -49,6 +49,12 @@ variable "slos" {
   default     = false
 }
 
+variable "sentinel_slos" {
+  description = "Whether Sentinel's own SLOs exist too (needs slos = true and Sentinel running; up.sh sets it)."
+  type        = bool
+  default     = false
+}
+
 variable "github_repository" {
   description = "owner/name of the repository whose CI may push images (Workload Identity Federation)."
   type        = string

@@ -211,6 +211,7 @@ async def check(service: str) -> dict[str, Any] | None:
         "anomalies": anomalies,
         "worst_severity": worst,
         "detection_metrics": _health(seen["row"]),
+        "minute": seen["row"].get("ts"),
         "detector": {"name": det.name, "score": round(verdict.score, 4), "threshold": round(det.threshold, 4)},
     }
 

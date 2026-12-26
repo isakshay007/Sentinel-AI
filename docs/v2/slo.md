@@ -1,8 +1,7 @@
 # SLOs for the target system (OpenTelemetry Demo)
 
 Sentinel's job is to keep these SLOs green. They are the ground truth for detection (the Watcher), for
-verification after a fix (the Verifier) and for the evals (phase 5). Sentinel's own SLOs (time to detect,
-time to diagnose, API availability) come in phase 6.
+verification after a fix (the Verifier) and for the evals (phase 5). Sentinel's own SLOs are at the end.
 
 **Status:** defined in P2-T2; live in Cloud Monitoring since P2-T4 (`infra/env/observability.tf`), created by
 `infra/env/up.sh` with the cluster and removed by `down.sh`. On kind the span metrics stop at the collector.
@@ -64,3 +63,27 @@ bad deploy add the rest. The full catalog is `faults/catalog.py`, measured in `d
 | `loadGeneratorFloodHomepage` | S1, S2 under load |
 | `imageSlowLoad`, `webInteractionSlowdown` | Browser-side only; no server SLO (browser traffic is off) |
 | Kafka and AI-agent flags | Not applicable: those components are off (`deploy/otel-demo/values.yaml`) |
+
+## Sentinel's own SLOs (P6-T2)
+
+Counted by the backend (`backend/slo.py`), sent over OTLP once a minute, created by `up.sh` once the backend runs.
+
+| # | Objective | SLI (good / valid) | Target |
+| --- | --- | --- | --- |
+| S6 | Notices in time | incidents opened within 180 s of the first minute the detector calls bad / all incidents | 95% |
+| S7 | Diagnoses in time | first diagnoses within 180 s of the incident, the two minutes of watching included / all | 95% |
+| S8 | API answers | requests without a server error, Kubernetes' probes left out / all | 99.5% |
+
+"95% within 180 s" is the same as "p95 is at most 180 s". The real distributions are `sentinel_detection_seconds` and
+`sentinel_diagnosis_seconds`:
+
+```promql
+histogram_quantile(0.95, sum by (le) (rate(sentinel_detection_seconds_bucket[1d])))
+```
+
+Alerts: S8 pages when the 1-hour burn rate exceeds 14.4 and the 5-minute rate confirms. S6 and S7 have a few events a day,
+too few for that: a ticket when an hour burns faster than 6. None of the three notices a Watcher that has stopped, so one
+more alert does: no complete poll for five minutes.
+
+What S6 cannot see is the time between a fault and the first minute it shows in a metric. The evaluation measures that
+([docs/evals/metrics.md](../evals/metrics.md)).

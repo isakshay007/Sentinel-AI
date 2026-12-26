@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 ENDPOINT = os.getenv("SENTINEL_OTLP_ENDPOINT", "").rstrip("/")
 SERVICE = "sentinel"
+VERSION = os.getenv("SENTINEL_VERSION", "dev")
 
 _provider: TracerProvider | None = None
 _root: ContextVar[tuple[int, int] | None] = ContextVar("sentinel_root_ids", default=None)  # (trace, span)
@@ -56,7 +57,8 @@ class _Ids(RandomIdGenerator):
         return _root.get() is None  # a UUID has fixed bits
 
 
-def _session() -> Any:
+def session() -> Any:
+    """Requests to Google with the pod's own identity."""
     from google.auth.transport.requests import AuthorizedSession
 
     from backend import telemetry
@@ -67,13 +69,17 @@ def _session() -> Any:
 def resource() -> Resource:
     from backend import telemetry
 
+    # Managed Prometheus refuses a metric without a location and an instance
     return Resource.create(
         {
             "service.name": SERVICE,
             "service.namespace": "sentinel",
-            "service.version": os.getenv("SENTINEL_VERSION", "dev"),
+            "service.version": VERSION,
             "service.instance.id": os.getenv("HOSTNAME", "local"),
             "gcp.project_id": telemetry.PROJECT,
+            "location": os.getenv("SENTINEL_LOCATION", "us-central1"),
+            "cluster": os.getenv("SENTINEL_CLUSTER", "local"),
+            "namespace": "sentinel",
         }
     )
 
@@ -86,7 +92,7 @@ def start(exporter: SpanExporter | None = None) -> bool:
             return False
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-        exporter = OTLPSpanExporter(endpoint=f"{ENDPOINT}/v1/traces", session=_session(), timeout=10)
+        exporter = OTLPSpanExporter(endpoint=f"{ENDPOINT}/v1/traces", session=session(), timeout=10)
     _provider = TracerProvider(resource=resource(), id_generator=_Ids())
     _provider.add_span_processor(BatchSpanProcessor(exporter))
     return True

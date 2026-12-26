@@ -51,6 +51,29 @@ locals {
     }
   }
 
+  # Sentinel's own (backend/slo.py): each a counter with a yes/no label, sent over OTLP. Names stay as written there.
+  sentinel_slos = {
+    s6-detects-in-time = {
+      name   = "S6 Sentinel notices in time (180 s)"
+      goal   = 0.95
+      metric = "sentinel_detections"
+      good   = "in_time"
+    }
+    s7-diagnoses-in-time = {
+      name   = "S7 Sentinel diagnoses in time (180 s)"
+      goal   = 0.95
+      metric = "sentinel_diagnoses"
+      good   = "in_time"
+    }
+    s8-api-answers = {
+      name   = "S8 Sentinel's API answers"
+      goal   = 0.995
+      metric = "sentinel_http_requests"
+      good   = "ok"
+    }
+  }
+  sentinel_slo_enabled = local.slo_enabled && var.sentinel_slos
+
   # Multi-window burn-rate alerts from the SRE workbook: a long window that proves the budget is burning
   # and a short one that proves it still is.
   burn_alerts = {
@@ -111,6 +134,88 @@ resource "google_monitoring_slo" "slo" {
         }
       }
     }
+  }
+}
+
+resource "google_monitoring_custom_service" "sentinel" {
+  count        = local.sentinel_slo_enabled ? 1 : 0
+  service_id   = "sentinel"
+  display_name = "Sentinel"
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_monitoring_slo" "sentinel" {
+  for_each            = local.sentinel_slo_enabled ? local.sentinel_slos : {}
+  service             = google_monitoring_custom_service.sentinel[0].service_id
+  slo_id              = each.key
+  display_name        = each.value.name
+  goal                = each.value.goal
+  rolling_period_days = 1
+
+  request_based_sli {
+    good_total_ratio {
+      total_service_filter = "metric.type=\"prometheus.googleapis.com/${each.value.metric}/counter\" resource.type=\"prometheus_target\""
+      bad_service_filter   = "metric.type=\"prometheus.googleapis.com/${each.value.metric}/counter\" resource.type=\"prometheus_target\" metric.label.${each.value.good}=\"false\""
+    }
+  }
+}
+
+# A few incidents a day are too few for burn windows of minutes: only the API has enough events to page on. The other
+# two open a ticket when an hour's events burn the budget. That they are silent proves nothing, so the last policy
+# watches the Watcher: no complete poll for five minutes means nobody is looking.
+resource "google_monitoring_alert_policy" "sentinel_burn" {
+  for_each     = local.sentinel_slo_enabled ? local.sentinel_slos : {}
+  display_name = "${each.value.name}: burning"
+  combiner     = "AND"
+  severity     = each.key == "s8-api-answers" ? "CRITICAL" : "WARNING"
+  user_labels  = { window = "true" }
+
+  dynamic "conditions" {
+    for_each = each.key == "s8-api-answers" ? { long = "3600s", short = "300s" } : { long = "3600s" }
+    content {
+      display_name = "${conditions.key} window burn rate"
+      condition_threshold {
+        filter          = format("select_slo_burn_rate(\"%s\", \"%s\")", google_monitoring_slo.sentinel[each.key].name, conditions.value)
+        comparison      = "COMPARISON_GT"
+        threshold_value = each.key == "s8-api-answers" ? 14.4 : 6
+        duration        = "0s"
+      }
+    }
+  }
+
+  notification_channels = google_monitoring_notification_channel.email[*].id
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Sentinel's own SLO `${each.key}` is burning its error budget. See docs/v2/slo.md."
+  }
+}
+
+resource "google_monitoring_alert_policy" "sentinel_blind" {
+  count        = local.sentinel_slo_enabled ? 1 : 0
+  display_name = "Sentinel is not looking: no complete poll for 5 minutes"
+  combiner     = "OR"
+  severity     = "CRITICAL"
+  user_labels  = { window = "true" }
+
+  conditions {
+    display_name = "no complete poll"
+    condition_prometheus_query_language {
+      query    = "(sum(increase(sentinel_polls{complete=\"true\"}[5m])) or vector(0)) < 1"
+      duration = "60s"
+    }
+  }
+
+  notification_channels = google_monitoring_notification_channel.email[*].id
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    mime_type = "text/markdown"
+    content   = "The Watcher is down or cannot read telemetry. Look at the backend's pod and at Managed Prometheus. See docs/v2/slo.md."
   }
 }
 

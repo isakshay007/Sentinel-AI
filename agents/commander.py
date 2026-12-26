@@ -38,7 +38,7 @@ from sqlalchemy.dialects.postgresql import insert
 from agents import diagnostician, executor, locks, policy, scribe, strategist, triage, verifier
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
-from backend import llm, tracing
+from backend import llm, slo, tracing
 from backend.database import SessionLocal
 from backend.incident_service import ACTIVE_STATES, emit_incident_event, transition_incident_status
 from backend.models import AgentDecision, Approval, Incident, LlmDay
@@ -613,6 +613,8 @@ class Commander:
             ruled_out=s.get("failed"),
         )
         await self._status(iid, "diagnosed")
+        if s.get("began") and not s.get("failed"):  # the first diagnosis of this run
+            slo.diagnosed(time.time() - s["began"])
         top = diagnosis.top
         await _db(_decision, iid, "diagnostician", diagnosis.model_dump(mode="json"), top.confidence if top else 0.0)
         if top:

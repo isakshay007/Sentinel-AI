@@ -142,10 +142,11 @@ resource "google_service_account" "agents" {
 
 resource "google_project_iam_member" "agents" {
   for_each = toset([
-    "roles/monitoring.viewer",      # Managed Prometheus queries
-    "roles/logging.viewer",         # Cloud Logging search
-    "roles/aiplatform.user",        # Gemini on Vertex AI (ADR-0006)
-    "roles/telemetry.tracesWriter", # Sentinel's own traces (P6-T1)
+    "roles/monitoring.viewer",       # Managed Prometheus queries
+    "roles/logging.viewer",          # Cloud Logging search
+    "roles/aiplatform.user",         # Gemini on Vertex AI (ADR-0006)
+    "roles/telemetry.tracesWriter",  # Sentinel's own traces (P6-T1)
+    "roles/monitoring.metricWriter", # and metrics (P6-T2)
   ])
   project = var.project_id
   role    = each.value

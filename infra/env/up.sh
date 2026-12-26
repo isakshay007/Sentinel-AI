@@ -71,7 +71,7 @@ kubectl --context "$CTX" -n sentinel rollout status statefulset/postgres --timeo
 # span metrics exist in Managed Prometheus, a minute or two after the collector starts exporting.
 err=$(mktemp)
 for attempt in $(seq 1 10); do
-  if tf_apply -var slos=true >/dev/null 2>"$err"; then
+  if tf_apply -var slos=true -var sentinel_slos=true >/dev/null 2>"$err"; then
     echo "SLOs and alerts created"
     break
   fi

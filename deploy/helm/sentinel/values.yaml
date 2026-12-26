@@ -9,6 +9,8 @@ gcp:
   project: sentinel-ai-v2
   # Google service account the pod acts as through Workload Identity (infra/env/main.tf, google_service_account.agents)
   serviceAccount: sentinel-agents@sentinel-ai-v2.iam.gserviceaccount.com
+  location: us-central1-a  # labels of Sentinel's own metrics (backend/slo.py)
+  cluster: sentinel
 
 # The namespace Sentinel watches and acts on; its Role lives there and nowhere else.
 targetNamespace: otel-demo

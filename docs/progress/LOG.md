@@ -2,6 +2,11 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P6-T2 (in progress): Sentinel's own SLOs
+- Done: `backend/slo.py`, SLOs S6 to S8 and four alerts in Terraform, among them one for a Watcher that stopped looking.
+- Verified: tests; metrics sent to Google Cloud and queried back; the definitions accepted by Cloud Monitoring.
+- Next: P6-T4. The alerts fire on purpose in the game day's window.
+
 ## 2026-12-26 — P6-T3: budgets that hold
 - Done: the model's spend per day is stored (`llm_days`), the caps survive restarts, approvals and reopenings; Spending
   page and `/api/llm/spend`; an incident's page shows its cost.

@@ -12,7 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from agents.commander import Commander, install
-from backend import tracing
+from backend import slo, tracing
 from backend.approval import router as approval_router
 from backend.background import spawn
 from backend.dashboard_api import router as dashboard_router
@@ -85,8 +85,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     else:
         log.warning("Migrations skipped or failed — tables may be missing")
 
-    if tracing.start():
-        log.info("Traces go to %s", tracing.ENDPOINT)
+    if tracing.start() and slo.start():
+        log.info("Traces and metrics go to %s", tracing.ENDPOINT)
     async with contextlib.AsyncExitStack() as stack:
         commander: Commander | None = None
         try:
@@ -116,6 +116,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await _stop(sweeper)
         await _stop(shadow_task)
         install(None)
+    slo.stop()
     tracing.stop()
 
 
@@ -123,6 +124,8 @@ app = FastAPI(title="SentinelAI", version="0.1.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]  # slowapi's handler is narrower than Starlette's signature
 app.add_middleware(SlowAPIMiddleware)
+
+app.middleware("http")(slo.middleware)
 
 DEFAULT_CORS_ORIGINS = "http://localhost:3000"
 

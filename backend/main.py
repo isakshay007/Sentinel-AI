@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from agents.commander import Commander, install
+from agents.leases import WATCHER
 from backend import slo, tracing
 from backend.approval import router as approval_router
 from backend.background import spawn
@@ -32,28 +33,63 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 APPROVAL_SWEEP_SECONDS = 30
+LEASE_CHECK_SECONDS = 5  # how soon a standby notices that nobody leads
 
 
-async def _run_watcher_forever(commander: Commander) -> None:
+async def _run_watcher_forever(commander: Commander, standby: bool = False) -> None:
     """Keep the watcher loop alive: restart it 10 s after any crash."""
     from agents.watcher_loop import watcher_loop
 
     while True:
         try:
-            await watcher_loop(commander)
+            await watcher_loop(commander, standby)
         except Exception as e:
             log.exception("WatcherLoop crashed: %s — restarting in 10s", e)
             await asyncio.sleep(10)
 
 
-async def _expire_approvals_forever(commander: Commander) -> None:
-    """Answer overdue approvals as timed out (situation 10)."""
+async def _sweep_forever(commander: Commander) -> None:
+    """Continue incidents nobody works on (their process died), answer overdue approvals as timed out (situation 10)."""
     while True:
+        try:
+            if resumed := await commander.recover():
+                log.info("Resumed %d incident(s) another process left behind", len(resumed))
+        except Exception:
+            log.exception("Recovering incidents failed")
         await asyncio.sleep(APPROVAL_SWEEP_SECONDS)
         try:
             await commander.expire_approvals()
         except Exception:
             log.exception("Approval sweep failed")
+
+
+async def _lead_forever(commander: Commander, watch: bool, shadow: bool) -> None:
+    """Do what only one instance may do while this one holds the Watcher's lease; otherwise look on silently."""
+    from backend import detection
+
+    leases = commander.leases
+    if leases is None:
+        raise RuntimeError("leading needs leases: open the Commander with Commander.open")
+    leading: bool | None = None
+    tasks: list[asyncio.Task[None]] = []
+    try:
+        while True:
+            now = await leases.take(WATCHER)
+            if now is not leading:
+                for t in tasks:
+                    await _stop(t)
+                log.info("This instance %s", "leads" if now else "is on standby")
+                tasks = [spawn(_sweep_forever(commander))] if now else []
+                if watch:
+                    tasks.append(spawn(_run_watcher_forever(commander, standby=not now)))
+                if now and watch and shadow:
+                    tasks.append(spawn(detection.shadow_forever()))
+                leading = now
+            await asyncio.sleep(LEASE_CHECK_SECONDS)
+    finally:
+        for t in tasks:
+            await _stop(t)
+        await leases.drop(WATCHER)  # the next instance need not wait for this one to end
 
 
 async def _seed_memory() -> None:
@@ -94,27 +130,19 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         except Exception:
             log.exception("Incident Commander unavailable (database?); approvals and the watcher are off")
         install(commander)
-        watcher_task = sweeper = shadow_task = None
+        lead: asyncio.Task[None] | None = None
         from backend import detection
 
         models = await detection.load_registry()
         log.info("Models: %s", models)
         if commander is not None:
-            resumed = await commander.recover()
-            if resumed:
-                log.info("Resumed %d incident(s) interrupted by the last restart", len(resumed))
-            sweeper = spawn(_expire_approvals_forever(commander))
             spawn(_seed_memory())
-            if os.getenv("WATCHER_ENABLED", "1") == "1":
-                watcher_task = spawn(_run_watcher_forever(commander))
-                if models.get("challenger_version"):
-                    shadow_task = spawn(detection.shadow_forever())
-            else:
+            watch = os.getenv("WATCHER_ENABLED", "1") == "1"
+            if not watch:
                 log.info("WatcherLoop disabled via WATCHER_ENABLED=0")
+            lead = spawn(_lead_forever(commander, watch, bool(models.get("challenger_version"))))
         yield
-        await _stop(watcher_task)
-        await _stop(sweeper)
-        await _stop(shadow_task)
+        await _stop(lead)
         install(None)
     slo.stop()
     tracing.stop()

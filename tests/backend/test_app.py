@@ -125,7 +125,7 @@ def test_lifespan_runs_watcher_restarts_it_after_crash_and_stops_it(db, monkeypa
 
     calls: list[str] = []
 
-    async def fake_watcher_loop(commander) -> None:
+    async def fake_watcher_loop(commander, standby=False) -> None:
         assert commander is not None  # the lifespan opened the Incident Commander first
         calls.append("run")
         if len(calls) == 1:
@@ -133,7 +133,7 @@ def test_lifespan_runs_watcher_restarts_it_after_crash_and_stops_it(db, monkeypa
         await asyncio.Event().wait()  # runs until cancelled at shutdown
 
     async def no_wait(_seconds: float) -> None:
-        return None
+        await asyncio.sleep(0.01)
 
     monkeypatch.setenv("WATCHER_ENABLED", "1")
     monkeypatch.setattr("backend.startup.run_migrations", lambda: False)
@@ -142,7 +142,7 @@ def test_lifespan_runs_watcher_restarts_it_after_crash_and_stops_it(db, monkeypa
     async def no_sweep(_commander) -> None:
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(main, "_expire_approvals_forever", no_sweep)
+    monkeypatch.setattr(main, "_sweep_forever", no_sweep)
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=no_wait, CancelledError=asyncio.CancelledError))
 
     with TestClient(main.app):

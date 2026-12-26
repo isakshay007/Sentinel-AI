@@ -204,8 +204,9 @@ async def hand_over(commander: Commander, signal: Signal) -> str | None:
 # =============================================================================
 
 
-async def poll(commander: Commander, in_grace: bool = False) -> list[Signal]:
-    """Check every service once and hand each confirmed signal to the Commander (in the background)."""
+async def poll(commander: Commander, in_grace: bool = False, standby: bool = False) -> list[Signal]:
+    """Check every service once and hand each confirmed signal to the Commander (in the background). ``standby``: only
+    look, another instance has the Watcher's lease (agents/leases.py)."""
     global _last_check
     _last_check = datetime.now(UTC).isoformat()
     confirmed: list[tuple[dict[str, Any], str]] = []
@@ -262,23 +263,24 @@ async def poll(commander: Commander, in_grace: bool = False) -> list[Signal]:
 
     related = [a["service"] for a, _ in confirmed]
     signals = [to_signal(a, related, source) for a, source in confirmed]
-    for sig in signals:
+    for sig in [] if standby else signals:
         if sig.source == "missing_telemetry":
             sig.summary = f"{sig.service} is running but has sent no metrics for {MISSING_THRESHOLD} polls"
         commander.spawn(hand_over(commander, sig))
     return signals
 
 
-async def watcher_loop(commander: Commander) -> None:
+async def watcher_loop(commander: Commander, standby: bool = False) -> None:
     """Poll forever."""
     started = time.monotonic()
     logger.info(
-        "WatcherLoop starting with POLL_INTERVAL=%ss, services=%s, startup_grace=%ss",
+        "WatcherLoop starting%s with POLL_INTERVAL=%ss, services=%s, startup_grace=%ss",
+        " on standby" if standby else "",
         POLL_INTERVAL,
         ", ".join(SERVICES),
         STARTUP_GRACE_SECONDS,
     )
     await asyncio.sleep(INITIAL_DELAY)
     while True:
-        await poll(commander, in_grace=(time.monotonic() - started) < STARTUP_GRACE_SECONDS)
+        await poll(commander, (time.monotonic() - started) < STARTUP_GRACE_SECONDS, standby)
         await asyncio.sleep(POLL_INTERVAL)

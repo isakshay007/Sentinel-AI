@@ -36,6 +36,7 @@ from langgraph.types import Command, interrupt
 from sqlalchemy.dialects.postgresql import insert
 
 from agents import diagnostician, executor, locks, policy, scribe, strategist, triage, verifier
+from agents.leases import Leases
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
 from backend import llm, slo, tracing
@@ -283,8 +284,12 @@ def _traced(name: Node, fn: Callable[[IncidentState], Awaitable[Any]]) -> Any:
 
 
 class Commander:
-    def __init__(self, checkpointer: BaseCheckpointSaver[Any], ports: Ports | None = None) -> None:
+    def __init__(
+        self, checkpointer: BaseCheckpointSaver[Any], ports: Ports | None = None, leases: Leases | None = None
+    ) -> None:
         self.ports = ports or production()
+        self.leases = leases  # None: the only process on this database
+        self._broken: set[str] = set()  # stopped on an error here: not tried again by this process on its own
         self.graph = self._build().compile(checkpointer=checkpointer)
         self._tasks: set[asyncio.Task[Any]] = set()
         self._running: dict[str, asyncio.Lock] = {}
@@ -309,11 +314,13 @@ class Commander:
         async with AsyncConnectionPool(conninfo, kwargs=kwargs, max_size=5, open=False) as pool:
             saver = AsyncPostgresSaver(pool)  # type: ignore[arg-type]  # the pool yields dict-row connections
             await saver.setup()
-            commander = cls(saver, ports)
+            leases = Leases(conninfo)
+            commander = cls(saver, ports, leases)
             try:
                 yield commander
             finally:
                 await commander.idle()
+                await leases.close()
 
     # --- public API ---------------------------------------------------------------------------------------
 
@@ -399,11 +406,15 @@ class Commander:
         return dict((await self.graph.aget_state(_config(incident_id))).values)
 
     async def recover(self) -> list[str]:
-        """Continue every incident a crash left between two nodes (not those waiting for an answer)."""
+        """Continue every incident a crash left between two nodes: not those waiting for an answer, and not those that
+        this process or another one is working on."""
         resumed = []
         for incident_id in await _db(_active_incidents):
+            working = self._running.get(incident_id)
+            if incident_id in self._broken or (working and working.locked()):
+                continue
             snap = await self.graph.aget_state(_config(incident_id))
-            if snap.next and not snap.interrupts:
+            if snap.next and not snap.interrupts and await self._free(incident_id):
                 logger.info("[COMMANDER] recovering incident %s at %s", incident_id[:8], snap.next)
                 resumed.append(incident_id)
                 self.spawn(self._run(incident_id, None))
@@ -434,23 +445,43 @@ class Commander:
     async def _run(self, incident_id: str, value: Any) -> None:
         lock = self._running.setdefault(incident_id, asyncio.Lock())
         async with lock:
-            before, day = await _db(_spent, incident_id)
-            llm.remember_day(day)
-            with llm.track(before) as usage:
-                try:
-                    await self.graph.ainvoke(value, _config(incident_id))
-                except Exception as exc:
-                    # The checkpoint keeps the last node; recover() or the next resume continues from there.
-                    logger.exception("[COMMANDER] incident %s stopped on an error", incident_id[:8])
-                    await _db(emit_incident_event, incident_id, "commander_error", {"error": str(exc)[:500]})
-            if usage.calls:
-                await _db(_add_usage, incident_id, usage.as_dict())
-            if tracing.enabled():
-                try:
-                    await self._end_trace(incident_id)
-                except Exception:  # a trace is never worth an incident
-                    logger.exception("[COMMANDER] no root span for incident %s", incident_id[:8])
+            if self.leases and not await self.leases.take(f"incident:{incident_id}"):
+                logger.info("[COMMANDER] incident %s is another instance's", incident_id[:8])
+                return
+            try:
+                await self._advance(incident_id, value)
+            finally:
+                if self.leases:
+                    await self.leases.drop(f"incident:{incident_id}")
         await self._wake()
+
+    async def _free(self, incident_id: str) -> bool:
+        """Whether no process works on the incident."""
+        if self.leases is None:
+            return True
+        taken = await self.leases.take(f"incident:{incident_id}")
+        if taken:
+            await self.leases.drop(f"incident:{incident_id}")
+        return taken
+
+    async def _advance(self, incident_id: str, value: Any) -> None:
+        before, day = await _db(_spent, incident_id)
+        llm.remember_day(day)
+        with llm.track(before) as usage:
+            try:
+                await self.graph.ainvoke(value, _config(incident_id))
+            except Exception as exc:
+                # The checkpoint keeps the last node; recover() or the next resume continues from there.
+                self._broken.add(incident_id)
+                logger.exception("[COMMANDER] incident %s stopped on an error", incident_id[:8])
+                await _db(emit_incident_event, incident_id, "commander_error", {"error": str(exc)[:500]})
+        if usage.calls:
+            await _db(_add_usage, incident_id, usage.as_dict())
+        if tracing.enabled():
+            try:
+                await self._end_trace(incident_id)
+            except Exception:  # a trace is never worth an incident
+                logger.exception("[COMMANDER] no root span for incident %s", incident_id[:8])
 
     async def _end_trace(self, incident_id: str) -> None:
         """Send the trace's root once the incident is over: resolved, dismissed or grouped, and not merely waiting."""

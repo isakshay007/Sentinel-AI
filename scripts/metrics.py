@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 SentinelAI — Metrics CLI
-Computes all metrics: incidents, agents, MTTR, approvals, eval, last_eval.
+Computes all metrics: incidents, agents, MTTR, approvals.
 
 Run from project root (with venv activated):
   python scripts/metrics.py
@@ -10,10 +10,8 @@ Or via Docker (when stack is up):
   docker exec sentinel-backend python -m scripts.metrics
 """
 
-import json
 import os
 import sys
-from pathlib import Path
 
 # Ensure project root is on path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -23,18 +21,6 @@ from backend.incident_service import ACTIVE_STATES
 from backend.models import AgentDecision, Approval, AuditLog, Incident
 
 OPEN_STATUSES = ACTIVE_STATES
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-EVAL_DIR = PROJECT_ROOT / "evaluation" / "results"
-
-
-def _load_json(path: Path, default=None):
-    if not path.exists():
-        return default
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
-        return default
 
 
 def compute_db_metrics():
@@ -91,24 +77,6 @@ def compute_db_metrics():
         db.close()
 
 
-def compute_eval_metrics():
-    out = {
-        "last_eval_timestamp": None,
-        "last_eval_scenarios_run": None,
-        "last_eval_overall_score": None,
-    }
-
-    if EVAL_DIR.exists():
-        # Last eval from latest_eval.json (live_eval)
-        latest = _load_json(EVAL_DIR / "latest_eval.json")
-        if latest:
-            out["last_eval_timestamp"] = latest.get("timestamp")
-            out["last_eval_scenarios_run"] = latest.get("scenarios_run")
-            out["last_eval_overall_score"] = latest.get("overall_score")
-
-    return out
-
-
 def main():
     try:
         db_m = compute_db_metrics()
@@ -116,8 +84,6 @@ def main():
         print(f"Error: {e}", file=sys.stderr)
         print("Ensure DATABASE_URL is set and PostgreSQL is running.", file=sys.stderr)
         sys.exit(1)
-
-    eval_m = compute_eval_metrics()
 
     print("\n  SentinelAI — All Metrics")
     print("  " + "─" * 50)
@@ -146,18 +112,6 @@ def main():
     print("  " + "─" * 50)
     print(f"  Total Decisions:       {db_m['total_decisions']}")
     print(f"  Total Tool Calls:      {db_m['total_tool_calls']}")
-    print()
-    print("  LAST LIVE EVAL (python -m evaluation.live_eval)")
-    print("  " + "─" * 50)
-    print(f"  Timestamp:             {eval_m['last_eval_timestamp'] or '—'}")
-    print(
-        f"  Scenarios Run:         {eval_m['last_eval_scenarios_run']}"
-        if eval_m["last_eval_scenarios_run"] is not None
-        else "  Scenarios Run:         —"
-    )
-    last_score = eval_m["last_eval_overall_score"]
-    print(f"  Overall Score:         {f'{last_score * 100:.0f}%' if last_score is not None else '—'}")
-    print("  " + "─" * 50)
     print()
 
 

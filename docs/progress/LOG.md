@@ -2,6 +2,14 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T6 (in progress): scores that gate CI
+- Done: `evaluation/gate.py` and the CI job *Agent scores*: ten dev scenarios, recorded model answers, a baseline per
+  scenario. Live runs lose their blended score and model-written report; `report live` publishes them next to their
+  replays. `infra/env/live_subset.sh` runs this tree's Sentinel in a window without Argo CD. `docs/evals/gate.md`.
+- Verified: same result on every run, also on Linux x86_64; a deliberate regression fails it.
+- Fixed: importing the live eval loaded `.env` into the process.
+- Next: record the answers again when the prompts are final; publish the test split.
+
 ## 2026-12-26 — P5-T3 (in progress): fourth tuning round on dev
 - Done: symptoms join the incident whose fix is being verified or was done in the last five minutes, instead of paging a
   person or being "fixed" on their own; the Diagnostician, Strategist and judge use Gemini's JSON mode.

@@ -65,13 +65,7 @@ def seeded(db):
         return SimpleNamespace(open_id=open_inc.id, done_id=done.id)
 
 
-@pytest.fixture
-def eval_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr(dashboard_api, "EVAL_DIR", tmp_path)
-    return tmp_path
-
-
-def test_stats_aggregate_incidents_mttr_and_approval_latency(client, seeded, eval_dir) -> None:
+def test_stats_aggregate_incidents_mttr_and_approval_latency(client, seeded) -> None:
     body = client.get("/api/dashboard/stats").json()
     assert body["incidents"] == {"total": 2, "open": 1, "resolved": 1}
     assert body["agents"]["total_decisions"] == 2
@@ -141,27 +135,6 @@ def test_published_results_are_shown_as_they_are_or_not_at_all(client, db, monke
     assert client.get(path).json() == {"has_results": True, "runs": 3}
     (tmp_path / name).write_text("{bad")
     assert client.get(path).json()["has_results"] is False
-
-
-def test_eval_status_and_report(client, db, eval_dir) -> None:
-    assert client.get("/api/eval/status").json()["has_results"] is False
-    assert client.get("/api/eval/report").json()["has_report"] is False
-
-    latest = {"timestamp": "2026-12-20", "overall_score": 0.8, "scenarios": [{"scenario": "memory_leak", "score": 0.9}]}
-    (eval_dir / "latest_eval.json").write_text(json.dumps(latest))
-    (eval_dir / "latest_report.md").write_text("# Report")
-    status = client.get("/api/eval/status").json()
-    assert (status["overall_score"], status["scenarios"][0]["scenario"]) == (0.8, "memory_leak")
-    assert client.get("/api/eval/report").json() == {
-        "has_report": True,
-        "timestamp": "2026-12-20",
-        "content": "# Report",
-    }
-
-
-def test_eval_status_corrupted_file(client, db, eval_dir) -> None:
-    (eval_dir / "latest_eval.json").write_text("{bad")
-    assert "Corrupted" in client.get("/api/eval/status").json()["error"]
 
 
 def test_services_health_rounds_values(client, db, monkeypatch) -> None:

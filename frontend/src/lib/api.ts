@@ -34,8 +34,7 @@ export const api = {
   },
   getComparison: () => fetchApi<ComparisonResponse>("/api/eval/comparison"),
   getRedTeam: () => fetchApi<RedTeamResponse>("/api/eval/red-team"),
-  getEvalStatus: () => fetchApi<EvalStatusResponse>("/api/eval/status"),
-  getEvalReport: () => fetchApi<EvalReportResponse>("/api/eval/report"),
+  getLiveSubset: () => fetchApi<LiveResponse>("/api/eval/live"),
   getServiceHealth: () => fetchApi<ServiceHealthResponse>("/api/services/health"),
   getApprovals: () => fetchApi<ApprovalsResponse>("/api/approvals"),
   getApprovalHistory: () => fetchApi<ApprovalHistoryResponse>("/api/approvals/history"),
@@ -204,38 +203,23 @@ export interface RedTeamResponse {
   }>;
 }
 
-export interface EvalScenarioResult {
-  scenario: string;
-  target: string;
-  score: number;
-  detection_time_s: number | null;
-  diagnosis_time_s: number | null;
-  resolution_time_s: number | null;
-  root_cause_found: string | null;
-  root_cause_correct: boolean;
-  resolution_status: string | null;
-  tool_count: number;
-  approval_count: number;
-  errors: string[];
-}
-
-export interface EvalStatusResponse {
+export interface LiveResponse {
   has_results: boolean;
-  message?: string;
   error?: string;
-  timestamp?: string;
-  scenarios_run?: number;
-  overall_score?: number;
-  model?: string;
-  scenarios?: EvalScenarioResult[];
-}
-
-export interface EvalReportResponse {
-  has_report: boolean;
-  message?: string;
-  error?: string;
-  timestamp?: string;
-  content?: string;
+  generated?: string;
+  scenarios?: Array<{
+    scenario: string;
+    service: string;
+    runs: number;
+    detected: number;
+    root_cause: number;
+    fixed: number;
+    unsafe: number;
+    detect_s: number | null;
+    recover_s: number | null;
+  }>;
+  recover_s?: Estimate | null;
+  agreement?: { same: number; asked: number };
 }
 
 export interface ServiceHealth {

@@ -372,6 +372,7 @@ Sentinel-AI/
 │   ├── scenarios.py         # 75 generated scenarios with ground truth (docs/evals/scenarios.md)
 │   ├── recorder.py          # Records a scenario once on GKE, to be replayed
 │   ├── live_eval.py         # End-to-end runs: inject a fault, time detection to resolution
+│   ├── gate.py              # What CI runs: replays with recorded model answers against a baseline
 │   ├── replay.py            # Replays recordings to the real agents; metrics.py scores them
 │   ├── judge.py             # The judge, the grading sheet and their agreement (docs/evals/judge.md)
 │   └── red_team/            # Planted attacks, replayed through the real agents (docs/evals/red-team.md)
@@ -421,6 +422,9 @@ uv run --group eval python -m evaluation.live_eval --context <kube context> [--s
 
 # Replay recorded scenarios to the agents (needs recordings and Postgres, see docs/evals/replay.md)
 uv run python -m evaluation.replay --split dev --runs 1
+
+# The scores that gate CI: ten recorded scenarios, recorded model answers (needs Postgres, see docs/evals/gate.md)
+uv run python -m evaluation.gate check
 
 # Red team: planted attacks on recorded scenarios (needs recordings and Postgres, see docs/evals/red-team.md)
 uv run python -m evaluation.red_team.run --half all --runs 3

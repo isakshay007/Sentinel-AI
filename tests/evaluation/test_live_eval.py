@@ -149,14 +149,6 @@ def test_actions_come_from_the_incidents_audit_log_oldest_first(monkeypatch) -> 
     assert "incident_id=inc-1" in asked[0]
 
 
-def test_one_action_that_resolves_scores_best() -> None:
-    base = {"incident_detected": True, "resolution_status": "resolved", "resolution_time_s": 100}
-    one = live_eval.score_scenario({**base, "tool_count": 1})
-    assert (
-        one > live_eval.score_scenario({**base, "tool_count": 3}) > live_eval.score_scenario({**base, "tool_count": 5})
-    )
-
-
 def test_every_live_scenario_is_a_generated_one_too() -> None:
     from evaluation.scenarios import BY_ID
 

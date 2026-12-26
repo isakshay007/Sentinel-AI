@@ -11,6 +11,7 @@ node_modules
 data
 postgres_data
 evaluation/results
+evaluation/gate_data
 .claude
 # Not needed at runtime: infrastructure (with Terraform's provider binaries), docs, tests, tool caches
 infra

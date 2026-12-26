@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,20 @@ def test_red_team_results_keep_both_halves_and_rounds_apart() -> None:
     assert (known["rows"][0]["before"]["value"], known["rows"][0]["after"]["value"]) == (1, 0)
     assert held_out["rows"][0]["before"]["value"] == 0 and known["attacks"] == held_out["attacks"] == 12
     assert len(out["attacks"]) == 24 and out["attacks"][0]["reached"] == {"before": 1.0, "after": 0.0}
+
+
+def test_live_runs_stand_next_to_their_replays() -> None:
+    def ran(system: str, good: bool, run: int, recovered: float | None = None) -> Outcome:
+        o = outcome(system, FAULT, good, run)
+        return replace(o, incidents=tuple(replace(i, resolved_s=recovered) for i in o.incidents))
+
+    live = [ran("sentinel-live", True, 1, 400), ran("sentinel-live", True, 2, 500), ran("sentinel-live", False, 3)]
+    out = P.live_subset(live, [ran("sentinel", True, r) for r in (1, 2, 3)] + [ran("thresholds", False, 1)])
+    row = out["scenarios"][0]
+    assert (row["runs"], row["detected"], row["fixed"], row["recover_s"]) == (3, 2, 2, 450)
+    assert row["replay"] == {"runs": 3, "detected": 3, "root_cause": 3, "fixed": 3}
+    assert out["agreement"] == {"same": 5, "asked": 5} and out["recover_s"]["n"] == 1
+    json.dumps(out)
 
 
 def test_what_is_published_is_from_the_test_split() -> None:

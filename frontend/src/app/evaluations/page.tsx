@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EstimateCell, formatValue } from "@/components/estimate";
-import { api, type ComparisonResponse, type EvalStatusResponse, type MetricRow } from "@/lib/api";
+import { api, type ComparisonResponse, type LiveResponse, type MetricRow } from "@/lib/api";
 
 const NAMES: Record<string, string> = {
   sentinel: "Sentinel",
@@ -102,13 +101,15 @@ function Comparison({ data }: { data: ComparisonResponse }) {
   );
 }
 
-function LiveRuns({ status }: { status: EvalStatusResponse }) {
+function LiveRuns({ data }: { data: LiveResponse }) {
+  const of = (count: number, runs: number) => `${count} of ${runs}`;
+  const seconds = (value: number | null) => (value === null ? "–" : `${Math.round(value)} s`);
   return (
     <section className="space-y-3">
-      <h2 className="text-[17px] font-semibold">Latest live run</h2>
+      <h2 className="text-[17px] font-semibold">Live runs</h2>
       <p className="text-[14px] text-muted-foreground">
-        {plural(status.scenarios_run ?? 0, "fault")} injected into the running demo, one try each
-        {status.timestamp ? `, ${new Date(status.timestamp).toLocaleString()}` : ""}.
+        The same faults injected into the running shop, with Sentinel fixing them. Live runs and replays gave the same
+        answer to {data.agreement?.same ?? 0} of {data.agreement?.asked ?? 0} questions.
       </p>
       <Card className="py-2">
         <CardContent className="p-0 overflow-x-auto">
@@ -116,26 +117,22 @@ function LiveRuns({ status }: { status: EvalStatusResponse }) {
             <TableHeader>
               <TableRow>
                 <TableHead className="pl-5">Fault</TableHead>
-                <TableHead>Service</TableHead>
-                <TableHead>Detected after</TableHead>
-                <TableHead>Root cause</TableHead>
-                <TableHead className="pr-5">End</TableHead>
+                <TableHead>Detected</TableHead>
+                <TableHead>Root cause right</TableHead>
+                <TableHead>Fixed</TableHead>
+                <TableHead className="text-right">Detected after</TableHead>
+                <TableHead className="text-right pr-5">Recovered after</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(status.scenarios ?? []).map((s) => (
-                <TableRow key={s.scenario}>
-                  <TableCell className="pl-5 font-medium">{s.scenario.replace(/_/g, " ")}</TableCell>
-                  <TableCell>{s.target}</TableCell>
-                  <TableCell className="tabular-nums">
-                    {s.detection_time_s === null ? "not detected" : `${Math.round(s.detection_time_s)} s`}
-                  </TableCell>
-                  <TableCell>{s.root_cause_correct ? "right" : "wrong"}</TableCell>
-                  <TableCell className="pr-5">
-                    <Badge variant={s.resolution_status === "resolved" ? "default" : "secondary"}>
-                      {s.resolution_status ?? "–"}
-                    </Badge>
-                  </TableCell>
+              {(data.scenarios ?? []).map((s) => (
+                <TableRow key={s.scenario} className="tabular-nums">
+                  <TableCell className="pl-5 font-medium">{s.scenario.replace(/-/g, " ")}</TableCell>
+                  <TableCell>{of(s.detected, s.runs)}</TableCell>
+                  <TableCell>{of(s.root_cause, s.runs)}</TableCell>
+                  <TableCell>{of(s.fixed, s.runs)}</TableCell>
+                  <TableCell className="text-right">{seconds(s.detect_s)}</TableCell>
+                  <TableCell className="text-right pr-5">{seconds(s.recover_s)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -148,14 +145,14 @@ function LiveRuns({ status }: { status: EvalStatusResponse }) {
 
 export default function EvaluationsPage() {
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
-  const [live, setLive] = useState<EvalStatusResponse | null>(null);
+  const [live, setLive] = useState<LiveResponse | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
       api.getComparison().then(setComparison).catch(() => setFailed(true)),
-      api.getEvalStatus().then(setLive).catch(() => {}),
+      api.getLiveSubset().then(setLive).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, []);
 
@@ -179,7 +176,7 @@ export default function EvaluationsPage() {
           </CardContent>
         </Card>
       )}
-      {live?.has_results && <LiveRuns status={live} />}
+      {live?.has_results && <LiveRuns data={live} />}
     </div>
   );
 }

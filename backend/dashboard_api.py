@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 
 # Paths relative to project root so they work regardless of CWD
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
-EVAL_DIR = _PROJECT_ROOT / "evaluation" / "results"
 PUBLISHED_DIR = _PROJECT_ROOT / "evaluation" / "published"
 
 
@@ -381,6 +380,12 @@ def _published(name: str) -> dict[str, Any]:
         return {"has_results": False, "error": f"Unreadable result file: {name}"}
 
 
+@router.get("/eval/live")
+def get_live_subset() -> dict[str, Any]:
+    """The live scenarios: time to recover, and how often a live run and its replays agree."""
+    return _published("live.json")
+
+
 @router.get("/eval/comparison")
 def get_eval_comparison() -> dict[str, Any]:
     """Sentinel against the baselines on the recorded scenarios."""
@@ -396,79 +401,6 @@ def get_red_team() -> dict[str, Any]:
 # =============================================================================
 # LIVE EVAL STATUS + REPORT
 # =============================================================================
-
-
-@router.get("/eval/status")
-def get_eval_status():
-    """Return metadata from the latest live evaluation run."""
-    json_path = EVAL_DIR / "latest_eval.json"
-    if not json_path.exists():
-        return {
-            "has_results": False,
-            "message": "No live evaluation has been run yet. Use: python -m evaluation.live_eval",
-        }
-    try:
-        with open(json_path) as f:
-            data = json.load(f)
-        return {
-            "has_results": True,
-            "timestamp": data.get("timestamp"),
-            "scenarios_run": data.get("scenarios_run", 0),
-            "overall_score": data.get("overall_score", 0),
-            "model": data.get("model"),
-            "scenarios": [
-                {
-                    "scenario": s.get("scenario"),
-                    "target": s.get("target"),
-                    "score": s.get("score"),
-                    "detection_time_s": s.get("detection_time_s"),
-                    "diagnosis_time_s": s.get("diagnosis_time_s"),
-                    "resolution_time_s": s.get("resolution_time_s"),
-                    "root_cause_found": s.get("root_cause_found"),
-                    "root_cause_correct": s.get("root_cause_correct"),
-                    "resolution_status": s.get("resolution_status"),
-                    "tool_count": s.get("tool_count", 0),
-                    "approval_count": s.get("approval_count", 0),
-                    "errors": s.get("errors", []),
-                }
-                for s in data.get("scenarios", [])
-            ],
-        }
-    except (json.JSONDecodeError, KeyError, TypeError) as e:
-        logger.warning("[EVAL] Failed to read latest_eval.json: %s", e)
-        return {"has_results": False, "error": f"Corrupted eval file: {e}"}
-
-
-@router.get("/eval/report")
-def get_eval_report():
-    """Return the LLM-generated markdown evaluation report."""
-    report_path = EVAL_DIR / "latest_report.md"
-    json_path = EVAL_DIR / "latest_eval.json"
-
-    if not report_path.exists():
-        return {
-            "has_report": False,
-            "message": "No evaluation report found. Run: python -m evaluation.live_eval",
-        }
-    try:
-        content = report_path.read_text(encoding="utf-8")
-        # Get timestamp from JSON if available
-        timestamp = None
-        if json_path.exists():
-            try:
-                with open(json_path) as f:
-                    timestamp = json.load(f).get("timestamp")
-            except Exception as exc:
-                logger.debug("No timestamp in %s: %s", json_path.name, exc)
-
-        return {
-            "has_report": True,
-            "timestamp": timestamp,
-            "content": content,
-        }
-    except Exception as e:
-        logger.warning("[EVAL] Failed to read latest_report.md: %s", e)
-        return {"has_report": False, "error": f"Failed to read report: {e}"}
 
 
 @router.get("/service-health")

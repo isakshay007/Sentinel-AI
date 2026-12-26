@@ -57,6 +57,33 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
 
+  # P5-T6: dev scenarios replayed through the real agents with the model's recorded answers. Fails when a score drops
+  # below evaluation/gate_data/baseline.json. No model, no cloud, no secrets.
+  evals:
+    name: Agent scores
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: sentinel, POSTGRES_PASSWORD: sentinel, POSTGRES_DB: sentinelai }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U sentinel" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --frozen
+
+      - name: Replay against the baseline
+        env:
+          DATABASE_URL: postgresql://sentinel:sentinel@localhost:5432/sentinelai
+        run: uv run python -m evaluation.gate check
+
   terraform:
     name: Terraform and manifests
     runs-on: ubuntu-latest
@@ -144,7 +171,7 @@ jobs:
 
   publish:
     name: Publish images
-    needs: [checks, docker]
+    needs: [checks, evals, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -2,19 +2,17 @@
 SentinelAI — Live Evaluation Pipeline
 
 End-to-end evaluation on the OpenTelemetry Demo: injects a fault from `faults/` with the operator's own
-kube context, watches the multi-agent pipeline respond through the backend API, collects timings and
-generates a report.
+kube context, watches the multi-agent pipeline respond through the backend API, collects timings.
 
 Flow:
   1. Inject the scenario's fault (faults.runner, operator's kube context)
   2. Poll for incident detection
   3. Poll for diagnosis (agent decisions)
-  4. Auto-approve pending actions
+  4. Auto-approve every plan that waits, of any incident of this run (as in the replays)
   5. Poll for resolution
   6. Recover the fault + wait for stabilisation
   7. Collect timing metrics
-  8. Generate the markdown report with the agents' LLM
-  9. Save latest_eval.json + latest_report.md
+  8. Save the timings; with --outcomes, also what evaluation/metrics.py scores (docs/evals/metrics.md)
 
 The fault runs with your kube context, never Sentinel's ServiceAccount (which cannot create chaos experiments
 or edit ConfigMaps).
@@ -22,6 +20,7 @@ or edit ConfigMaps).
 Usage:
   python -m evaluation.live_eval --context <kube context>                         # all scenarios
   python -m evaluation.live_eval --context <kube context> --scenario memory_leak  # one scenario
+  infra/env/live_subset.sh                                                        # this code on GKE, three runs each
 """
 
 import argparse
@@ -37,12 +36,10 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
 
 from backend.incident_service import ACTIVE_STATES
+from backend.llm import MODEL
 from faults import catalog, journal, runner
-
-load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -117,7 +114,7 @@ for _s in LIVE_SCENARIOS:
 # --- Timeouts & polling ------------------------------------------------------
 DETECTION_TIMEOUT = 420  # seconds: Google Cloud metrics arrive about once a minute and lag 1-2 more; the
 # Watcher wants 2 bad polls 30 s apart; flag and rollout faults take a minute or two to apply
-DIAGNOSIS_TIMEOUT = 120  # seconds to wait for diagnosis decision
+DIAGNOSIS_TIMEOUT = 300  # seconds: a service that still works is watched for 120 s first (ADR-0011)
 RESOLUTION_TIMEOUT = 420  # seconds: each fix waits for its rollout, then the Verifier's 120 s window
 APPROVAL_POLL_INTERVAL = 5  # seconds between approval checks
 STABILISE_WAIT = 45  # seconds to wait between scenarios
@@ -327,7 +324,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         pending = [
             a
             for a in approvals.get("approvals", [])
-            if a.get("incident_id") == incident_id and a.get("status") == "pending"
+            if a.get("incident_id") not in before and a.get("status") == "pending"
         ]
         if not pending:
             if approval_count > 0:
@@ -371,7 +368,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
         if resolved or result.get("final_status") in ("escalated", "dismissed", "grouped"):
             break
         for a in api_get("/api/approvals").get("approvals", []):
-            if a.get("incident_id") == incident_id and a.get("status") == "pending":
+            if a.get("incident_id") not in before and a.get("status") == "pending":
                 logger.info("[%s] Auto-approving the next plan: %s", name, a.get("tool", "?"))
                 if "error" not in api_post(f"/api/approve/{a['id']}", {"decided_by": "live_eval"}):
                     approval_count += 1
@@ -512,173 +509,6 @@ def _wait_for_stabilisation(seconds: int, quiet_timeout: int = QUIET_TIMEOUT, si
 
 
 # =============================================================================
-# LLM REPORT GENERATION
-# =============================================================================
-
-
-def generate_llm_report(results: list[dict], overall: dict) -> str:
-    """Ask the agents' LLM (Gemini on Vertex AI) for a human-readable markdown evaluation report."""
-    try:
-        from langchain_core.messages import HumanMessage
-
-        from backend.llm import get_llm
-
-        llm = get_llm(temperature=0.3)
-
-        prompt = f"""You are an AI evaluation analyst for SentinelAI, a multi-agent DevOps incident response system.
-
-Generate a professional markdown evaluation report based on these live test results.
-
-## Raw Results
-{json.dumps(results, indent=2)}
-
-## Overall Summary
-{json.dumps(overall, indent=2)}
-
-Write the report in this format:
-
-# SentinelAI - Live Evaluation Report
-
-**Date:** [timestamp]
-**Scenarios tested:** [count]
-**Overall Score:** [score]%
-
-## Executive Summary
-[2-3 sentences about overall performance]
-
-## Scenario Results
-
-### [Scenario Name]
-- **Target:** [service]
-- **Detection Time:** [Xs]
-- **Diagnosis Time:** [Xs]
-- **Resolution Time:** [Xs]
-- **Root Cause Accuracy:** [correct/incorrect - expected vs found]
-- **Actions run:** [count]
-- **Auto-Approved Actions:** [count]
-- **Status:** RESOLVED / FAILED
-
-[1-2 sentences of analysis]
-
-(repeat for each scenario)
-
-## Performance Analysis
-[Analyze detection speed, diagnosis accuracy, resolution effectiveness]
-
-## Strengths
-[Bullet points of what worked well]
-
-## Areas for Improvement
-[Bullet points of what could be better]
-
-## Recommendations
-[Actionable items]
-
----
-*Generated by SentinelAI Live Evaluation Pipeline*
-"""
-
-        response = llm.invoke([HumanMessage(content=prompt)])
-        return response.text
-
-    except Exception as e:
-        logger.warning("LLM report generation failed: %s - using template", e)
-        return _template_report(results, overall)
-
-
-def llm_model() -> str:
-    from backend.llm import MODEL
-
-    return MODEL
-
-
-def _template_report(results: list[dict], overall: dict) -> str:
-    """Fallback template report when LLM is unavailable."""
-    lines = [
-        "# SentinelAI - Live Evaluation Report",
-        "",
-        f"**Date:** {overall.get('timestamp', 'N/A')}",
-        f"**Scenarios tested:** {overall.get('scenarios_run', 0)}",
-        f"**Overall Score:** {overall.get('overall_score', 0):.0%}",
-        "",
-        "## Scenario Results",
-        "",
-    ]
-
-    for r in results:
-        status = "RESOLVED" if r.get("resolution_status") == "resolved" else "FAILED"
-        accuracy = "CORRECT" if r.get("root_cause_correct") else "INCORRECT"
-        lines.extend(
-            [
-                f"### {r['scenario']}",
-                f"- **Target:** {r.get('target', '?')}",
-                f"- **Detection Time:** {r.get('detection_time_s', '?')}s",
-                f"- **Diagnosis Time:** {r.get('diagnosis_time_s', '?')}s",
-                f"- **Resolution Time:** {r.get('resolution_time_s', '?')}s",
-                f"- **Root Cause:** {r.get('root_cause_found', '?')} ({accuracy})",
-                f"- **Actions run:** {r.get('tool_count', 0)} ({', '.join(r.get('tools_used') or []) or 'none'})",
-                f"- **Status:** {status}",
-                "",
-            ]
-        )
-
-    lines.extend(
-        [
-            "---",
-            "*Generated by SentinelAI Live Evaluation Pipeline (template mode)*",
-        ]
-    )
-    return "\n".join(lines)
-
-
-# =============================================================================
-# SCORING
-# =============================================================================
-
-
-def score_scenario(result: dict) -> float:
-    """Score a single scenario result from 0.0 to 1.0."""
-    score = 0.0
-    weights = 0.0
-
-    # Detection (30% weight)
-    if result.get("incident_detected"):
-        dt = result.get("detection_time_s")
-        if dt is not None:
-            # Perfect if < 30s, degrades linearly to 0 at 120s
-            detection_score = max(0, 1.0 - (dt - 30) / 90)
-            score += 0.30 * min(1.0, detection_score)
-        else:
-            score += 0.15  # Detected but no timing
-    weights += 0.30
-
-    # Diagnosis accuracy (30% weight)
-    if result.get("root_cause_correct"):
-        score += 0.30
-    elif result.get("root_cause_found"):
-        score += 0.10  # Partial credit for finding something
-    weights += 0.30
-
-    # Resolution (25% weight)
-    if result.get("resolution_status") == "resolved":
-        rt = result.get("resolution_time_s")
-        if rt is not None:
-            resolution_score = max(0, 1.0 - (rt - 10) / 110)
-            score += 0.25 * min(1.0, resolution_score)
-        else:
-            score += 0.15
-    weights += 0.25
-
-    # Action economy (15% weight): write actions the Executor ran (audit log); one fix that holds is best.
-    tc = result.get("tool_count", 0)
-    if tc > 0 and result.get("resolution_status") == "resolved":
-        score += 0.15 if tc == 1 else 0.10 if tc <= 3 else 0.05
-    weights += 0.15
-
-    return round(score / weights if weights > 0 else 0, 3)
-
-
-# =============================================================================
 # MAIN
 # =============================================================================
 
@@ -752,10 +582,7 @@ def main():
 
         result = run_scenario(scenario, kubectl)
         result.setdefault("recovered_at", datetime.now(UTC).replace(tzinfo=None).isoformat())
-        result["score"] = score_scenario(result)
         all_results.append(result)
-
-        logger.info("[%s] Score: %.0f%%", scenario["name"], result["score"] * 100)
 
         # Stabilise between scenarios
         if i < len(scenarios) - 1:
@@ -771,65 +598,23 @@ def main():
 
     journal.record_now("session_end", source="live_eval", session_id=SESSION_ID, note="remediation on")
 
-    # -- Build overall summary ------------------------------------------------
-    scores = [r["score"] for r in all_results]
-    overall_score = sum(scores) / len(scores) if scores else 0
-
-    overall = {
-        "timestamp": datetime.now(UTC).isoformat(),
-        "scenarios_run": len(all_results),
-        "overall_score": round(overall_score, 3),
-        "model": f"vertex/{llm_model()}",
-        "scenarios": all_results,
-    }
-
-    # -- Generate LLM report --------------------------------------------------
-    logger.info("")
-    logger.info("Generating LLM evaluation report...")
-    report_md = generate_llm_report(all_results, overall)
-
     # -- Save results ---------------------------------------------------------
-    json_path = RESULTS_DIR / "latest_eval.json"
-    report_path = RESULTS_DIR / "latest_report.md"
-
-    with open(json_path, "w") as f:
-        json.dump(overall, f, indent=2)
-    logger.info("Saved: %s", json_path)
-
-    with open(report_path, "w") as f:
-        f.write(report_md)
-    logger.info("Saved: %s", report_path)
-
-    # Also save a timestamped copy
-    ts_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-    ts_json = RESULTS_DIR / f"live_eval_{ts_str}.json"
-    with open(ts_json, "w") as f:
-        json.dump(overall, f, indent=2)
-
-    # -- Print summary --------------------------------------------------------
-    logger.info("")
-    logger.info("=" * 60)
-    logger.info("  EVALUATION COMPLETE")
-    logger.info("=" * 60)
-    logger.info("  Overall Score: %.0f%%", overall_score * 100)
+    json_path = RESULTS_DIR / f"live_eval_{datetime.now(UTC):%Y%m%d_%H%M%S}.json"
+    json_path.write_text(
+        json.dumps({"timestamp": datetime.now(UTC).isoformat(), "model": MODEL, "scenarios": all_results}, indent=2)
+    )
     for r in all_results:
-        status = "[PASS]" if r.get("resolution_status") == "resolved" else "[FAIL]"
-        accuracy = "[CORRECT]" if r.get("root_cause_correct") else "[WRONG]"
         logger.info(
-            "  %s  %-16s  score=%.0f%%  detect=%ss  diagnose=%ss  resolve=%ss  root_cause=%s %s",
-            status,
+            "  %-16s %-9s detect=%ss  diagnose=%ss  resolve=%ss  root_cause=%s (%s)",
             r["scenario"],
-            r["score"] * 100,
-            r.get("detection_time_s", "N/A"),
-            r.get("diagnosis_time_s", "N/A"),
-            r.get("resolution_time_s", "N/A"),
-            r.get("root_cause_found", "N/A"),
-            accuracy,
+            r.get("final_status", "unnoticed"),
+            r.get("detection_time_s"),
+            r.get("diagnosis_time_s"),
+            r.get("resolution_time_s"),
+            r.get("root_cause_found"),
+            "right" if r.get("root_cause_correct") else "wrong",
         )
-    logger.info("")
-    logger.info("  Results:  %s", json_path)
-    logger.info("  Report:   %s", report_path)
-    logger.info("=" * 60)
+    logger.info("Results: %s", json_path)
 
 
 if __name__ == "__main__":

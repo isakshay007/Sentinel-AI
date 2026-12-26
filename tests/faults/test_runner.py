@@ -1,5 +1,6 @@
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -39,7 +40,13 @@ class Recorder:
             if self.polls > self.reload_after:
                 self.served = self.config
             flag = args[args.index("--raw") + 1].rsplit("/", 1)[1]
-            return json.dumps({"key": flag, "variant": self.served["flags"][flag]["defaultVariant"]})
+            spec, asked = self.served["flags"][flag], json.loads(stdin)["context"]
+            variant = spec["defaultVariant"]
+            if "targeting" in spec:  # as flagd: the rule answers, never the default
+                condition, then, other = spec["targeting"]["if"]
+                attribute, value = condition["=="]
+                variant = then if asked.get(attribute["var"]) == value else other
+            return json.dumps({"key": flag, "variant": variant})
         return ""
 
     def verbs(self) -> list[str]:
@@ -86,6 +93,21 @@ def test_flag_times_out_if_flagd_never_reloads() -> None:
     rec = Recorder(reload_after=10_000)
     with pytest.raises(TimeoutError, match="adHighCpu"):
         inject(catalog.get("ad-high-cpu"), kubectl(rec))
+
+
+def test_a_flag_with_a_rule_is_switched_in_its_rule() -> None:
+    """On GKE productCatalogFailure stayed off with its default on (2026-12-26)."""
+    rule = {"if": [{"==": [{"var": "product_id"}, "OLJCESPC7Z"]}, "off", "off"]}
+    spec = {"defaultVariant": "off", "variants": {"off": False, "on": True}, "targeting": rule}
+    rec = Recorder(config={"flags": {"productCatalogFailure": spec}})
+    fault = replace(catalog.get("ad-high-cpu"), id="x", flag="productCatalogFailure", target="product-catalog")
+    inject(fault, kubectl(rec))
+    assert rec.config["flags"]["productCatalogFailure"]["targeting"]["if"][1:] == ["on", "off"]
+    assert active(kubectl(rec)) == ["flag productCatalogFailure=on"]
+    recover(fault, kubectl(rec))
+    assert active(kubectl(rec)) == [] and rec.config["flags"]["productCatalogFailure"] == spec
+    with pytest.raises(ValueError, match="cannot switch"):
+        set_flag_variant({"flags": {"f": {**spec, "targeting": {"fractional": []}}}}, "f", "on")
 
 
 def test_bad_deploy_sets_env_and_records_the_change() -> None:

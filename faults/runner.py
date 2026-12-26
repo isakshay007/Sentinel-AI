@@ -92,15 +92,38 @@ def _require(value: str | None, fault: Fault) -> str:
     return value
 
 
+def _rule(spec: dict) -> tuple[str, str] | None:
+    """The attribute and the value of a flag's rule ``{"if": [{"==": [{"var": attribute}, value]}, variant, other]}``,
+    or None when the flag has no rule. The rule answers before the default does: productCatalogFailure fails one product
+    only, and its default is never served."""
+    if not (targeting := spec.get("targeting")):
+        return None
+    try:
+        condition, _, _ = targeting["if"]
+        attribute, value = condition["=="]
+        return str(attribute["var"]), str(value)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"a rule of a kind this runner cannot switch: {json.dumps(targeting)}") from exc
+
+
+def _variant(spec: dict) -> str | None:
+    """What the flag is switched to."""
+    return spec["targeting"]["if"][1] if _rule(spec) else spec.get("defaultVariant")
+
+
 def set_flag_variant(config: dict, flag: str, variant: str) -> dict:
-    """Return a copy of the flagd config with ``flag`` switched to ``variant``."""
+    """Return a copy of the flagd config with ``flag`` switched to ``variant``: in its rule if it has one."""
     flags = config.get("flags", {})
     if flag not in flags:
         raise KeyError(f"flag {flag!r} is not in the flagd config")
     if variant not in flags[flag].get("variants", {}):
         raise KeyError(f"flag {flag!r} has no variant {variant!r}")
     updated = json.loads(json.dumps(config))
-    updated["flags"][flag]["defaultVariant"] = variant
+    spec = updated["flags"][flag]
+    if _rule(spec):
+        spec["targeting"]["if"][1] = variant
+    else:
+        spec["defaultVariant"] = variant
     return updated
 
 
@@ -115,15 +138,16 @@ def _set_flag(kubectl: Kubectl, flag: str, variant: str) -> None:
     kubectl(
         "annotate", "pods", "-l", "app.kubernetes.io/component=flagd", f"sentinel/flag={flag}:{variant}", "--overwrite"
     )
-    _wait_for_variant(kubectl, flag, variant)
+    rule = _rule(updated["flags"][flag])
+    _wait_for_variant(kubectl, flag, variant, dict([rule]) if rule else {})
 
 
-def _wait_for_variant(kubectl: Kubectl, flag: str, variant: str) -> None:
-    """Poll flagd's OFREP endpoint through the API server until it serves ``variant``."""
+def _wait_for_variant(kubectl: Kubectl, flag: str, variant: str, context: dict[str, str]) -> None:
+    """Poll flagd's OFREP endpoint through the API server until it serves ``variant`` to ``context``."""
     path = FLAGD_OFREP.format(ns=NAMESPACE, flag=flag)
-    served = None
+    served, body = None, json.dumps({"context": context})
     for _ in range(FLAG_TIMEOUT_S // 5):
-        served = json.loads(kubectl("create", "--raw", path, "-f", "-", stdin='{"context": {}}')).get("variant")
+        served = json.loads(kubectl("create", "--raw", path, "-f", "-", stdin=body)).get("variant")
         if served == variant:
             return
         kubectl.sleep(5)
@@ -168,8 +192,10 @@ def active(kubectl: Kubectl) -> list[str]:
     found += [line.split("/", 1)[1] for line in out.splitlines() if "/" in line]
     raw = kubectl("get", "configmap", FLAGD_CONFIGMAP, "-o", "jsonpath={.data.demo\\.flagd\\.json}")
     for name, spec in json.loads(raw).get("flags", {}).items():
-        if spec.get("defaultVariant") not in ("off", None):
-            found.append(f"flag {name}={spec['defaultVariant']}")
+        if spec.get("targeting") and "if" not in spec["targeting"]:
+            continue  # not one this runner can have switched
+        if (variant := _variant(spec)) not in ("off", None):
+            found.append(f"flag {name}={variant}")
     return found
 
 

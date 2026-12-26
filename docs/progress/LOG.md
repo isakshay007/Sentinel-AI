@@ -2,6 +2,11 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T1 follow-up: a flag that could not be switched on
+- Found in window 2: `productCatalogFailure` has a rule in flagd's config that answers "off" for every product, so its
+  default is never served. The injector now switches the rule. The scenario is recorded in window 3 (needs a new image);
+  it is the only one of the 12 flag scenarios with a rule.
+
 ## 2026-12-26 — P5-T4 (in progress): the judge
 - Done: `evaluation/judge.py` (two yes/no questions, `gemini-3.1-pro-preview`), answers kept by every replay, answers
   altered by code, an offline grading page, agreement with Cohen's kappa. The old `eval_pipeline.py` is deleted.

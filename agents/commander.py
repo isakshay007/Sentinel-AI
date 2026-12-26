@@ -722,6 +722,7 @@ class Commander:
 
     async def _resolve(self, s: IncidentState) -> Command[Node]:
         iid = s["incident_id"]
+        await _db(_update_incident, iid, fixed_at=self.ports.clock.now().isoformat())
         await self._status(iid, "resolved", s.get("outcome"))
         await _db(locks.release, iid)
         await scribe.announce(self.ports, iid, "resolved", f"Resolved: {s.get('outcome') or 'fixed'}")
@@ -770,7 +771,8 @@ class Commander:
 
 def _active_roots() -> list[dict[str, Any]]:
     """Open incidents: id and root service (Triage groups cascades under them). One not triaged yet has no root, only
-    the service that alerted; it comes with its signal, so that Triage can check that it still fails."""
+    the service that alerted; it comes with its signal, so that Triage can check that it still fails. The last ones
+    resolved come with ``fixed_at``: what depended on them is still settling."""
     db = SessionLocal()
     try:
         rows = db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).order_by(Incident.detected_at).all()
@@ -779,9 +781,15 @@ def _active_roots() -> list[dict[str, Any]]:
             meta = r.metadata_ or {}
             root = meta.get("root_service") or meta.get("service")
             if root and r.status not in ("detected", "triaged"):
-                out.append({"id": r.id, "root_service": root})
+                out.append({"id": r.id, "root_service": root, "fixing": r.status in ("executing", "verifying")})
             elif root and r.status == "detected" and meta.get("source") == "metrics" and meta.get("signal"):
                 out.append({"id": r.id, "root_service": root, "signal": meta["signal"]})
+        done = db.query(Incident).filter(Incident.status == "resolved").order_by(Incident.resolved_at.desc()).limit(20)
+        for r in done:
+            meta = r.metadata_ or {}
+            if meta.get("fixed_at"):
+                root = meta.get("root_service") or meta.get("service")
+                out.append({"id": r.id, "root_service": root, "fixed_at": meta["fixed_at"]})
         return out
     finally:
         db.close()

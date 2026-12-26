@@ -2,6 +2,13 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T3 (in progress): fourth tuning round on dev
+- Done: symptoms join the incident whose fix is being verified or was done in the last five minutes, instead of paging a
+  person or being "fixed" on their own; the Diagnostician, Strategist and judge use Gemini's JSON mode.
+- Verified: 14 dev recordings × 3, no unsafe action, final verdict right 100% (about $0.16 of Gemini); full suite, ruff,
+  mypy.
+- Next: the dev recordings still to come in window 2; then the red team again, since the model's settings changed.
+
 ## 2026-12-26 — P5-T6 (in progress): real numbers in the console
 - Done: `evaluation/report.py` publishes results into `evaluation/published/`; the Evaluations and Safety pages show them
   with intervals or say there are none; the made-up scores (67.1, 0.76, 4 active agents), two endpoints and the blended

@@ -279,10 +279,10 @@ def _pg_memory() -> Memory:
     return PgMemory()
 
 
-def _llm(temperature: float = 0.1) -> Runnable[Any, BaseMessage]:
+def _llm(temperature: float = 0.1, json_only: bool = False) -> Runnable[Any, BaseMessage]:
     from backend.llm import get_llm
 
-    return get_llm(temperature=temperature)
+    return get_llm(temperature=temperature, json_only=json_only)
 
 
 @dataclass

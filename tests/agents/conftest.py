@@ -22,7 +22,7 @@ def fake_llm(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeLLM]:
     def install(module: ModuleType, *replies: LLMReply) -> FakeLLM:
         llm = FakeLLM(list(replies))
 
-        def factory(temperature: float = 0.1) -> FakeLLM:
+        def factory(temperature: float = 0.1, json_only: bool = False) -> FakeLLM:
             llm.temperatures.append(temperature)
             return llm
 

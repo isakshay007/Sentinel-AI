@@ -238,7 +238,7 @@ def parse_json(text: str) -> Any:
 
 
 async def _ask(factory: LLMFactory, prompt: str, ruled_out: list[str]) -> ModelAnswer:
-    llm = factory(temperature=0.1)
+    llm = factory(temperature=0.1, json_only=True)
     note = f"\nAlready tried and disproved, do not propose again: {', '.join(ruled_out)}." if ruled_out else ""
     messages: list[Any] = [SystemMessage(content=SYSTEM % list(CATEGORIES)), HumanMessage(content=prompt + note)]
     reply = await llm.ainvoke(messages)

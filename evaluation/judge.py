@@ -69,7 +69,7 @@ async def ask(answer: Answer, model: Callable[[], Any] | None = None) -> Verdict
     from agents.diagnostician import parse_json
     from backend import llm
 
-    chat = model() if model else llm.get_llm(temperature=0.0, model=JUDGE)
+    chat = model() if model else llm.get_llm(temperature=0.0, model=JUDGE, json_only=True)
     reply = await chat.ainvoke([SystemMessage(content=PROMPT), HumanMessage(content=render(answer))])
     return Verdict.model_validate(parse_json(str(reply.text)))
 

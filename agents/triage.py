@@ -9,7 +9,10 @@ it looks like. No language model.
 - **Grouping.** The dependency graph comes from the traces (telemetry server ``get_service_graph``). Of the
   services anomalous together, the root is the one none of whose dependencies is also anomalous: the
   upstream cause that the others' symptoms come from. A signal whose service depends on the root of an
-  incident already open joins that incident instead of opening a second (situation 8). So does one whose dependency
+  incident already open joins that incident instead of opening a second (situation 8), also when its fix is being
+  verified and the root looks healthy again: the symptoms take minutes to follow. For the same reason so does one
+  that can wait and depends on a root fixed in the last SETTLING_MINUTES: errors are read over five minutes, which
+  still hold the outage. If it lasts longer, the Watcher raises it again. So does one whose dependency
   raised its own alert while this one was being watched, and still shows it (found by replay, P5-T3).
 - **Recent change.** A rollout of the root in the last 30 minutes is attached for the Diagnostician.
 - **Severity and blast radius.** Every service that calls the root, directly or not, is in the blast radius.
@@ -23,6 +26,7 @@ it looks like. No language model.
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime, timedelta
 from typing import Any
 
 from agents.ports import Ports
@@ -32,6 +36,7 @@ from backend.telemetry import DEPENDENCIES
 
 USER_FACING = frozenset({"frontend", "frontend-proxy"})
 RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+SETTLING_MINUTES = 5  # the metric window
 PATIENT = ("cpu_percent", "memory_percent", "response_time_ms", "error_rate")  # can be watched before acting
 
 
@@ -200,8 +205,8 @@ async def _watched_cause(
 
 
 async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | None = None) -> TriageResult:
-    """``active``: the other incidents still open, as ``{"id": ..., "root_service": ...}``; one not triaged yet also
-    has its ``signal``, and its root is only the service that alerted."""
+    """``active``: the other incidents still open, as ``{"id": ..., "root_service": ...}``, with ``fixing`` while a fix
+    runs or is verified, or ``fixed_at`` once it is resolved; one not triaged yet also has its ``signal``, and its root is only the service that alerted."""
     from agents.policy import load
 
     policy = ports.policy or load()
@@ -234,7 +239,14 @@ async def triage(signal: Signal, ports: Ports, active: list[dict[str, Any]] | No
         other = inc.get("root_service")
         if inc.get("signal"):
             continue
-        if other and other != service and other in callees(graph, service) and not await _healthy(ports, other):
+        if not other or other == service or other not in callees(graph, service):
+            continue
+        if inc.get("fixed_at"):
+            age = ports.clock.now() - datetime.fromisoformat(inc["fixed_at"])
+            joins = can_wait(signal) and age <= timedelta(minutes=SETTLING_MINUTES)
+        else:
+            joins = bool(inc.get("fixing")) or not await _healthy(ports, other)
+        if joins:
             return TriageResult(
                 real=True,
                 reason=f"{service} depends on {other}, already incident {str(inc['id'])[:8]}: a cascade",

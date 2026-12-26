@@ -111,7 +111,7 @@ def candidates(
 
 
 async def _ask(factory: LLMFactory, diagnosis: Diagnosis, plans: list[Plan], root: str) -> ModelAnswer:
-    llm = factory(temperature=0.1)
+    llm = factory(temperature=0.1, json_only=True)
     brief = {
         "root_service": root,
         "hypotheses": [

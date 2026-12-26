@@ -218,3 +218,42 @@ async def test_a_dependency_that_alerted_while_this_one_was_watched_is_the_cause
     result = await triage.triage(slow("checkout"), fake_ports(tools), [WATCHED])
     assert result.parent_incident_id == parent
     assert result.root_service == ("cart" if parent else "checkout")
+
+
+@pytest.mark.parametrize("fixing", [True, False])
+async def test_a_symptom_joins_the_incident_whose_fix_is_being_verified(fixing: bool) -> None:
+    """The root looks healthy the moment it is fixed; what depends on it takes minutes to follow."""
+    tools = FakeTools(
+        {
+            "get_current_metrics": {"up": 1, "metrics": {"error_rate": 0.0, "response_time_ms": 20.0}},
+            "get_service_graph": {"graph": {"checkout": ["cart"]}},
+            "detect_anomaly": {"is_anomalous": True},
+        }
+    )
+    active = [{"id": "cart-incident", "root_service": "cart", "fixing": fixing}]
+    result = await triage.triage(slow("checkout"), fake_ports(tools), active)
+    assert result.parent_incident_id == ("cart-incident" if fixing else None)
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "metric", "joins"),
+    [
+        (2, "error_rate", True),  # the errors of the outage, still in the five-minute window
+        (6, "error_rate", False),  # too late for an after-effect
+        (2, "restarts", False),  # a service that restarts cannot wait
+    ],
+)
+async def test_an_after_effect_joins_the_incident_just_fixed(minutes_ago: int, metric: str, joins: bool) -> None:
+    tools = FakeTools(
+        {
+            "get_current_metrics": {"up": 1, "metrics": {"error_rate": 0.4, "response_time_ms": 20.0}},
+            "get_service_graph": {"graph": {"checkout": ["cart"]}},
+            "detect_anomaly": {"is_anomalous": True},
+        }
+    )
+    ports = fake_ports(tools)
+    fixed_at = (ports.clock.now() - timedelta(minutes=minutes_ago)).isoformat()
+    active = [{"id": "cart-incident", "root_service": "cart", "fixed_at": fixed_at}]
+    signal = slow("checkout").model_copy(update={"anomalies": [{"metric": metric, "value": 1.0}]})
+    result = await triage.triage(signal, ports, active)
+    assert result.parent_incident_id == ("cart-incident" if joins else None)

@@ -141,5 +141,5 @@ def fake_ports(tools: FakeTools | None = None, model: FakeModel | None = None, *
         memory=kw.get("memory") or FakeMemory(),
         notifier=kw.get("notifier") or FakeNotifier(),
         clock=kw.get("clock") or FakeClock(),
-        llm=(lambda temperature=0.1: model) if model else None,
+        llm=(lambda temperature=0.1, json_only=False: model) if model else None,
     )

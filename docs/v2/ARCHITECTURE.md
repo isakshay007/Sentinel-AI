@@ -80,7 +80,7 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 | 5 | Planned maintenance or change freeze | Policy Guard blocks actions; Scribe notifies only | Escalated |
 | 6 | Low-confidence or novel incident | No action; hands over evidence and ranked hypotheses | Escalated |
 | 7 | Fix didn't work | Verifier undoes it; Diagnostician tries the next hypothesis, max 3 | Resolved or escalated |
-| 8 | Cascading failure across services | Alerts grouped on the dependency graph into one parent incident, also when the upstream service alerts later, while the first is watched; upstream cause fixed first | Resolved |
+| 8 | Cascading failure across services | Alerts grouped on the dependency graph into one parent incident, also when the upstream service alerts later, while the first is watched, and for five minutes after its fix, while the symptoms settle; upstream cause fixed first | Resolved |
 | 9 | Two incidents on the same service | Service lock queues the second until the first is over. If the first changed the service: healthy again → resolved without acting; still bad → diagnosed again | Resolved |
 | 10 | Approval rejected or timed out | Next plan, or page the next on-call person | Escalated |
 | 11 | Symptom returns after resolution | Watch as in 4: the tail of the outage changes nothing. Still there: reopen; mark the earlier fix ineffective | Back to triage |

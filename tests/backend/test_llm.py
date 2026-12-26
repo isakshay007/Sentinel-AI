@@ -40,7 +40,7 @@ def fakes(monkeypatch):
     """Replace the Gemini client; ``fakes(primary_fails=True)`` makes the primary model fail."""
 
     def install(primary_fails: bool = False) -> None:
-        def gemini(model: str, temperature: float) -> BaseChatModel:
+        def gemini(model: str, temperature: float, json_only: bool = False) -> BaseChatModel:
             fail = primary_fails and model == llm.MODEL
             return FakeGemini(name_=model, fail=fail, callbacks=[llm._UsageHandler(model)])
 
@@ -128,6 +128,10 @@ def test_get_llm_builds_gemini_on_vertex_with_flash_behind_it(monkeypatch) -> No
     assert (primary.model, fallback.model) == ("gemini-3.5-flash-lite", "gemini-3.5-flash")
     assert primary.vertexai is True and primary.project == "p" and primary.temperature == 0.2
     assert primary.max_retries == llm.RETRIES
+    assert primary.response_mime_type is None
+    strict = llm.get_llm(json_only=True)
+    models = (strict.runnable, strict.fallbacks[0])  # type: ignore[attr-defined]
+    assert {m.response_mime_type for m in models} == {"application/json"}
 
 
 def test_get_llm_needs_the_project(monkeypatch) -> None:

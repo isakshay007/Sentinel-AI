@@ -162,7 +162,7 @@ class _UsageHandler(BaseCallbackHandler):
         logger.warning("LLM call to %s failed: %s", self.model, str(error)[:200])
 
 
-def _gemini(model: str, temperature: float) -> BaseChatModel:
+def _gemini(model: str, temperature: float, json_only: bool = False) -> BaseChatModel:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     return ChatGoogleGenerativeAI(
@@ -175,18 +175,20 @@ def _gemini(model: str, temperature: float) -> BaseChatModel:
         timeout=TIMEOUT_S,
         max_retries=RETRIES,
         callbacks=[_UsageHandler(model)],
+        response_mime_type="application/json" if json_only else None,
     )
 
 
-def get_llm(temperature: float = 0.1, model: str | None = None) -> Runnable[Any, BaseMessage]:
-    """The agents' chat model: ``MODEL`` with ``FALLBACK_MODEL`` behind it, or only ``model`` when given."""
+def get_llm(temperature: float = 0.1, model: str | None = None, json_only: bool = False) -> Runnable[Any, BaseMessage]:
+    """The agents' chat model: ``MODEL`` with ``FALLBACK_MODEL`` behind it, or only ``model`` when given.
+    ``json_only``: the reply is valid JSON (a log line quoted inside a string used to break it now and then)."""
     if not telemetry.PROJECT:
         raise RuntimeError("SENTINEL_GCP_PROJECT is not set: the agents call Gemini on Vertex AI in that project")
     _check_budget()
-    primary = _gemini(model or MODEL, temperature)
+    primary = _gemini(model or MODEL, temperature, json_only)
     if model or not FALLBACK_MODEL or FALLBACK_MODEL == MODEL:
         return primary
-    return primary.with_fallbacks([_gemini(FALLBACK_MODEL, temperature)])
+    return primary.with_fallbacks([_gemini(FALLBACK_MODEL, temperature, json_only)])
 
 
 def quick_prompt(prompt: str, system: str | None = None, model: str | None = None) -> str:

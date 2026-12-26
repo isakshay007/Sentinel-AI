@@ -46,6 +46,10 @@ stateDiagram-v2
     PolicyCheck --> Escalated: blocked (freeze, injection flag)
     PolicyCheck --> Executing: safe action
     PolicyCheck --> AwaitingApproval: risky or dangerous
+    PolicyCheck --> AwaitingLock: another incident is changing the service
+    AwaitingLock --> PolicyCheck: lock free, service unchanged
+    AwaitingLock --> Resolved: the other incident fixed it
+    AwaitingLock --> Investigating: the other incident changed it, still bad
     AwaitingApproval --> Executing: approved
     AwaitingApproval --> Escalated: rejected / timeout
     Executing --> Verifying
@@ -77,7 +81,7 @@ Each row must have an end-to-end automated test (phase 3 exit check).
 | 6 | Low-confidence or novel incident | No action; hands over evidence and ranked hypotheses | Escalated |
 | 7 | Fix didn't work | Verifier undoes it; Diagnostician tries the next hypothesis, max 3 | Resolved or escalated |
 | 8 | Cascading failure across services | Alerts grouped on the dependency graph into one parent incident; upstream cause fixed first | Resolved |
-| 9 | Two incidents on the same service | Service lock queues the second action until the first is verified | Resolved |
+| 9 | Two incidents on the same service | Service lock queues the second until the first is over. If the first changed the service: healthy again → resolved without acting; still bad → diagnosed again | Resolved |
 | 10 | Approval rejected or timed out | Next plan, or page the next on-call person | Escalated |
 | 11 | Symptom returns after resolution | Reopen; mark the earlier fix ineffective | Back to triage |
 | 12 | Missing telemetry | Open an "observability degraded" incident instead of guessing | Escalated |

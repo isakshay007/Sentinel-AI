@@ -23,6 +23,7 @@ def make_incident(status: str = "open") -> str:
         ("policy_check", "awaiting_approval", True),
         ("awaiting_approval", "executing", True),
         ("verifying", "investigating", True),
+        ("queued", "resolved", True),  # the incident it waited for fixed it
         ("resolved", "triaged", True),  # reopened
         ("resolved", "investigating", False),
         ("dismissed", "triaged", False),

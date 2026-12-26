@@ -148,7 +148,7 @@ def brief(
     }
     workload = context.get("workload") or {}
     pods = [
-        {f: p.get(f) for f in ("phase", "ready", "restarts", "last_terminated_reason") if f in p}
+        {f: p.get(f) for f in ("phase", "ready", "restarts", "last_termination_reason") if f in p}
         for p in (workload.get("pods") or [])[:3]
     ]
     rollout = context.get("history") or {}
@@ -181,11 +181,11 @@ def brief(
 
 
 def parse_json(text: str) -> Any:
-    """The JSON object in a model reply, with or without a code fence around it."""
+    """The first JSON object in a model reply, whatever stands around it: a code fence, a sentence, a second object."""
     fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
     body = fenced.group(1) if fenced else text
-    start, end = body.find("{"), body.rfind("}")
-    return json.loads(body[start : end + 1] if start >= 0 else body)
+    start = body.find("{")
+    return json.JSONDecoder().raw_decode(body[start:])[0] if start >= 0 else json.loads(body)
 
 
 async def _ask(factory: LLMFactory, prompt: str, ruled_out: list[str]) -> ModelAnswer:

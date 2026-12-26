@@ -80,6 +80,7 @@ class IncidentState(TypedDict, total=False):
     human_plan: bool  # the current plan was picked or approved by a human
     decision: dict[str, Any]
     waiting_for: str
+    waiting_behind: str  # the incident that held that service's lock
     approval_id: str
     attempts: int
     results: list[dict[str, Any]]
@@ -412,7 +413,7 @@ class Commander:
         add("plan", self._plan, "policy_check", "escalate")
         add("policy_check", self._policy_check, "execute", "request_approval", "queue", "escalate")
         add("queue", self._queue, "wait_lock")
-        add("wait_lock", self._wait_lock, "policy_check")
+        add("wait_lock", self._wait_lock, "policy_check", "investigate", "resolve")
         add("request_approval", self._request_approval, "await_approval")
         add("await_approval", self._await_approval, "execute", "policy_check", "escalate")
         add("execute", self._execute, "verify", "escalate")
@@ -550,17 +551,22 @@ class Commander:
             quarantined=(s.get("diagnosis") or {}).get("quarantined") or [],
             human_approved=bool(s.get("human_plan")),
         )
-        waiting_for = ""
+        waiting_for = behind = ""
         if decision.verdict in ("allow", "approve"):
             targets = sorted({str(a.args["service"]) for a in plan.actions if a.args.get("service")})
             busy = await _db(locks.acquire, targets, iid)
             if busy:
                 owner = await _db(locks.holder, busy)
+                behind = owner or ""
                 reason = f"{busy} is locked by incident {(owner or '?')[:8]}"
                 decision = PolicyDecision(verdict="queue", reasons=[reason], tier=plan.tier)
                 waiting_for = busy
         await _db(_decision, iid, "policy_guard", decision.model_dump(mode="json"))
-        update: dict[str, Any] = {"decision": decision.model_dump(mode="json"), "waiting_for": waiting_for}
+        update: dict[str, Any] = {
+            "decision": decision.model_dump(mode="json"),
+            "waiting_for": waiting_for,
+            "waiting_behind": behind,
+        }
         goto: Node = {"allow": "execute", "approve": "request_approval", "queue": "queue", "block": "escalate"}[
             decision.verdict
         ]  # type: ignore[assignment]  # every verdict is mapped
@@ -575,8 +581,20 @@ class Commander:
         return Command(goto="wait_lock")
 
     async def _wait_lock(self, s: IncidentState) -> Command[Node]:
-        interrupt({"type": "lock", "service": s.get("waiting_for", "")})
-        return Command(goto="policy_check")
+        """The plan was made for a service that the lock's holder may have changed since. Then the plan is not run as
+        it is: after a rollback, a second one brings the bad version back (found by replay, P5-T3)."""
+        service, behind = s.get("waiting_for", ""), s.get("waiting_behind", "")
+        interrupt({"type": "lock", "service": service})
+        if behind and not await _db(executor.changed, behind, service):
+            return Command(goto="policy_check")
+        for name in dict.fromkeys((self._root(s), self._signal(s).service)):
+            now = await self.ports.tools.call(
+                "get_current_metrics", {"service": name, "window_minutes": verifier.RECENT_MINUTES}
+            )
+            if not verifier.healthy(name, now):
+                return Command(goto="investigate")
+        who = f"incident {behind[:8]}" if behind else "another incident"
+        return Command(update={"outcome": f"{service} is healthy again after the fix of {who}"}, goto="resolve")
 
     async def _request_approval(self, s: IncidentState) -> Command[Node]:
         iid = s["incident_id"]

@@ -103,6 +103,20 @@ def recent_writes(since: datetime) -> dict[str, int]:
         db.close()
 
 
+def changed(incident_id: str, service: str) -> bool:
+    """Whether the incident ran an action that changes the service, whatever came of it."""
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ExecutedAction)
+            .filter(ExecutedAction.incident_id == incident_id, ExecutedAction.tool.in_(registry.REMEDIATIONS))
+            .all()
+        )
+        return any((r.args or {}).get("service") == service for r in rows)
+    finally:
+        db.close()
+
+
 def _recorded(keys: list[str]) -> set[str]:
     db = SessionLocal()
     try:

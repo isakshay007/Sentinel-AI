@@ -8,7 +8,9 @@ service whose telemetry has vanished for MISSING_THRESHOLD polls becomes a ``Sig
 (agents/commander.py) takes it from there.
 
 A service that already has an active incident raises no second one; one resolved within the policy's reopen window
-is reopened instead (situation 11). Which of several anomalous services is the cause is Triage's call: each
+is reopened instead (situation 11). Latency, errors and restarts are read over five minutes, which hold an outage for
+minutes after it ended, so an alert on them must also show in the last RECENT_MINUTES: without that the Watcher
+reopened incidents its own fix had just solved (found by replay, P5-T3). Which of several anomalous services is the cause is Triage's call: each
 signal lists the other services anomalous in the same poll.
 """
 
@@ -23,11 +25,12 @@ from typing import Any
 
 from agents.commander import Commander
 from agents.schemas import Signal
+from agents.verifier import RECENT_MINUTES
 from backend.database import SessionLocal
 from backend.detection import check as check_anomalies  # the champion ML detector (P4-T3)
 from backend.incident_service import ACTIVE_STATES
 from backend.models import Incident
-from backend.telemetry import SERVICES, get_all_services_health
+from backend.telemetry import SERVICES, get_all_services_health, get_service_health
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,7 @@ POLL_INTERVAL = int(os.getenv("WATCHER_POLL_INTERVAL", "15"))  # seconds
 INITIAL_DELAY = 15  # brief wait after startup before the first poll
 STARTUP_GRACE_SECONDS = int(os.getenv("WATCHER_STARTUP_GRACE", "90"))  # ignore liveness for N s after start
 CONSECUTIVE_THRESHOLD = 2  # anomalous polls in a row before a signal
+WINDOWED = ("response_time_ms", "error_rate", "restarts")  # the metrics that look back five minutes
 MISSING_THRESHOLD = 4  # polls with no telemetry from a running service before "observability degraded"
 
 _anomaly_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
@@ -75,6 +79,26 @@ async def _check_service_liveness(service: str) -> dict[str, Any] | None:
     """
     counts = await _replicas(service)
     return _down(service) if counts is not None and counts[0] == 0 and counts[1] > 0 else None
+
+
+async def _still_there(anomaly: dict[str, Any]) -> bool:
+    """Whether an anomaly is over its limit in the last RECENT_MINUTES as well, not only in the outage before them.
+
+    Yes when it cannot tell: a failed read, a metric that does not look back, or no request answered in the short
+    window (telemetry says 0 ms then), which a service that hangs looks like."""
+    found = anomaly.get("anomalies") or []
+    if not found or any(a.get("metric") not in WINDOWED or a.get("threshold") is None for a in found):
+        return True
+    try:
+        now = await get_service_health(anomaly["service"], RECENT_MINUTES)
+    except Exception as exc:
+        logger.warning("[WATCHER_LOOP] last minutes of %s unreadable: %s", anomaly["service"], exc)
+        return True
+    silent = not now.get("response_time_ms")
+    return any(
+        (silent and a["metric"] != "restarts") or float(now.get(a["metric"]) or 0.0) >= float(a["threshold"])
+        for a in found
+    )
 
 
 # =============================================================================
@@ -215,7 +239,7 @@ async def poll(commander: Commander, in_grace: bool = False) -> list[Signal]:
             _anomaly_streak[service] = 0
             continue
         _anomaly_streak[service] = _anomaly_streak.get(service, 0) + 1
-        if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD:
+        if _anomaly_streak[service] >= CONSECUTIVE_THRESHOLD and await _still_there(anomaly):
             confirmed.append((anomaly, "metrics"))
 
     related = [a["service"] for a, _ in confirmed]

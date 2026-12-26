@@ -18,6 +18,7 @@ from agents.schemas import Plan, Signal, Verification
 from backend.telemetry import thresholds
 
 WORSE_FACTOR = 1.25
+RECENT_MINUTES = 2  # short enough to leave out an outage that a fix has just ended
 
 
 def _metrics(out: dict[str, Any]) -> dict[str, Any]:
@@ -38,6 +39,12 @@ def breaches(service: str, metrics: dict[str, Any]) -> list[str]:
     if metrics.get("up") == 0:
         out.insert(0, "no available replica")
     return out
+
+
+def healthy(service: str, out: dict[str, Any]) -> bool:
+    """Whether a get_current_metrics answer shows the service under every threshold. No telemetry is not healthy."""
+    metrics = _metrics(out)
+    return not out.get("error") and metrics.get("health_status") != "unknown" and not breaches(service, metrics)
 
 
 def _started(pod: dict[str, Any]) -> datetime | None:

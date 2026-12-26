@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -66,9 +67,33 @@ async def test_model_ranks_hypotheses_and_rule_alternatives_stay_behind() -> Non
 
 
 async def test_malformed_answer_is_repaired_once() -> None:
-    model = FakeModel(["not json at all", "```json\n" + __import__("json").dumps(ANSWER) + "\n```"])
+    model = FakeModel(["not json at all", "```json\n" + json.dumps(ANSWER) + "\n```"])
     d = await diagnostician.diagnose(SIG, fake_ports(tools(), model))
     assert d.top is not None and d.top.category == "memory_leak" and len(model.prompts) == 2
+
+
+@pytest.mark.parametrize("extra", ["\nI hope this helps.", ' {"note": "a second object"}', "\n}"])
+async def test_text_after_the_answer_does_not_spoil_it(extra: str) -> None:
+    model = FakeModel(["Here it is: " + json.dumps(ANSWER) + extra])
+    d = await diagnostician.diagnose(SIG, fake_ports(tools(), model))
+    assert not d.degraded and d.top is not None and d.top.category == "memory_leak" and len(model.prompts) == 1
+
+
+async def test_the_model_sees_why_a_container_last_died() -> None:
+    from kubernetes import client
+
+    from mcp_servers.k8s_server import _pod_summary
+
+    model = FakeModel([ANSWER])
+    died = client.V1ContainerState(terminated=client.V1ContainerStateTerminated(exit_code=137, reason="OOMKilled"))
+    container = client.V1ContainerStatus(
+        name="r", image="r", image_id="r", ready=True, restart_count=2, last_state=died
+    )
+    status = client.V1PodStatus(phase="Running", container_statuses=[container])
+    pod = client.V1Pod(metadata=client.V1ObjectMeta(name="r-1"), status=status)
+    context = {"workload": {"pods": [_pod_summary(pod)]}}
+    await diagnostician.diagnose(SIG, fake_ports(tools(), model), context=context)
+    assert "OOMKilled" in model.prompts[0]
 
 
 @pytest.mark.parametrize("reply", [RuntimeError("Vertex AI unavailable"), "still not json"])

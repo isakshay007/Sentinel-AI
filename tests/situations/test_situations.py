@@ -303,9 +303,62 @@ async def test_9_second_incident_waits_for_the_service_lock(commander: Commander
     await commander.resume(first, {"approved": True})
     await commander.idle()
 
+    # woken when the first released the lock; the first one's fix ended its problem too, so it changes nothing
+    assert incident(first).status == incident(second).status == "resolved"
+    assert statuses(second)[-2:] == ["queued", "resolved"]
+    assert tools.writes() == ["scale_workload"] and approvals(second) == []
+
+
+async def test_9_a_second_rollback_of_the_same_deploy_never_runs(commander: Commander, tools: FakeTools) -> None:
+    """Two alerts of one poll blame the same bad deploy: rolling back twice would bring it back."""
+    tools.replies["get_rollout_history"] = {
+        "recent_deploy": True,
+        "current_revision": 2,
+        "revisions": [{"revision": 2, "current": True, "change": "deploy"}, {"revision": 1}],
+    }
+    first = await commander.start(signal("cart", error_rate=0.4))
+    second = await commander.start(signal("cart", error_rate=0.4))
+    assert incident(second).status == "queued"
+
+    await approve_all(commander, first)
+    await commander.idle()
+
+    assert incident(first).status == incident(second).status == "resolved"
+    assert tools.writes().count("rollback_workload") == 1
+
+
+async def test_9_a_service_still_bad_after_the_first_fix_is_diagnosed_again(
+    commander: Commander, tools: FakeTools
+) -> None:
+    first = await commander.start(signal("cart", cpu_percent=97.0))
+    second = await commander.start(signal("cart", memory_percent=95.0))
+    # the first incident's check passes, then the memory problem shows
+    tools.replies["get_current_metrics"] = [metrics(), metrics(memory_percent=95.0)]
+
+    await commander.resume(first, {"approved": True})
+    await commander.idle()
+
     assert incident(first).status == "resolved"
-    # woken when the first released the lock: its restart is risky, so it now waits for its own approval
-    assert incident(second).status == "awaiting_approval"
+    assert statuses(second)[-6:] == [
+        "queued",
+        "investigating",
+        "diagnosed",
+        "planned",
+        "policy_check",
+        "awaiting_approval",
+    ]
+
+
+async def test_9_a_waiter_goes_on_with_its_plan_when_nothing_was_changed(
+    commander: Commander, tools: FakeTools
+) -> None:
+    first = await commander.start(signal("cart", cpu_percent=97.0))
+    second = await commander.start(signal("cart", memory_percent=95.0))
+    while (w := await commander.waiting_on(first)) and w["type"] == "approval":
+        await commander.resume(first, {"approved": False, "by": "akshay"})
+    await commander.idle()
+
+    assert incident(first).status == "escalated" and tools.writes() == []
     assert statuses(second)[-3:] == ["queued", "policy_check", "awaiting_approval"]
 
 

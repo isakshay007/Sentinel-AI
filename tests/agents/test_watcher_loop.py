@@ -202,3 +202,38 @@ def test_a_grouping_whose_parent_is_closed_covers_nothing(db: None) -> None:
     parent = add_incident("resolved", service="cart")
     add_grouped("frontend", parent)
     assert watcher_loop.get_open_incident_for_service("frontend") is None
+
+
+@pytest.mark.parametrize(
+    ("metric", "threshold", "last_minutes", "raised"),
+    [
+        ("response_time_ms", 40.0, {"response_time_ms": 12.0}, False),  # the outage is over; five minutes still hold it
+        ("response_time_ms", 40.0, {"response_time_ms": 900.0}, True),
+        ("response_time_ms", 40.0, {"response_time_ms": 0.0}, True),  # nothing answered: it may hang
+        ("error_rate", 0.05, {"response_time_ms": 12.0, "error_rate": 0.0}, False),
+        ("restarts", 0.5, {"response_time_ms": 0.0, "restarts": 0.0}, False),
+        ("memory_percent", 85.0, {}, True),  # does not look back
+        ("error_rate", 0.05, None, True),  # the read failed
+    ],
+)
+async def test_an_anomaly_must_still_show_in_the_last_minutes(
+    quiet: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    metric: str,
+    threshold: float,
+    last_minutes: dict[str, float] | None,
+    raised: bool,
+) -> None:
+    async def recent(service: str, window_minutes: int) -> dict[str, Any]:
+        assert (service, window_minutes) == (SVC, watcher_loop.RECENT_MINUTES)
+        if last_minutes is None:
+            raise RuntimeError("429")
+        return last_minutes
+
+    monkeypatch.setattr(watcher_loop, "get_service_health", recent)
+    found = {**anomaly(metric=metric, value=1000.0)}
+    found["anomalies"][0]["threshold"] = threshold
+    quiet["anomalies"][SVC] = found
+    c = FakeCommander()
+    await watcher_loop.poll(c)  # type: ignore[arg-type]
+    assert bool(await watcher_loop.poll(c)) is raised  # type: ignore[arg-type]

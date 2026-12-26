@@ -23,7 +23,7 @@ VALID_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "diagnosed": ("planned", "escalated"),
     "planned": ("policy_check", "escalated"),
     "policy_check": ("executing", "awaiting_approval", "queued", "escalated"),
-    "queued": ("policy_check", "escalated"),
+    "queued": ("policy_check", "investigating", "resolved", "escalated"),  # the lock's holder may have fixed it
     "awaiting_approval": ("executing", "policy_check", "escalated"),
     "executing": ("verifying", "escalated"),
     "verifying": ("resolved", "investigating", "escalated"),

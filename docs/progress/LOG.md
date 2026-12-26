@@ -2,6 +2,16 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-25 — P5-T2: metrics
+- Done: `evaluation/metrics.py` (every phase 5 metric from one record per run, 95% intervals over scenarios, paired
+  comparison of systems), `evaluation/visibility.py` (did a fault show in any metric at all), `docs/evals/metrics.md`.
+- Verified: 559 tests pass (the unfinished P5-T3 ones included), 2 skipped (LightGBM); lint, types clean; on ten GKE recordings all
+  eight faults are visible and `healthy-1` is quiet.
+- Found: a "harmless" rollout of ad fails about 4% of requests for some minutes, because its only pod is replaced and
+  `frontend` keeps the old address. Reported apart from the quiet healthy scenarios. Reading logs back is limited to
+  60 requests a minute per project, shared with a running recorder, so `--refill` now waits between pages.
+- Next: P5-T3 replay and baselines, while the recordings go on.
+
 ## 2026-12-25 — P5-T1: scenario generator and recorder
 - Done: `evaluation/scenarios.py` (107 scenarios, ground truth, fixed dev and test split) and `evaluation/recorder.py`
   (records each once on GKE; resumes; repeats a run a disruption touched), with its Job, image and Google identity;

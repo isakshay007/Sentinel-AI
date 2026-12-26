@@ -52,6 +52,7 @@ MAX_GAP_S = 180
 QUIET_S = 600  # longest wait for a quiet shop; half way, what is still unwell is restarted
 WINDOWS = (1, 2, 3, 10, 15)  # minutes; 5 is in ``rows``
 MAX_LOG_LINES = 20_000  # per service: payment writes 350 a minute, and 2000 lost the start of its own faults
+REFILL_PAUSE = 2.0  # half the quota, so a refill cannot starve a recorder that is running
 ATTEMPTS = 2
 GIVE_UP_AFTER = 3  # invalid runs in a row: something is wrong with the cluster, not with a scenario
 INFRA = ("flagd-", "otel-collector-", "load-generator-", "astronomy-db-")  # pods a scenario must not lose
@@ -92,6 +93,9 @@ class Source(Protocol):
 
 class Live:
     """Google Cloud and the Kubernetes API, through the same code the MCP tools run."""
+
+    def __init__(self, log_pause: float = 0.0) -> None:
+        self.log_pause = log_pause  # seconds before each page of logs: a project may read 60 a minute, all told
 
     async def kube(self, tool: str, service: str, args: dict[str, Any]) -> dict[str, Any]:
         from mcp_servers import k8s_server
@@ -137,6 +141,7 @@ class Live:
         }
         async with await telemetry._async_client() as client:
             while True:
+                await asyncio.sleep(self.log_pause)
                 r = await telemetry._send(client, "POST", "https://logging.googleapis.com/v2/entries:list", json=body)
                 page = r.json()
                 out += [{**telemetry._entry(e), "seen": e.get("receiveTimestamp")} for e in page.get("entries", [])]
@@ -541,7 +546,7 @@ class Recorder:
 
 async def _main(args: argparse.Namespace) -> int:
     if args.refill:
-        print(f"refilled {len(await refill(Store(args.dir, args.out), Live()))} recordings")
+        print(f"refilled {len(await refill(Store(args.dir, args.out), Live(REFILL_PAUSE)))} recordings")
         return 0
     wanted = [BY_ID[i] for i in args.only.split(",")] if args.only else recording_order()
     until = args.until or (datetime.now(UTC) + timedelta(hours=args.hours) if args.hours else None)

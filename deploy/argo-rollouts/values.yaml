@@ -1,5 +1,6 @@
 # Argo Rollouts for Sentinel's own releases (P6-T4), sized for one Spot node: one controller, no dashboard, no
-# notifications.
+# notifications. It lives in Sentinel's namespace and has rights there only (a Role, no ClusterRole).
+clusterInstall: false
 controller:
   replicas: 1
   resources:

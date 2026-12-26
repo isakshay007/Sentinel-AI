@@ -49,6 +49,23 @@ def release(incident_id: str) -> list[str]:
         db.close()
 
 
+def release_done() -> list[str]:
+    """Drop the locks of incidents that are over: their process died between closing them and letting go."""
+    from backend.incident_service import DONE_STATES
+
+    db = SessionLocal()
+    try:
+        done = db.query(Incident.id).filter(Incident.status.in_(DONE_STATES))
+        rows = db.query(ServiceLock).filter(ServiceLock.incident_id.in_(done)).all()
+        freed = [r.service for r in rows]
+        for r in rows:
+            db.delete(r)
+        db.commit()
+        return freed
+    finally:
+        db.close()
+
+
 def holder(service: str) -> str | None:
     db = SessionLocal()
     try:

@@ -10,6 +10,8 @@ from urllib.parse import urlencode
 import pytest
 
 from backend import slack
+from backend.database import SessionLocal
+from backend.models import Approval
 from tests.backend.test_approval_api import FakeCommander, approval, incident
 
 SECRET = "test-signing-secret"
@@ -62,16 +64,19 @@ def test_an_approve_click_resumes_the_incident(client, graph) -> None:
     a = approval(iid)
     r = post(client, click("approve", a.id))
     assert r.status_code == 200 and r.json()["text"].startswith("Approved by akshay")
-    assert graph.resumed == [
-        (iid, {"approved": True, "by": "slack:akshay", "reason": "approved in Slack", "approval_id": a.id})
-    ]
+    assert graph.nudged == 1
+    with SessionLocal() as s:
+        row = s.get(Approval, a.id)
+        assert row and (row.status, row.decided_by, row.reason) == ("approved", "slack:akshay", "approved in Slack")
 
 
 def test_a_reject_click_rejects(client, graph) -> None:
     iid = incident()
     a = approval(iid)
     assert post(client, click("reject", a.id)).status_code == 200
-    assert graph.resumed[0][1]["approved"] is False
+    assert graph.nudged == 1
+    with SessionLocal() as s:
+        assert (row := s.get(Approval, a.id)) and row.status == "rejected"
 
 
 def test_a_second_click_is_told_it_was_already_decided(client, graph) -> None:
@@ -79,7 +84,7 @@ def test_a_second_click_is_told_it_was_already_decided(client, graph) -> None:
     post(client, click("approve", a.id))
     r = post(client, click("reject", a.id, user="someone"))
     assert r.status_code == 200 and r.json()["text"].startswith("Already decided")
-    assert len(graph.resumed) == 1
+    assert graph.nudged == 1
 
 
 @pytest.mark.parametrize(
@@ -91,7 +96,7 @@ def test_unsigned_forged_or_old_requests_are_refused(client, graph, secret: str,
     a = approval(incident())
     r = post(client, click("approve", a.id), secret=secret, ts=int(time.time()) - age)
     assert r.status_code == 401
-    assert graph.resumed == []
+    assert graph.nudged == 0
 
 
 def test_without_a_signing_secret_slack_is_off(client, graph, monkeypatch: pytest.MonkeyPatch) -> None:

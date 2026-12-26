@@ -12,7 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from agents.commander import Commander, install
-from agents.leases import WATCHER
+from agents.leases import WATCHER, Away
 from backend import slo, tracing
 from backend.approval import router as approval_router
 from backend.background import spawn
@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 APPROVAL_SWEEP_SECONDS = 30
 ANSWER_SECONDS = 2  # how long an answer given to the other instance may lie
+TAKE_OVER_AFTER = 3  # checks in a row without a leader
 LEASE_CHECK_SECONDS = 5  # how soon a standby notices that nobody leads
 
 
@@ -82,10 +83,21 @@ async def _lead_forever(commander: Commander, watch: bool, shadow: bool) -> None
     if leases is None:
         raise RuntimeError("leading needs leases: open the Commander with Commander.open")
     leading: bool | None = None
+    free = 0  # checks in a row that found nobody leading
     tasks: list[asyncio.Task[None]] = []
     try:
         while True:
-            now = await leases.take(WATCHER)
+            try:
+                now = await leases.take(WATCHER)
+            except Away as exc:
+                log.warning("No database, so nobody leads from here: %s", exc)
+                now = False
+            if now and leading is False and (free := free + 1) < TAKE_OVER_AFTER:
+                # The leader may only have lost its connection: let it come back before a standby steps in
+                await leases.drop(WATCHER)
+                now = False
+            elif not now:
+                free = 0
             if now is not leading:
                 for t in tasks:
                     await _stop(t)

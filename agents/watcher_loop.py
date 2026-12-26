@@ -47,6 +47,7 @@ _missing_streak: dict[str, int] = {svc: 0 for svc in SERVICES}
 _first_bad: dict[str, datetime] = {}  # the first bad minute of the current streak
 _starting: set[str] = set()  # services whose signal is being handed to the Commander
 _last_check: str | None = None
+_process_began = time.monotonic()
 
 
 # =============================================================================
@@ -276,7 +277,6 @@ async def poll(commander: Commander, in_grace: bool = False, standby: bool = Fal
 
 async def watcher_loop(commander: Commander, standby: bool = False) -> None:
     """Poll forever."""
-    started = time.monotonic()
     logger.info(
         "WatcherLoop starting%s with POLL_INTERVAL=%ss, services=%s, startup_grace=%ss",
         " on standby" if standby else "",
@@ -286,5 +286,5 @@ async def watcher_loop(commander: Commander, standby: bool = False) -> None:
     )
     await asyncio.sleep(INITIAL_DELAY)
     while True:
-        await poll(commander, (time.monotonic() - started) < STARTUP_GRACE_SECONDS, standby)
+        await poll(commander, (time.monotonic() - _process_began) < STARTUP_GRACE_SECONDS, standby)
         await asyncio.sleep(POLL_INTERVAL)

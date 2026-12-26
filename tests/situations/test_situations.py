@@ -212,7 +212,8 @@ async def test_6_low_confidence_hands_over_ranked_hypotheses_without_acting(
     assert inc.status == "escalated"
     assert inc.metadata_["escalation"].startswith("low confidence; ranked hypotheses: cart returns errors (45%)")
     assert tools.writes() == []
-    assert await commander.waiting_on(iid) == {"type": "escalation", "reason": inc.metadata_["escalation"], "plans": 0}
+    waiting = {"type": "escalation", "id": "escalation 1", "reason": inc.metadata_["escalation"], "plans": 0}
+    assert await commander.waiting_on(iid) == waiting
 
 
 # 7 ─ the fix did not work ─────────────────────────────────────────────────────────────────────────────────
@@ -438,10 +439,12 @@ async def test_10_unanswered_approvals_time_out(open_commander: Any) -> None:
 
         clock.t += timedelta(minutes=16)
         assert len(await c.expire_approvals()) == 1
+        await c.idle()
         assert incident(iid).status == "awaiting_approval"  # the next plan's approval
 
         clock.t += timedelta(minutes=16)
         await c.expire_approvals()
+        await c.idle()
 
     inc = incident(iid)
     assert inc.status == "escalated"

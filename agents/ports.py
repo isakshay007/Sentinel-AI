@@ -267,7 +267,7 @@ def _save_slack_thread(incident_id: str, ts: str) -> None:
     from backend.models import Incident
 
     with SessionLocal() as db:
-        inc = db.get(Incident, incident_id)
+        inc = db.get(Incident, incident_id, with_for_update=True)
         if inc is not None:
             inc.metadata_ = {**(inc.metadata_ or {}), "slack_thread": ts}
             db.commit()

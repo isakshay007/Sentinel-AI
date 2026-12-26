@@ -228,8 +228,7 @@ async def decide(action_id: str, approved: bool, decided_by: str, reason: str | 
         logger.warning("Could not emit the approval event for %s", action_id, exc_info=True)
     logger.info("[APPROVAL] %s %s by %s", action_id[:12], status, decided_by)
     if req.incident_id:
-        answer = {"approved": approved, "by": decided_by, "reason": reason, "approval_id": action_id}
-        await commander.answer(req.incident_id, answer)
+        commander.nudge()  # the row says it all: the process that acts reads the answer there
     return get_by_id(action_id) or req
 
 
@@ -285,8 +284,9 @@ async def decide_escalation(request: Request, incident_id: str, decision: HumanD
     from backend.incident_service import emit_incident_event
 
     answer = {"action": decision.action, "plan": decision.plan, "by": decision.decided_by, "note": decision.note}
+    if not await commander.answer(incident_id, answer):
+        raise HTTPException(status_code=409, detail="Somebody else has just decided about this incident")
     emit_incident_event(incident_id, "human_decision", answer)
-    await commander.answer(incident_id, answer)
     return {"status": "accepted", "incident_id": incident_id, **answer}
 
 

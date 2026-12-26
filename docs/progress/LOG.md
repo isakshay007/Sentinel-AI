@@ -7,7 +7,9 @@ Newest first. One entry per task or session.
   with a release check by its own service levels; answers of people are stored before they are used.
 - Verified: two-instance tests on Postgres; on kind a good release took over in 171 s, and a release that could not read
   telemetry, though ready by its probe, was taken away after 172 s.
-- Next: a release that crashes on start, then GKE with a real bad release (P6-T5).
+- Reviewed: a second reader reproduced 13 ways to lose an answer or leave an incident stuck (a dropped connection, an
+  approval before its question, a cancelled sweep, one failed step). All fixed at the root, each with a test.
+- Next: GKE with a real bad release (P6-T5).
 
 ## 2026-12-26 — P6-T2 (in progress): Sentinel's own SLOs
 - Done: `backend/slo.py`, SLOs S6 to S8 and four alerts in Terraform, among them one for a Watcher that stopped looking.

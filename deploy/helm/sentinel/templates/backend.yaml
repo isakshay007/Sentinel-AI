@@ -33,6 +33,7 @@ spec:
         {{- include "sentinel.labels" (list . "backend") | nindent 8 }}
         sentinel/release: {{ include "sentinel.release" . | quote }}
     spec:
+      terminationGracePeriodSeconds: 210  # an action on the cluster is seen through: at most 180 s (agents/ports.py)
       serviceAccountName: sentinel
       automountServiceAccountToken: true  # the Kubernetes tools act as this ServiceAccount
       securityContext:

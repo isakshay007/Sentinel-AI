@@ -460,9 +460,9 @@ async def run_sentinel(tape: Tape, use_model: bool, run: int, system: str, memor
     class Timed(Commander):
         """Notes the virtual time each incident begins; the database holds the wall clock's."""
 
-        async def _run(self, incident_id: str, value: Any) -> None:
+        async def _run(self, incident_id: str, value: Any, *args: Any, **kwargs: Any) -> bool:
             opened.setdefault(incident_id, (clock.now() - tape.inject).total_seconds())
-            await super()._run(incident_id, value)
+            return await super()._run(incident_id, value, *args, **kwargs)
 
     commander = Timed(InMemorySaver(), ports)
     while clock.t - tape.offset < tape.limit:

@@ -19,6 +19,7 @@ waiting half may be re-entered.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -33,10 +34,11 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
+from sqlalchemy import and_, or_
 from sqlalchemy.dialects.postgresql import insert
 
 from agents import diagnostician, executor, locks, policy, scribe, strategist, triage, verifier
-from agents.leases import WATCHER, Leases
+from agents.leases import WATCHER, Away, Leases
 from agents.ports import Ports, production
 from agents.schemas import Diagnosis, Plan, PolicyDecision, Signal, TriageResult
 from backend import llm, slo, tracing
@@ -49,6 +51,9 @@ logger = logging.getLogger(__name__)
 
 # Limits (fixes per incident, confidence, approval timeout, reopen window, rate limits, freezes) come from
 # policy/policy.toml through ``Commander.policy``.
+
+ORPHAN_AFTER = timedelta(seconds=60)  # an incident without a checkpoint for this long was left by a dead process
+RETRY_AFTER_S = (30.0, 60.0, 120.0)  # after a step broke; then a person is asked
 
 Node = Literal[
     "observe",
@@ -94,7 +99,17 @@ class IncidentState(TypedDict, total=False):
     verification: dict[str, Any]
     root_signal: dict[str, Any]  # the signal at the root service: what the Verifier compares against
     escalation: str
+    escalations: int  # how often a person was asked: which question an answer belongs to
     outcome: str
+
+
+class Stopping(Exception):
+    """This process must not go on with the incident: it is shutting down, or another process has it."""
+
+
+def _question(waiting: dict[str, Any] | None) -> str | None:
+    """What tells one question to a person from the next."""
+    return str(waiting.get("approval_id") or waiting.get("id") or "") or None if waiting else None
 
 
 def _config(incident_id: str) -> RunnableConfig:
@@ -127,7 +142,7 @@ def _update_incident(incident_id: str, **fields: Any) -> None:
     """Set columns (``severity``, ``root_cause``, ``title``) and merge the rest into ``metadata``."""
     db = SessionLocal()
     try:
-        inc = db.get(Incident, incident_id)
+        inc = db.get(Incident, incident_id, with_for_update=True)  # others write the same JSON column
         if inc is None:
             return
         for col in ("severity", "root_cause", "title"):
@@ -185,34 +200,63 @@ def _request_approval(approval_id: str, incident_id: str, plan: Plan, now: datet
     )
 
 
-def _overdue_approvals(now: datetime, timeout: timedelta) -> list[tuple[str, str]]:
+def _expire_overdue(now: datetime, timeout: timedelta) -> list[str]:
+    """Mark overdue approvals as expired, unless a person was quicker; their ids. The incidents learn it from there."""
     db = SessionLocal()
     try:
-        rows = db.query(Approval).filter(Approval.status == "pending").all()
         out = []
-        for r in rows:
+        for r in db.query(Approval).filter(Approval.status == "pending").with_for_update(skip_locked=True).all():
             requested = r.requested_at.replace(tzinfo=UTC) if r.requested_at.tzinfo is None else r.requested_at
             if now - requested >= timeout and r.incident_id:
                 r.status, r.decided_at, r.decided_by, r.reason = "expired", now, "system", "approval timed out"
-                out.append((r.id, r.incident_id))
+                out.append(r.id)
         db.commit()
         return out
     finally:
         db.close()
 
 
-def _active_incidents() -> list[str]:
+def _unfinished() -> list[str]:
+    """Incidents that may have a step left: the active ones, and those just resolved, whose postmortem comes after."""
     db = SessionLocal()
     try:
-        return [i.id for i in db.query(Incident).filter(Incident.status.in_(ACTIVE_STATES)).all()]
+        lately = (datetime.now(UTC) - timedelta(hours=1)).replace(tzinfo=None)
+        rows = db.query(Incident).filter(
+            or_(
+                Incident.status.in_(ACTIVE_STATES),
+                and_(Incident.status == "resolved", Incident.resolved_at >= lately),
+            )
+        )
+        return [i.id for i in rows]
     finally:
         db.close()
+
+
+def _first_input(incident_id: str) -> dict[str, Any] | None:
+    """What ``start`` gave the graph, for an incident whose process died before the first checkpoint. None while it may
+    still be on its way there."""
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        given = (inc.metadata_ or {}).get("signal") if inc else None
+        if inc is None or not given or inc.status != "detected":
+            return None
+        opened = inc.detected_at.replace(tzinfo=UTC) if inc.detected_at.tzinfo is None else inc.detected_at
+        if datetime.now(UTC) - opened < ORPHAN_AFTER:
+            return None
+        return _input(incident_id, given, opened.timestamp())
+    finally:
+        db.close()
+
+
+def _input(incident_id: str, signal: dict[str, Any], began: float) -> dict[str, Any]:
+    return {"incident_id": incident_id, "signal": signal, "run": 0, "attempts": 0, "began": began}
 
 
 def _add_usage(incident_id: str, usage: dict[str, Any]) -> None:
     db = SessionLocal()
     try:
-        inc = db.get(Incident, incident_id)
+        inc = db.get(Incident, incident_id, with_for_update=True)
         if inc is None:
             return
         old = (inc.metadata_ or {}).get("llm") or {}
@@ -240,25 +284,63 @@ def _add_usage(incident_id: str, usage: dict[str, Any]) -> None:
         db.close()
 
 
-def _answers() -> list[tuple[str, dict[str, Any]]]:
+def _answered() -> list[str]:
+    """Incidents a person has answered: an approval that is no longer pending, or a decision after an escalation."""
     db = SessionLocal()
     try:
-        rows = db.query(Incident).filter(
-            Incident.status.in_(ACTIVE_STATES), Incident.metadata_["answer"].as_string().isnot(None)
+        decided = db.query(Approval.incident_id).filter(Approval.status != "pending")
+        rows = db.query(Incident.id).filter(
+            or_(
+                and_(Incident.status == "awaiting_approval", Incident.id.in_(decided)),
+                and_(Incident.status.in_(ACTIVE_STATES), Incident.metadata_["answer"].as_string().isnot(None)),
+            )
         )
-        return [
-            (i.id, dict((i.metadata_ or {}).get("answer") or {})) for i in rows if (i.metadata_ or {}).get("answer")
-        ]
+        return [r[0] for r in rows]
     finally:
         db.close()
 
 
-def _forget_answer(incident_id: str, value: dict[str, Any]) -> None:
-    """Drop the answer, unless the next question has been answered meanwhile."""
+def _answer_to(incident_id: str, waiting: dict[str, Any]) -> dict[str, Any] | None:
+    """The answer to the question the incident waits with, if there is one. The approval's own row is the truth."""
     db = SessionLocal()
     try:
+        if waiting.get("type") == "approval":
+            row = db.get(Approval, waiting.get("approval_id"))
+            if row is None or row.status == "pending":
+                return None
+            return {
+                "approved": row.status == "approved",
+                "timeout": row.status == "expired",
+                "by": row.decided_by,
+                "reason": row.reason,
+                "approval_id": row.id,
+            }
         inc = db.get(Incident, incident_id)
-        if inc is not None and (inc.metadata_ or {}).get("answer") == value:
+        given = (inc.metadata_ or {}).get("answer") if inc else None
+        return dict(given) if given and waiting.get("id") and given.get("to") == waiting["id"] else None
+    finally:
+        db.close()
+
+
+def _store_answer(incident_id: str, value: dict[str, Any]) -> bool:
+    """False when somebody else has answered the same question and that answer is not used yet."""
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id, with_for_update=True)
+        if inc is None or ((inc.metadata_ or {}).get("answer") or {}).get("to") == value["to"]:
+            return False
+        inc.metadata_ = {**(inc.metadata_ or {}), "answer": value}
+        db.commit()
+        return True
+    finally:
+        db.close()
+
+
+def _forget_answer(incident_id: str, question: str) -> None:
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id, with_for_update=True)
+        if inc is not None and ((inc.metadata_ or {}).get("answer") or {}).get("to") == question:
             inc.metadata_ = {k: v for k, v in (inc.metadata_ or {}).items() if k != "answer"}
             db.commit()
     finally:
@@ -291,13 +373,21 @@ AGENT_OF: dict[str, str] = {  # the rest are the Commander's own steps
 }
 
 
-def _traced(name: Node, fn: Callable[[IncidentState], Awaitable[Any]]) -> Any:
-    """The step as a span of the incident's trace, with where it leads."""
+def _traced(
+    name: Node,
+    fn: Callable[[IncidentState], Awaitable[Any]],
+    still_mine: Callable[[str], Awaitable[None]],
+    given_up: Callable[[str, str], str | None],
+) -> Any:
+    """The step as a span of the incident's trace, with where it leads. Not begun when the incident is another process's by
+    now, and handed to a person when it has broken too often."""
 
     @functools.wraps(fn)
     async def run(s: IncidentState) -> Any:
+        await still_mine(s["incident_id"])
         with tracing.step(s["incident_id"], int(s.get("run") or 0), name, AGENT_OF.get(name, "commander")) as span:
-            out = await fn(s)
+            why = given_up(s["incident_id"], name)
+            out = await fn(s) if why is None else Command(update={"escalation": why}, goto="escalate")
             if isinstance(out, Command) and isinstance(out.goto, str):
                 span.set_attribute("sentinel.next", out.goto)
             return out
@@ -315,7 +405,10 @@ class Commander:
         self.ports = ports or production()
         self.leases = leases  # None: the only process on this database
         self._answering: set[str] = set()
-        self._broken: set[str] = set()  # stopped on an error here: not tried again by this process on its own
+        self._failures: dict[str, tuple[int, float]] = {}  # steps that broke in a row, and when to try again
+        self._acting: set[str] = set()  # incidents with an action on the cluster under way
+        self._working: dict[str, asyncio.Task[Any]] = {}  # the task that moves each incident
+        self._closing = False
         self.graph = self._build().compile(checkpointer=checkpointer)
         self._tasks: set[asyncio.Task[Any]] = set()
         self._running: dict[str, asyncio.Lock] = {}
@@ -345,8 +438,7 @@ class Commander:
             try:
                 yield commander
             finally:
-                await commander.idle()
-                await leases.close()
+                await commander.close()
 
     # --- public API ---------------------------------------------------------------------------------------
 
@@ -354,55 +446,60 @@ class Commander:
         """Open an incident for the signal and run it until it ends or waits."""
         incident_id = await _db(_create_incident, signal)
         logger.info("[COMMANDER] incident %s opened for %s (%s)", incident_id[:8], signal.service, signal.source)
-        await self._run(
-            incident_id,
-            {
-                "incident_id": incident_id,
-                "signal": signal.model_dump(mode="json"),
-                "run": 0,
-                "attempts": 0,
-                "began": time.time(),
-            },
-        )
+        await self._run(incident_id, _input(incident_id, signal.model_dump(mode="json"), time.time()))
         return incident_id
 
-    async def resume(self, incident_id: str, value: Any) -> bool:
-        """Answer the incident's pending pause (approval, lock, human). False if it is not waiting."""
-        if await self.waiting_on(incident_id) is None:
-            logger.warning("[COMMANDER] incident %s is not waiting; resume ignored", incident_id[:8])
-            return False
-        await self._run(incident_id, Command(resume=value))
-        return True
+    async def resume(self, incident_id: str, value: Any, question: str | None = None) -> bool:
+        """Answer the incident's pending pause (approval, lock, human). False if it is not waiting, not with this
+        ``question``, or is another process's."""
+        return await self._run(incident_id, Command(resume=value), waits=True, question=question)
 
     @property
     def acts(self) -> bool:
-        """Whether this process may move incidents forward: the only one, or the one with the Watcher's lease. A release
-        that has not proved itself yet never touches the cluster."""
+        """Whether this process may take up incidents: the only one, or the one with the Watcher's lease. A release that
+        has not proved itself yet never touches the cluster."""
         return self.leases is None or WATCHER in self.leases.held
 
-    async def answer(self, incident_id: str, value: dict[str, Any]) -> None:
-        """A person's answer to a waiting incident. It is stored first, so it survives a crash, and it reaches the acting
-        process wherever it was given."""
-        await _db(_update_incident, incident_id, answer=value)
+    def nudge(self) -> None:
+        """A person has answered. If another process acts, it will see for itself within seconds."""
         if self.acts:
             self.spawn(self.take_answers())
 
+    async def answer(self, incident_id: str, value: dict[str, Any]) -> bool:
+        """A person's decision about an escalated incident. Stored first, so that it survives a crash and reaches the
+        process that acts. False if the incident asks nothing, or the question has its answer already."""
+        waiting = await self.waiting_on(incident_id)
+        if not waiting or waiting.get("type") != "escalation":
+            return False
+        if not await _db(_store_answer, incident_id, {**value, "to": waiting["id"]}):
+            return False
+        self.nudge()
+        return True
+
     async def take_answers(self) -> list[str]:
-        """Go on with every incident whose answer has come."""
-        taken = []
-        for incident_id, value in await _db(_answers):
-            if incident_id in self._answering:
+        """Go on with every incident whose answer has come, each in a task of its own. Nothing has to be handed over: the
+        answers are in the database, for as long as the incident waits with that question."""
+        taken: list[str] = []
+        if self._closing:
+            return taken
+        for incident_id in await _db(_answered):
+            if incident_id in self._answering or not self._may_try(incident_id):
                 continue
-            self._answering.add(incident_id)
-            try:
-                waiting = await self.waiting_on(incident_id)
-                if waiting and value.get("approval_id") == waiting.get("approval_id"):
-                    taken.append(incident_id)
-                    await self.resume(incident_id, value)
-                await _db(_forget_answer, incident_id, value)  # used, or for a question no longer asked
-            finally:
-                self._answering.discard(incident_id)
+            waiting = await self.waiting_on(incident_id)
+            value = await _db(_answer_to, incident_id, waiting) if waiting else None  # not asked yet: next time
+            if value is not None and incident_id not in self._answering:
+                self._answering.add(incident_id)
+                taken.append(incident_id)
+                self.spawn(self._use_answer(incident_id, value, _question(waiting)))
         return taken
+
+    async def _use_answer(self, incident_id: str, value: dict[str, Any], question: str | None) -> None:
+        try:
+            await self.resume(incident_id, value, question)
+            if question and _question(await self.waiting_on(incident_id)) != question:
+                await _db(_forget_answer, incident_id, question)
+        finally:
+            self._answering.discard(incident_id)
 
     async def reopen(self, incident_id: str, signal: Signal) -> None:
         """The symptom came back within the reopen window after resolution: triage again, the last fix marked ineffective
@@ -462,28 +559,62 @@ class Commander:
         return dict((await self.graph.aget_state(_config(incident_id))).values)
 
     async def recover(self) -> list[str]:
-        """Continue every incident a crash left between two nodes: not those waiting for an answer, and not those that
-        this process or another one is working on."""
-        resumed = []
-        for incident_id in await _db(_active_incidents):
-            working = self._running.get(incident_id)
-            if incident_id in self._broken or (working and working.locked()):
+        """Go on with every incident a process left between two steps: it died, was stopped, or a step broke. Not with
+        those that wait for an answer, and not with those that this or another process is working on."""
+        taken: list[str] = []
+        if self._closing:
+            return taken
+        await _db(locks.release_done)
+        for incident_id in await _db(_unfinished):
+            working = self._running.setdefault(incident_id, asyncio.Lock())
+            if working.locked() or not self._may_try(incident_id):
                 continue
-            snap = await self.graph.aget_state(_config(incident_id))
-            if snap.next and not snap.interrupts and await self._free(incident_id):
-                logger.info("[COMMANDER] recovering incident %s at %s", incident_id[:8], snap.next)
-                resumed.append(incident_id)
-                self.spawn(self._run(incident_id, None))
-        return resumed
+            async with working:
+                if not await self._free(incident_id):
+                    continue
+                left = await self._left(incident_id)
+            if left is not None:
+                logger.info("[COMMANDER] taking up incident %s", incident_id[:8])
+                taken.append(incident_id)
+                self.spawn(self._run(incident_id, None, left_behind=True))
+        await self._wake()
+        return taken
+
+    async def _left(self, incident_id: str) -> dict[str, Any] | None:
+        """What to give the graph so that it goes on; None when nothing is left to do."""
+        snap = await self.graph.aget_state(_config(incident_id))
+        if snap.created_at is None:
+            first: dict[str, Any] | None = await _db(_first_input, incident_id)
+            return first
+        if not snap.next or snap.interrupts:
+            return None
+        return {}
+
+    def _given_up(self, incident_id: str, step: str) -> str | None:
+        """Why a person has to take over: the step broke too often. Closing an incident is tried for ever."""
+        tries = self._failures.get(incident_id, (0, 0.0))[0]
+        if tries < len(RETRY_AFTER_S) or step in (
+            "escalate",
+            "await_human",
+            "resolve",
+            "postmortem",
+            "dismiss",
+            "group",
+        ):
+            return None
+        return f"Sentinel failed {tries} times in a row at the step {step!r}; see its log"
+
+    def _may_try(self, incident_id: str) -> bool:
+        return time.monotonic() >= self._failures.get(incident_id, (0, 0.0))[1]
 
     async def expire_approvals(self, after: timedelta | None = None) -> list[str]:
         """Answer every approval older than ``after`` (default: the policy's timeout) as timed out (situation 10)."""
-        after = after or timedelta(minutes=self.policy.approval_timeout_minutes)
-        overdue = await _db(_overdue_approvals, self.ports.clock.now(), after)
-        for approval_id, incident_id in overdue:
+        after = timedelta(minutes=self.policy.approval_timeout_minutes) if after is None else after
+        expired: list[str] = await _db(_expire_overdue, self.ports.clock.now(), after)
+        for approval_id in expired:
             logger.info("[COMMANDER] approval %s timed out", approval_id[:8])
-            await self.resume(incident_id, {"approved": False, "timeout": True, "by": "system"})
-        return [a for a, _ in overdue]
+        await self.take_answers()
+        return expired
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
         task = asyncio.create_task(coro)
@@ -496,29 +627,84 @@ class Commander:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
+    async def close(self) -> None:
+        """Stop between two steps. An action on the cluster is seen through; whatever sleeps, waits for a model or reads
+        is dropped, and done again by the process that takes over (``recover``)."""
+        self._closing = True
+        for incident_id, task in list(self._working.items()):
+            if incident_id not in self._acting:
+                task.cancel()
+        await self.idle()
+        if self.leases:
+            await self.leases.close()
+
     # --- running -----------------------------------------------------------------------------------------
 
-    async def _run(self, incident_id: str, value: Any) -> None:
+    async def _run(
+        self,
+        incident_id: str,
+        value: Any,
+        waits: bool = False,
+        question: str | None = None,
+        left_behind: bool = False,
+    ) -> bool:
+        """Move the incident until it ends or waits. False if this process did not: another one has it, or it was not in
+        the state the caller saw (``waits``: with ``question``; ``left_behind``: between two steps)."""
         lock = self._running.setdefault(incident_id, asyncio.Lock())
         async with lock:
-            if self.leases and not await self.leases.take(f"incident:{incident_id}"):
-                logger.info("[COMMANDER] incident %s is another instance's", incident_id[:8])
-                return
+            if self._closing:
+                return False
             try:
+                if self.leases and not await self.leases.take(f"incident:{incident_id}"):
+                    logger.info("[COMMANDER] incident %s is another process's", incident_id[:8])
+                    return False
+            except Away as exc:
+                logger.warning("[COMMANDER] incident %s waits, no database: %s", incident_id[:8], exc)
+                return False
+            task = asyncio.current_task()
+            if task is not None:
+                self._working[incident_id] = task
+            try:
+                if waits:
+                    waiting = await self.waiting_on(incident_id)
+                    if waiting is None or (question and _question(waiting) != question):
+                        logger.warning("[COMMANDER] incident %s is not waiting for this", incident_id[:8])
+                        return False
+                if left_behind:
+                    left = await self._left(incident_id)
+                    if left is None:
+                        return False
+                    value = left or None
                 await self._advance(incident_id, value)
             finally:
+                self._working.pop(incident_id, None)
                 if self.leases:
                     await self.leases.drop(f"incident:{incident_id}")
         await self._wake()
+        return True
 
     async def _free(self, incident_id: str) -> bool:
-        """Whether no process works on the incident."""
+        """Whether no process works on the incident. Only with the incident's own lock (``_running``) in hand."""
         if self.leases is None:
             return True
-        taken = await self.leases.take(f"incident:{incident_id}")
-        if taken:
-            await self.leases.drop(f"incident:{incident_id}")
-        return taken
+        name = f"incident:{incident_id}"
+        try:
+            free = await self.leases.take(name)
+        except Away:
+            return False
+        if free:
+            await self.leases.drop(name)
+        return free
+
+    async def _still_mine(self, incident_id: str) -> None:
+        """Before every step and every action. Raises ``Stopping`` when this process has no business going on."""
+        if self._closing:
+            raise Stopping("shutting down")
+        try:
+            if self.leases and not await self.leases.take(f"incident:{incident_id}"):
+                raise Stopping("another process has the incident")
+        except Away as exc:
+            raise Stopping(f"no database: {exc}") from exc
 
     async def _advance(self, incident_id: str, value: Any) -> None:
         before, day = await _db(_spent, incident_id)
@@ -526,13 +712,22 @@ class Commander:
         with llm.track(before) as usage:
             try:
                 await self.graph.ainvoke(value, _config(incident_id))
+                self._failures.pop(incident_id, None)
+            except Stopping as exc:
+                logger.info("[COMMANDER] incident %s left between two steps: %s", incident_id[:8], exc)
             except Exception as exc:
-                # The checkpoint keeps the last node; recover() or the next resume continues from there.
-                self._broken.add(incident_id)
-                logger.exception("[COMMANDER] incident %s stopped on an error", incident_id[:8])
-                await _db(emit_incident_event, incident_id, "commander_error", {"error": str(exc)[:500]})
+                # The checkpoint keeps the last step; recover() goes on from there after a while.
+                tries = self._failures.get(incident_id, (0, 0.0))[0] + 1
+                wait = RETRY_AFTER_S[min(tries, len(RETRY_AFTER_S)) - 1]
+                self._failures[incident_id] = (tries, time.monotonic() + wait)
+                logger.exception("[COMMANDER] incident %s stopped on an error (%d in a row)", incident_id[:8], tries)
+                with contextlib.suppress(Exception):  # the database may be what broke
+                    await _db(emit_incident_event, incident_id, "commander_error", {"error": str(exc)[:500]})
         if usage.calls:
-            await _db(_add_usage, incident_id, usage.as_dict())
+            try:
+                await _db(_add_usage, incident_id, usage.as_dict())
+            except Exception:  # what it cost is not worth the incident
+                logger.exception("[COMMANDER] the model's cost of incident %s is not stored", incident_id[:8])
         if tracing.enabled():
             try:
                 await self._end_trace(incident_id)
@@ -559,6 +754,8 @@ class Commander:
 
     async def _wake(self) -> None:
         """Resume the oldest incident queued on each service whose lock is free."""
+        if self._closing:
+            return
         seen: set[str] = set()
         for incident_id, service in await _db(locks.waiters):
             if service in seen or incident_id in self._waking:
@@ -585,7 +782,7 @@ class Commander:
 
         def add(name: Node, fn: Any, *destinations: Node) -> None:
             # Nodes return a Command or a state update
-            g.add_node(name, _traced(name, fn), destinations=destinations or None)
+            g.add_node(name, _traced(name, fn, self._still_mine, self._given_up), destinations=destinations or None)
 
         add("observe", self._observe, "triage")
         add("triage", self._triage, "investigate", "dismiss", "escalate", "group")
@@ -841,11 +1038,16 @@ class Commander:
             await _db(_decision, iid, "executor", {"preflight": problem}, 0.0)
             return Command(update={"attempts": attempts, "escalation": problem}, goto="escalate")
         results = []
-        for key, action in keyed:
-            r = await executor.run(action, key, iid, self.ports)
-            results.append(r.model_dump(mode="json"))
-            if not r.ok:
-                break
+        self._acting.add(iid)
+        try:
+            for key, action in keyed:
+                await self._still_mine(iid)
+                r = await executor.run(action, key, iid, self.ports)
+                results.append(r.model_dump(mode="json"))
+                if not r.ok:
+                    break
+        finally:
+            self._acting.discard(iid)
         await _db(_decision, iid, "executor", results, 1.0 if all(r["ok"] for r in results) else 0.0)
         update = {"attempts": attempts, "results": results, "human_plan": False}
         bad = next((r for r in results if not r["ok"]), None)
@@ -870,7 +1072,12 @@ class Commander:
         update["tried"] = [*(s.get("tried") or []), plan.model_dump(mode="json")]
         if plan.rollback:  # the fix did not help: put back what it changed before trying anything else
             key = f"{iid}/{s.get('run', 0)}/{s.get('attempts', 0)}/{idx}/undo"
-            undo = await executor.run(plan.rollback, key, iid, self.ports)
+            self._acting.add(iid)
+            try:
+                await self._still_mine(iid)
+                undo = await executor.run(plan.rollback, key, iid, self.ports)
+            finally:
+                self._acting.discard(iid)
             await _db(emit_incident_event, iid, "undo", undo.model_dump(mode="json"))
             if not undo.ok:
                 err = str(undo.output.get("error") or undo.output)[:200]
@@ -912,10 +1119,17 @@ class Commander:
         await _db(locks.release, iid)
         await _db(_update_incident, iid, escalation=reason)
         await scribe.announce(self.ports, iid, "escalation", f"Escalated: {reason}", plans=s.get("plans") or [])
-        return Command(goto="await_human")
+        return Command(update={"escalations": int(s.get("escalations") or 0) + 1}, goto="await_human")
 
     async def _await_human(self, s: IncidentState) -> Command[Node]:
-        answer = interrupt({"type": "escalation", "reason": s.get("escalation"), "plans": len(s.get("plans") or [])})
+        answer = interrupt(
+            {
+                "type": "escalation",
+                "id": f"escalation {s.get('escalations') or 0}",
+                "reason": s.get("escalation"),
+                "plans": len(s.get("plans") or []),
+            }
+        )
         answer = answer if isinstance(answer, dict) else {}
         action = answer.get("action")
         if action == "plan" and isinstance(answer.get("plan"), int) and 0 <= answer["plan"] < len(s.get("plans") or []):

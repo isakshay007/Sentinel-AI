@@ -72,7 +72,7 @@ locals {
       good   = "ok"
     }
   }
-  sentinel_slo_enabled = local.slo_enabled && var.sentinel_slos
+  sentinel_slo_enabled = var.cluster && var.sentinel_slos
 
   # Multi-window burn-rate alerts from the SRE workbook: a long window that proves the budget is burning
   # and a short one that proves it still is.
@@ -220,7 +220,7 @@ resource "google_monitoring_alert_policy" "sentinel_blind" {
 }
 
 resource "google_monitoring_notification_channel" "email" {
-  count        = local.slo_enabled && var.alert_email != "" ? 1 : 0
+  count        = (local.slo_enabled || local.sentinel_slo_enabled) && var.alert_email != "" ? 1 : 0
   display_name = "SLO alerts"
   type         = "email"
   labels       = { email_address = var.alert_email }

@@ -50,7 +50,7 @@ variable "slos" {
 }
 
 variable "sentinel_slos" {
-  description = "Whether Sentinel's own SLOs exist too (needs slos = true and Sentinel running; up.sh sets it)."
+  description = "Whether Sentinel's own SLOs and alerts exist (needs Sentinel running; up.sh and live_subset.sh set it). Without slos = true the shop's stay off: an evaluation breaks the shop on purpose."
   type        = bool
   default     = false
 }

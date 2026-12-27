@@ -128,13 +128,20 @@ commit on `main`; nothing has to be done in the cluster.
 
 ## 5. Run the scenarios
 
-The backend runs in the cluster; reach its API through a port-forward. Faults are injected with your kube
-context, never Sentinel's ServiceAccount.
+For the evaluation, in a target-only window (step 2 with `TARGET_ONLY=1`): this puts the working tree's Sentinel there and
+runs all six scenarios three times as a Job, about 4.5 hours. The laptop may sleep; after a lost node the Job goes on with what is
+missing. Its identity (`deploy/eval/identity.yaml`) injects the faults, never Sentinel's.
 
 ```bash
-# a port-forward drops now and then during a long run: keep restarting it
+GCP_OWNER=<owner> RUNS=3 infra/env/live_subset.sh
+kubectl --context $CTX -n sentinel-eval logs -f job/live-subset
+```
+
+One scenario by hand, with your own kube context, through a port-forward:
+
+```bash
 ( while true; do kubectl --context $CTX -n sentinel port-forward svc/sentinel-backend 8000:8000; sleep 1; done ) &
-uv run --group eval python -m evaluation.live_eval --context $CTX
+uv run --group eval python -m evaluation.live_eval --context $CTX --scenario memory_leak
 kill %1
 uv run python -m faults recover-all --context $CTX    # if a run was interrupted
 ```

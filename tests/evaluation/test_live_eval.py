@@ -213,3 +213,46 @@ def test_a_live_run_is_written_as_a_replay_would_be(db: None, monkeypatch, tmp_p
     )
     s = score(o, BY_ID[o.scenario])
     assert s["detected"] == 1 and s["recover_s"] == 400
+
+
+def test_a_restarted_job_does_only_the_missing_runs(monkeypatch, tmp_path) -> None:
+    """The node was taken away after two runs: the next pod undoes every fault first, then does the third."""
+    ran: list[str] = []
+    undone: list[str] = []
+    kept = {"memory_leak-1", "cpu_spike-1"}
+
+    class Shelf:
+        def __init__(self, uri: str) -> None:
+            assert uri == "gs://b/live"
+
+        def done(self) -> set[str]:
+            return set(kept)
+
+    def run(scenario: dict, _: object) -> dict:
+        assert undone[:2] == ["recommendation-memory", "frontend-cpu"]
+        ran.append(scenario["name"])
+        return {"scenario": scenario["name"], "injected_at": "2026-12-27T00:00:00"}
+
+    saved: list[tuple[str, int]] = []
+    monkeypatch.setattr(live_eval, "Shelf", Shelf)
+    monkeypatch.setattr(live_eval, "run_scenario", run)
+    monkeypatch.setattr(live_eval, "record_outcome", lambda s, r, n, path, shelf: saved.append((s["name"], n)))
+    monkeypatch.setattr(live_eval, "_recover", lambda fault, kubectl, name: undone.append(fault.id))
+    monkeypatch.setattr(live_eval, "_wait_for_stabilisation", lambda seconds, since: True)
+    monkeypatch.setattr(live_eval, "api_get", lambda path: {"services": []})
+    monkeypatch.setattr(live_eval.journal, "record_now", lambda *a, **k: {"session_id": "s"})
+    monkeypatch.setattr(live_eval, "RESULTS_DIR", tmp_path / "new" / "results")
+    argv = [
+        "live_eval",
+        "--context",
+        "",
+        "--scenario",
+        "memory_leak,cpu_spike",
+        "--runs",
+        "2",
+        "--store",
+        "gs://b/live",
+    ]
+    monkeypatch.setattr("sys.argv", argv)
+    live_eval.main()
+    assert ran == ["memory_leak", "cpu_spike"] and saved == [("memory_leak", 2), ("cpu_spike", 2)]

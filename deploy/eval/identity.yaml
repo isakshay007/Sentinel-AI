@@ -1,0 +1,46 @@
+# Who injects the faults of the evaluation: the recorder (evaluation/recorder.py, P5-T1) and the live subset
+# (evaluation/live_eval.py, P5-T3), each a Job, so a sleeping laptop does not stop them. infra/env/record.sh and
+# live_subset.sh fill in ${PROJECT}. Its own identity: far more rights in the demo's namespace than Sentinel ever gets.
+apiVersion: v1
+kind: Namespace
+metadata: { name: sentinel-eval }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recorder
+  namespace: sentinel-eval
+  annotations:
+    iam.gke.io/gcp-service-account: sentinel-recorder@${PROJECT}.iam.gserviceaccount.com
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: recorder, namespace: otel-demo }
+rules:
+  - { apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "watch", "patch"] }
+  - { apiGroups: ["apps"], resources: ["replicasets"], verbs: ["get", "list", "watch"] }
+  - { apiGroups: [""], resources: ["pods"], verbs: ["get", "list", "watch", "patch"] } # patch: the flagd annotation
+  - { apiGroups: [""], resources: ["pods/log", "events"], verbs: ["get", "list", "watch"] }
+  - { apiGroups: [""], resources: ["configmaps"], resourceNames: ["flagd-config"], verbs: ["get", "patch"] }
+  - { apiGroups: [""], resources: ["services/proxy"], resourceNames: ["flagd:ofrep"], verbs: ["create"] }
+  - apiGroups: ["chaos-mesh.org"]
+    resources: ["podchaos", "networkchaos", "stresschaos"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: recorder, namespace: otel-demo }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: recorder }
+subjects: [{ kind: ServiceAccount, name: recorder, namespace: sentinel-eval }]
+---
+# Node identities, to notice a preemption
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: recorder-nodes }
+rules: [{ apiGroups: [""], resources: ["nodes"], verbs: ["get", "list"] }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: recorder-nodes }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: recorder-nodes }
+subjects: [{ kind: ServiceAccount, name: recorder, namespace: sentinel-eval }]

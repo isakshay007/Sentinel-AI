@@ -20,10 +20,11 @@ or edit ConfigMaps).
 Usage:
   python -m evaluation.live_eval --context <kube context>                         # all scenarios
   python -m evaluation.live_eval --context <kube context> --scenario memory_leak  # one scenario
-  infra/env/live_subset.sh                                                        # this code on GKE, three runs each
+  infra/env/live_subset.sh                                    # this code on GKE, three runs each, as a Job in the cluster
 """
 
 import argparse
+import asyncio
 import contextlib
 import json
 import logging
@@ -50,8 +51,7 @@ logger = logging.getLogger("live_eval")
 
 API_BASE = os.getenv("EVAL_API_BASE", "http://localhost:8000")
 SESSION_ID: str | None = None  # the fault journal's session for this run (labelled minutes, P4-T1)
-RESULTS_DIR = Path(__file__).parent / "results"
-RESULTS_DIR.mkdir(exist_ok=True)
+RESULTS_DIR = Path(os.getenv("EVAL_RESULTS_DIR", Path(__file__).parent / "results"))
 
 # --- Scenarios: the 5 v1 fault types plus a bad deploy (docs/v2/tasks/P2-T5.md) -----------------------
 # `services` are the incident services that count as detecting the fault: a dead cache surfaces as an
@@ -397,7 +397,45 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
     return result
 
 
-def record_outcome(scenario: dict, result: dict, run: int, path: Path) -> None:
+class Shelf:
+    """Finished runs in Cloud Storage, one small file each, so that a Job whose node was taken away goes on with the runs
+    that are missing."""
+
+    def __init__(self, uri: str) -> None:
+        from ml.registry import split_gcs
+
+        self.bucket, self.prefix = split_gcs(uri)
+
+    async def _names(self) -> set[str]:
+        from backend import telemetry
+        from ml.registry import STORAGE
+
+        async with await telemetry._async_client() as client:
+            url = f"{STORAGE}/b/{self.bucket}/o"
+            page = (await telemetry._send(client, "GET", url, params={"prefix": self.prefix})).json()
+        return {o["name"].removeprefix(self.prefix).removesuffix(".jsonl") for o in page.get("items", [])}
+
+    async def _put(self, name: str, line: str) -> None:
+        from backend import telemetry
+
+        async with await telemetry._async_client() as client:
+            await telemetry._send(
+                client,
+                "POST",
+                f"https://storage.googleapis.com/upload/storage/v1/b/{self.bucket}/o",
+                params={"uploadType": "media", "name": f"{self.prefix}{name}.jsonl"},
+                content=line.encode(),
+                headers={"Content-Type": "application/json"},
+            )
+
+    def done(self) -> set[str]:
+        return asyncio.run(self._names())
+
+    def put(self, name: str, line: str) -> None:
+        asyncio.run(self._put(name, line))
+
+
+def record_outcome(scenario: dict, result: dict, run: int, path: Path | None, shelf: Shelf | None = None) -> None:
     """The run as the replays write theirs (evaluation/metrics.py), read from the backend's own database
     (DATABASE_URL). Called once the shop is quiet again, when every incident has come to its end."""
     from evaluation.metrics import Outcome
@@ -413,9 +451,14 @@ def record_outcome(scenario: dict, result: dict, run: int, path: Path) -> None:
     incidents, usage = read_back(opened, resolved)
     fault_s = (recovered - injected).total_seconds()
     outcome = Outcome("sentinel-live", scenario["id"], run, fault_s, fault_s, tuple(incidents), **usage)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
-        f.write(json.dumps(asdict(outcome)) + "\n")
+    line = json.dumps(asdict(outcome)) + "\n"
+    logger.info("OUTCOME %s", line.strip())
+    if shelf:
+        shelf.put(f"{scenario['name']}-{run}", line)
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(line)
 
 
 def _tools_used(incident_id: str) -> list[str]:
@@ -530,9 +573,12 @@ def main():
         type=Path,
         help="also append each run to this file as the replays do; needs DATABASE_URL, the backend's database",
     )
+    parser.add_argument("--store", help="gs://bucket/folder: keep each run there and do only the runs it lacks")
     args = parser.parse_args()
-    if not args.context:
-        parser.error("--context (or SENTINEL_FAULT_CONTEXT) is required: faults run with your kube context")
+    if args.context is None:
+        parser.error(
+            "--context (or SENTINEL_FAULT_CONTEXT) is required: faults run with your kube context (in a pod: '')"
+        )
     kubectl = runner.Kubectl(args.context)
 
     if args.api_base:
@@ -549,8 +595,15 @@ def main():
     else:
         scenarios = LIVE_SCENARIOS
 
-    per_run = len(scenarios)
-    scenarios = scenarios * args.runs
+    todo = [(s, run) for run in range(1, args.runs + 1) for s in scenarios]
+    shelf = Shelf(args.store) if args.store else None
+    if shelf:
+        done = shelf.done()
+        todo = [(s, run) for s, run in todo if f"{s['name']}-{run}" not in done]
+        logger.info("%d runs kept, %d to do", len(done), len(todo))
+        for s in scenarios:  # one may still be on: a pod that dies undoes nothing
+            _recover(catalog.get(s["fault"]), kubectl, "start")
+    scenarios = [s for s, _ in todo]
 
     # Verify backend is reachable
     logger.info("=" * 60)
@@ -573,6 +626,9 @@ def main():
     global SESSION_ID
     SESSION_ID = journal.record_now("session_start", source="live_eval", note="remediation on")["session_id"]
     run_started = datetime.now(UTC).replace(tzinfo=None)  # the backend stores naive UTC
+    if shelf:
+        run_started = datetime.min  # an incident of the pod before this one would hide the next fault as well
+        _wait_for_stabilisation(STABILISE_WAIT, since=run_started)
     all_results = []
     for i, scenario in enumerate(scenarios):
         logger.info("")
@@ -585,10 +641,10 @@ def main():
         all_results.append(result)
 
         # Stabilise between scenarios
-        if i < len(scenarios) - 1:
+        if shelf or args.outcomes or i < len(scenarios) - 1:
             _wait_for_stabilisation(STABILISE_WAIT, since=run_started)
-        if args.outcomes and "injected_at" in result:
-            record_outcome(scenario, result, 1 + i // per_run, args.outcomes)
+        if (shelf or args.outcomes) and "injected_at" in result:
+            record_outcome(scenario, result, todo[i][1], args.outcomes, shelf)
 
     # -- Final cleanup - recover every fault this run touched -----------------
     logger.info("")
@@ -599,6 +655,7 @@ def main():
     journal.record_now("session_end", source="live_eval", session_id=SESSION_ID, note="remediation on")
 
     # -- Save results ---------------------------------------------------------
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     json_path = RESULTS_DIR / f"live_eval_{datetime.now(UTC):%Y%m%d_%H%M%S}.json"
     json_path.write_text(
         json.dumps({"timestamp": datetime.now(UTC).isoformat(), "model": MODEL, "scenarios": all_results}, indent=2)

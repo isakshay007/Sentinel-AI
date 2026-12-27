@@ -28,5 +28,6 @@ gcloud builds submit "$ROOT" --region "$REGION" --config "$ROOT/docker/cloudbuil
   --gcs-source-staging-dir "gs://$PROJECT-ml/tmp/cloudbuild"
 
 kubectl --context "$CTX" -n sentinel-eval delete job recorder --ignore-not-found 2>/dev/null || true # a Job is immutable
+envsubst '${PROJECT}' <"$ROOT/deploy/eval/identity.yaml" | kubectl --context "$CTX" apply -f -
 envsubst '${IMAGE} ${PROJECT} ${UNTIL}' <"$ROOT/deploy/eval/recorder.yaml" | kubectl --context "$CTX" apply -f -
 echo "Recording until $UNTIL. Follow: kubectl --context $CTX -n sentinel-eval logs -f job/recorder"

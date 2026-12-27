@@ -1,0 +1,36 @@
+# The live subset (evaluation/live_eval.py, P5-T3) as a Job: six faults, several times, against the Sentinel in this window.
+# Its rights are in identity.yaml. infra/env/live_subset.sh fills in ${IMAGE}, ${PROJECT}, ${RUNS} and ${STORE}, and copies
+# the database's password here: the runs are read back from Sentinel's own tables.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: live-subset, namespace: sentinel-eval }
+spec:
+  backoffLimit: 20 # a preempted node kills the pod; the next one goes on with what is missing
+  activeDeadlineSeconds: 36000 # the window reaper's 10 hours
+  template:
+    metadata: { labels: { app: live-subset } }
+    spec:
+      restartPolicy: Never
+      serviceAccountName: recorder
+      terminationGracePeriodSeconds: 240 # time to recover the fault in progress
+      nodeSelector: { cloud.google.com/gke-spot: "true" }
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: live-subset
+          image: ${IMAGE}
+          command: [python, -m, evaluation.live_eval]
+          args: [--context, "", --api-base, "http://sentinel-backend.sentinel:8000", --runs, "${RUNS}", --store, "${STORE}"]
+          env:
+            - { name: SENTINEL_GCP_PROJECT, value: "${PROJECT}" }
+            - { name: SENTINEL_FAULT_JOURNAL, value: /tmp/fault_events.jsonl }
+            - { name: EVAL_RESULTS_DIR, value: /tmp/results }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: postgres, key: password } } }
+            - { name: DATABASE_URL, value: "postgresql://sentinel:$(DB_PASSWORD)@postgres.sentinel:5432/sentinelai" }
+            - { name: HOME, value: /tmp }
+            - { name: PYTHONUNBUFFERED, value: "1" }
+          resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 768Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 1Gi } }

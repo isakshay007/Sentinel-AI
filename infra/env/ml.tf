@@ -313,7 +313,7 @@ resource "google_storage_bucket_iam_member" "agents_models" {
 
 # --- The evaluation's scenario recorder (P5-T1) -----------------------------------------------------------
 # Reads metrics and logs, writes recordings to the bucket's eval/ folder and faults to the journal. Used only by
-# the recorder's Job in target-only windows (deploy/eval/recorder.yaml); Sentinel never has this identity.
+# the recorder's Job in target-only windows (deploy/eval/); Sentinel never has this identity.
 
 resource "google_service_account" "recorder" {
   account_id   = "sentinel-recorder"

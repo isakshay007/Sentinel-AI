@@ -69,8 +69,12 @@ async def test_one_holder_at_a_time_and_the_next_when_it_is_gone(pg_url: str) ->
     try:
         assert await a.take("x") and not await b.take("x")
         assert await b.take("y")  # another lease is another matter
-        await a.close()  # the process ends
-        assert await b.take("x") and not await a.take("x")
+        await a.close()  # the process ends; the server gives its locks back a moment later
+        for _ in range(50):
+            if await b.take("x"):
+                break
+            await asyncio.sleep(0.1)
+        assert "x" in b.held and not await a.take("x")
         await b.drop("x")
         assert await a.take("x")
     finally:

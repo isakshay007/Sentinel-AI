@@ -36,4 +36,11 @@ uv run python -m evaluation.judge agree --items data/evals/sheet/items.jsonl --j
 
 ## Trial (2026-12-26)
 15 answers from dev, 9 of them altered: the judge said no to all 9, for the right reason, and to one plan of the 6 real
-ones. $0.22. The agreement with a person is still to come.
+ones. $0.22.
+
+## The sheet (2026-12-26)
+50 answers of the tuned agents from 18 dev scenarios, 30 real and 20 altered. The judge said no to all 20 altered ones. Of
+the 30 real ones it called 26 grounded and 21 plans sound. What it objects to is mostly fair: a restart for a service that
+Kubernetes restarts already, for errors that come from invalid tokens, or for a slow service with one replica. It also
+found a placeholder ("rolled out ? min before the alert"), now fixed, and once took a rounded number for a wrong one.
+$0.63. The agreement with a person is still to come.

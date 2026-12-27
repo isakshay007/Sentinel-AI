@@ -55,7 +55,7 @@ def diagnose(signal: Signal, context: dict[str, Any] | None = None, ruled_out: l
         add(
             "bad_deployment",
             f"The rollout of {signal.service} at {change.get('deployed_at', 'a recent time')} broke it",
-            [f"revision {change.get('revision')} rolled out {change.get('minutes_ago', '?')} min before the alert"],
+            [f"revision {change.get('revision')} was rolled out at {change.get('deployed_at', 'a recent time')}"],
         )
     if (a := _anomaly(signal, "up")) or signal.source == "liveness":
         add("service_down", f"{signal.service} has no available replica", [_evidence(a)] if a else [signal.summary])

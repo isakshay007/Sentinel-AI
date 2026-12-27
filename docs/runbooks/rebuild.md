@@ -93,7 +93,7 @@ GCP_OWNER=<owner> infra/env/up.sh
 
 About 25 minutes. In order: the cluster (one Spot `e2-standard-4`), a global address for the console, IAP
 access for `GCP_OWNER` only, the `postgres` and `iap-oauth` Secrets from Secret Manager, Postgres, the
-OpenTelemetry Demo, Chaos Mesh, Argo CD with AppProject `sentinel` and the Application (with the console's
+OpenTelemetry Demo, Chaos Mesh, Argo Rollouts, Argo CD with AppProject `sentinel` and the Application (with the console's
 host), then the SLOs and burn-rate alerts once span metrics exist. It prints the console's address,
 `https://<address with dashes>.nip.io`. The certificate is issued 15–60 minutes after the Ingress appears.
 
@@ -110,6 +110,21 @@ curl -sI https://<host>/ | head -3            # 302 to accounts.google.com: IAP
 
 Then open `https://<host>` signed in as the owner: the console loads incidents and services. Another Google
 account is refused.
+
+### A release of Sentinel
+
+A push to `main` is a release: once CI has the images, Argo CD applies the commit and Argo Rollouts puts the new backend
+beside the old one ([ADR-0012](../adr/0012-one-acts-two-may-run.md)). It takes over after about three minutes, or is taken
+away.
+
+```bash
+kubectl --context $CTX -n sentinel get rollout sentinel-backend         # Healthy, Paused (on trial), Degraded (turned down)
+kubectl --context $CTX -n sentinel describe rollout sentinel-backend | tail -20
+kubectl --context $CTX -n sentinel logs -l app.kubernetes.io/component=release-check   # what spoke against it
+```
+
+After a release was turned down the old one keeps working and Argo CD shows the application as degraded. Revert the
+commit on `main`; nothing has to be done in the cluster.
 
 ## 5. Run the scenarios
 

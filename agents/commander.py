@@ -288,7 +288,11 @@ class Commander:
         (situation 11). Unless it is over by the end of the observation: then it was the outage's tail, and the
         incident stays resolved."""
         if self.policy.observe_seconds and triage.can_wait(signal):
-            await self.ports.clock.sleep(self.policy.observe_seconds)
+            meta = (await _db(_get_meta, incident_id)) or {}
+            fixed_at = datetime.fromisoformat(meta["fixed_at"]) if meta.get("fixed_at") else self.ports.clock.now()
+            age = (self.ports.clock.now() - fixed_at).total_seconds()
+            # A service just restarted needs some minutes to be itself again (a Java service answers slowly at first)
+            await self.ports.clock.sleep(max(self.policy.observe_seconds, triage.SETTLING_MINUTES * 60 - age))
             signal = await triage.look_again(signal, self.ports)
             if await triage.subsided(self.ports, signal):
                 logger.info("[COMMANDER] incident %s stays resolved: %s is over", incident_id[:8], signal.summary)

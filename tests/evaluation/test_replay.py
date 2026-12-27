@@ -297,3 +297,26 @@ def test_results_come_back_as_they_were_written(tmp_path: Any) -> None:
     path = tmp_path / "r.jsonl"
     path.write_text(json.dumps(asdict(o)) + "\n")
     assert R.read_results(path) == [o]
+
+
+def test_a_recovery_ends_calm_after_its_recording() -> None:
+    """The last recorded minute of the target is still slow; the recorder went on only once the shop was quiet."""
+    rec = recording()
+    for r in rec["rows"] + rec["windows"]["2"]:
+        if r["service"] == "ad" and datetime.fromisoformat(r["ts"]) >= at(RECOVER):
+            r["response_time_ms"] = 400.0  # warming up
+    tape = R.Tape(rec)
+    tape.clock.t = at(INJECT + 3)
+    tape.fix()
+    tape.clock.t += timedelta(minutes=END - RECOVER)
+    assert tape.health("ad", 2)["response_time_ms"] == 400.0
+    tape.clock.t += timedelta(minutes=3)
+    assert tape.health("ad", 2)["response_time_ms"] == 5.0
+    assert tape.health("ad")["response_time_ms"] == 400.0  # looks back five minutes
+    tape.clock.t += timedelta(minutes=4)
+    rows = tape.minutes("ad", 3)
+    assert [r["response_time_ms"] for r in rows] == [5.0, 5.0, 5.0]
+    assert rows[-1]["ts"] <= tape.clock.t and rows[0]["ts"] < rows[1]["ts"] < rows[2]["ts"]
+    broken = R.Tape(rec)
+    broken.clock.t = at(END + 30)  # nobody fixed it: it stays as it was
+    assert broken.health("ad")["response_time_ms"] == 4000.0

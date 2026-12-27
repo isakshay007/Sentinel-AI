@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -248,3 +249,23 @@ def test_a_cause_the_rules_see_too_is_not_worth_less_for_being_named(sure: float
     )
     top = diagnostician.merge(answer, rules_say, [], [], {"crash_loop"}).top
     assert top and top.confidence == counts and top.cause == "it restarts"
+
+
+@pytest.mark.parametrize(("fresh", "first"), [(True, "bad_deployment"), (False, "memory_leak")])
+def test_what_breaks_within_minutes_of_its_own_rollout_was_broken_by_it(fresh: bool, first: str) -> None:
+    answer = diagnostician.ModelAnswer.model_validate(
+        {"hypotheses": [{"cause": "it is OOM-killed", "category": "memory_leak", "confidence": 0.95}]}
+    )
+    rules_say = Diagnosis(
+        hypotheses=[Hypothesis(cause="the rollout", category="bad_deployment", confidence=0.8)],
+        summary="",
+        degraded=True,
+    )
+    top = diagnostician.merge(answer, rules_say, [], [], {"memory_leak", "bad_deployment"}, True, fresh).top
+    assert top and top.category == first and "OOM-killed" in top.cause
+
+
+@pytest.mark.parametrize(("when", "fresh"), [("2027-03-10T11:55", True), ("2027-03-10T11:30Z", False), (None, False)])
+def test_a_rollout_is_fresh_for_ten_minutes(when: str | None, fresh: bool) -> None:
+    now = datetime(2027, 3, 10, 12, tzinfo=UTC)
+    assert (diagnostician._minutes_since(when, now) <= diagnostician.FRESH_MINUTES) is fresh

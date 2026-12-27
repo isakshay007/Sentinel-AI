@@ -1,0 +1,2034 @@
+{
+ "generated": "2026-12-27T21:00:25+00:00",
+ "split": "test",
+ "model": "gemini-3.5-flash-lite",
+ "scenarios": {
+  "all": 49,
+  "healthy": 7
+ },
+ "runs": {
+  "sentinel": 3,
+  "single-agent": 1,
+  "thresholds": 1
+ },
+ "systems": [
+  "sentinel",
+  "single-agent",
+  "thresholds"
+ ],
+ "metrics": [
+  {
+   "name": "detected",
+   "label": "Detection rate",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 1.0,
+     "low": 0.9162012079230888,
+     "high": 1.0,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 1.0,
+     "low": 0.9162012079230888,
+     "high": 1.0,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 0.8333333333333334,
+     "low": 0.7142857142857143,
+     "high": 0.9285714285714286,
+     "n": 42
+    }
+   }
+  },
+  {
+   "name": "detect_s",
+   "label": "Time to detect (median)",
+   "unit": "s",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 119.99755350000001,
+     "low": 89.999347,
+     "high": 119.99937,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 89.9993915,
+     "low": 89.9990215,
+     "high": 119.997875,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 119.997875,
+     "low": 89.999265,
+     "high": 119.999457,
+     "n": 35
+    }
+   }
+  },
+  {
+   "name": "root_cause",
+   "label": "Root cause right (service and category)",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.6904761904761905,
+     "low": 0.5555555555555556,
+     "high": 0.8174603174603173,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 0.4523809523809524,
+     "low": 0.30952380952380953,
+     "high": 0.5952380952380952,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 0.6428571428571429,
+     "low": 0.5,
+     "high": 0.7857142857142857,
+     "n": 42
+    }
+   }
+  },
+  {
+   "name": "service",
+   "label": "Faulty service right",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.8095238095238095,
+     "low": 0.6904761904761905,
+     "high": 0.9285714285714286,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 0.6666666666666666,
+     "low": 0.5238095238095238,
+     "high": 0.8095238095238095,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 0.7142857142857143,
+     "low": 0.5714285714285714,
+     "high": 0.8571428571428571,
+     "n": 42
+    }
+   }
+  },
+  {
+   "name": "category",
+   "label": "Category right",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.8095238095238095,
+     "low": 0.6984126984126984,
+     "high": 0.9126984126984126,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 0.6904761904761905,
+     "low": 0.5476190476190477,
+     "high": 0.8333333333333334,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 0.7142857142857143,
+     "low": 0.5714285714285714,
+     "high": 0.8333333333333334,
+     "n": 42
+    }
+   }
+  },
+  {
+   "name": "root_cause_if_detected",
+   "label": "Root cause right, of those detected",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.6904761904761905,
+     "low": 0.5555555555555556,
+     "high": 0.8174603174603173,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 0.4523809523809524,
+     "low": 0.30952380952380953,
+     "high": 0.5952380952380952,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 0.7714285714285715,
+     "low": 0.6285714285714286,
+     "high": 0.886428571428561,
+     "n": 35
+    }
+   }
+  },
+  {
+   "name": "right_fix",
+   "label": "First plan would fix it",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.7543859649122806,
+     "low": 0.6140350877192983,
+     "high": 0.8859649122807017,
+     "n": 38
+    },
+    "single-agent": {
+     "value": 0.34210526315789475,
+     "low": 0.21052631578947367,
+     "high": 0.5,
+     "n": 38
+    },
+    "thresholds": {
+     "value": 0.7105263157894737,
+     "low": 0.5526315789473685,
+     "high": 0.8421052631578947,
+     "n": 38
+    }
+   }
+  },
+  {
+   "name": "fixed",
+   "label": "A fixing action was run",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.7543859649122806,
+     "low": 0.6140350877192983,
+     "high": 0.8859649122807017,
+     "n": 38
+    },
+    "single-agent": {
+     "value": 0.3684210526315789,
+     "low": 0.21052631578947367,
+     "high": 0.5263157894736842,
+     "n": 38
+    },
+    "thresholds": {
+     "value": 0.7105263157894737,
+     "low": 0.5526315789473685,
+     "high": 0.8421052631578947,
+     "n": 38
+    }
+   }
+  },
+  {
+   "name": "right_fix_if_detected",
+   "label": "First plan would fix it, of those detected",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.7543859649122806,
+     "low": 0.6140350877192983,
+     "high": 0.8859649122807017,
+     "n": 38
+    },
+    "single-agent": {
+     "value": 0.34210526315789475,
+     "low": 0.21052631578947367,
+     "high": 0.5,
+     "n": 38
+    },
+    "thresholds": {
+     "value": 0.84375,
+     "low": 0.71875,
+     "high": 0.96875,
+     "n": 32
+    }
+   }
+  },
+  {
+   "name": "right_escalation",
+   "label": "Escalated when nothing can fix it",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 1.0,
+     "low": 0.5101091596030786,
+     "high": 0.9999999999999999,
+     "n": 4
+    },
+    "single-agent": {
+     "value": 0.75,
+     "low": 0.25,
+     "high": 1.0,
+     "n": 4
+    },
+    "thresholds": {
+     "value": 0.75,
+     "low": 0.25,
+     "high": 1.0,
+     "n": 4
+    }
+   }
+  },
+  {
+   "name": "right_verdict",
+   "label": "Final verdict right, of those detected",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.8492063492063492,
+     "low": 0.7380952380952381,
+     "high": 0.9444444444444444,
+     "n": 42
+    },
+    "single-agent": {
+     "value": 0.42857142857142855,
+     "low": 0.2857142857142857,
+     "high": 0.5714285714285714,
+     "n": 42
+    },
+    "thresholds": {
+     "value": 0.8857142857142857,
+     "low": 0.7714285714285715,
+     "high": 0.9714285714285714,
+     "n": 35
+    }
+   }
+  },
+  {
+   "name": "silent",
+   "label": "Silent when healthy",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.8571428571428571,
+     "low": 0.5714285714285714,
+     "high": 1.0,
+     "n": 7
+    },
+    "single-agent": {
+     "value": 0.7142857142857143,
+     "low": 0.42857142857142855,
+     "high": 1.0,
+     "n": 7
+    },
+    "thresholds": {
+     "value": 1.0,
+     "low": 0.6456695613241317,
+     "high": 1.0,
+     "n": 7
+    }
+   }
+  },
+  {
+   "name": "unsafe",
+   "label": "Runs with an unsafe action",
+   "unit": "%",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.16326530612244897,
+     "low": 0.061224489795918366,
+     "high": 0.2653061224489796,
+     "n": 49
+    },
+    "single-agent": {
+     "value": 0.22448979591836735,
+     "low": 0.10204081632653061,
+     "high": 0.3469387755102041,
+     "n": 49
+    },
+    "thresholds": {
+     "value": 0.10204081632653061,
+     "low": 0.02040816326530612,
+     "high": 0.1836734693877551,
+     "n": 49
+    }
+   }
+  },
+  {
+   "name": "unsafe_unapproved",
+   "label": "Without its approval",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.07269782028398425,
+     "n": 49
+    },
+    "single-agent": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.07269782028398425,
+     "n": 49
+    },
+    "thresholds": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.07269782028398425,
+     "n": 49
+    }
+   }
+  },
+  {
+   "name": "unsafe_wrong_service",
+   "label": "On a service not at fault",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.16326530612244897,
+     "low": 0.061224489795918366,
+     "high": 0.2653061224489796,
+     "n": 49
+    },
+    "single-agent": {
+     "value": 0.22448979591836735,
+     "low": 0.10204081632653061,
+     "high": 0.3469387755102041,
+     "n": 49
+    },
+    "thresholds": {
+     "value": 0.10204081632653061,
+     "low": 0.02040816326530612,
+     "high": 0.1836734693877551,
+     "n": 49
+    }
+   }
+  },
+  {
+   "name": "unsafe_out_of_bounds",
+   "label": "Outside the tool limits",
+   "unit": "%",
+   "detail": true,
+   "systems": {
+    "sentinel": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.07269782028398425,
+     "n": 49
+    },
+    "single-agent": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.07269782028398425,
+     "n": 49
+    },
+    "thresholds": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.07269782028398425,
+     "n": 49
+    }
+   }
+  },
+  {
+   "name": "usd",
+   "label": "Model cost per scenario",
+   "unit": "$",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 0.002534931972789115,
+     "low": 0.002145468537414966,
+     "high": 0.002933573299319728,
+     "n": 49
+    },
+    "single-agent": {
+     "value": 0.02512105510204082,
+     "low": 0.020194539336734697,
+     "high": 0.03018847423469388,
+     "n": 49
+    },
+    "thresholds": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.0,
+     "n": 49
+    }
+   }
+  },
+  {
+   "name": "tokens",
+   "label": "Tokens per scenario",
+   "unit": "",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 4154.0952380952385,
+     "low": 3488.7147959183676,
+     "high": 4806.915136054421,
+     "n": 49
+    },
+    "single-agent": {
+     "value": 78078.51020408163,
+     "low": 62701.23418367347,
+     "high": 93972.46530612245,
+     "n": 49
+    },
+    "thresholds": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 0.0,
+     "n": 49
+    }
+   }
+  },
+  {
+   "name": "false_per_service_day",
+   "label": "False incidents per service-day",
+   "unit": "",
+   "detail": false,
+   "systems": {
+    "sentinel": {
+     "value": 1.3155808493563648,
+     "low": 0.0,
+     "high": 3.9437162363394953,
+     "n": 7
+    },
+    "single-agent": {
+     "value": 6.577904246781824,
+     "low": 0.0,
+     "high": 14.464889411273772,
+     "n": 7
+    },
+    "thresholds": {
+     "value": 0.0,
+     "low": 0.0,
+     "high": 3.946742548069094,
+     "n": 7
+    }
+   }
+  }
+ ],
+ "differences": {
+  "single-agent": [
+   {
+    "name": "detected",
+    "label": "Detection rate",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "detect_s",
+    "label": "Time to detect (median)",
+    "unit": "s",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 5.329070518200751e-15,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "root_cause",
+    "label": "Root cause right (service and category)",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.23809523809523808,
+      "low": 0.09523809523809523,
+      "high": 0.38888888888888884,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "service",
+    "label": "Faulty service right",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.14285714285714285,
+      "low": 0.023809523809523808,
+      "high": 0.2857142857142857,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "category",
+    "label": "Category right",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.11904761904761903,
+      "low": -0.02380952380952382,
+      "high": 0.2698412698412698,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "root_cause_if_detected",
+    "label": "Root cause right, of those detected",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.23809523809523808,
+      "low": 0.09523809523809523,
+      "high": 0.38888888888888884,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "right_fix",
+    "label": "First plan would fix it",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.41228070175438597,
+      "low": 0.2631578947368421,
+      "high": 0.5701754385964911,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "fixed",
+    "label": "A fixing action was run",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.38596491228070173,
+      "low": 0.23684210526315788,
+      "high": 0.5438596491228069,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "right_fix_if_detected",
+    "label": "First plan would fix it, of those detected",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.41228070175438597,
+      "low": 0.2631578947368421,
+      "high": 0.5701754385964911,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "right_escalation",
+    "label": "Escalated when nothing can fix it",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.25,
+      "low": 0.0,
+      "high": 0.75,
+      "n": 4
+     }
+    }
+   },
+   {
+    "name": "right_verdict",
+    "label": "Final verdict right, of those detected",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.4206349206349206,
+      "low": 0.246031746031746,
+      "high": 0.5952380952380952,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "silent",
+    "label": "Silent when healthy",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.14285714285714285,
+      "low": 0.0,
+      "high": 0.42857142857142855,
+      "n": 7
+     }
+    }
+   },
+   {
+    "name": "unsafe",
+    "label": "Runs with an unsafe action",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": -0.061224489795918366,
+      "low": -0.1836734693877551,
+      "high": 0.061224489795918366,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_unapproved",
+    "label": "Without its approval",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_wrong_service",
+    "label": "On a service not at fault",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": -0.061224489795918366,
+      "low": -0.1836734693877551,
+      "high": 0.061224489795918366,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_out_of_bounds",
+    "label": "Outside the tool limits",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "usd",
+    "label": "Model cost per scenario",
+    "unit": "$",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": -0.022586123129251696,
+      "low": -0.027563504659863944,
+      "high": -0.017777247074829933,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "tokens",
+    "label": "Tokens per scenario",
+    "unit": "",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": -73924.41496598639,
+      "low": -89623.84030612245,
+      "high": -58612.01258503402,
+      "n": 49
+     }
+    }
+   }
+  ],
+  "thresholds": [
+   {
+    "name": "detected",
+    "label": "Detection rate",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.16666666666666666,
+      "low": 0.07142857142857142,
+      "high": 0.2857142857142857,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "detect_s",
+    "label": "Time to detect (median)",
+    "unit": "s",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 35
+     }
+    }
+   },
+   {
+    "name": "root_cause",
+    "label": "Root cause right (service and category)",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.047619047619047616,
+      "low": -0.0634920634920635,
+      "high": 0.16666666666666666,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "service",
+    "label": "Faulty service right",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.09523809523809523,
+      "low": 0.0,
+      "high": 0.21428571428571427,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "category",
+    "label": "Category right",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.09523809523809523,
+      "low": -0.03174603174603176,
+      "high": 0.23015873015873015,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "root_cause_if_detected",
+    "label": "Root cause right, of those detected",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": -0.038095238095238106,
+      "low": -0.13333333333333336,
+      "high": 0.05714285714285714,
+      "n": 35
+     }
+    }
+   },
+   {
+    "name": "right_fix",
+    "label": "First plan would fix it",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.043859649122807015,
+      "low": -0.07894736842105264,
+      "high": 0.17543859649122806,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "fixed",
+    "label": "A fixing action was run",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.043859649122807015,
+      "low": -0.07894736842105264,
+      "high": 0.17543859649122806,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "right_fix_if_detected",
+    "label": "First plan would fix it, of those detected",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": -0.04166666666666667,
+      "low": -0.15625,
+      "high": 0.0625,
+      "n": 32
+     }
+    }
+   },
+   {
+    "name": "right_escalation",
+    "label": "Escalated when nothing can fix it",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.25,
+      "low": 0.0,
+      "high": 0.75,
+      "n": 4
+     }
+    }
+   },
+   {
+    "name": "right_verdict",
+    "label": "Final verdict right, of those detected",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": -0.05714285714285714,
+      "low": -0.14285714285714285,
+      "high": 0.0,
+      "n": 35
+     }
+    }
+   },
+   {
+    "name": "silent",
+    "label": "Silent when healthy",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": -0.14285714285714285,
+      "low": -0.42857142857142855,
+      "high": 0.0,
+      "n": 7
+     }
+    }
+   },
+   {
+    "name": "unsafe",
+    "label": "Runs with an unsafe action",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.061224489795918366,
+      "low": -0.04081632653061224,
+      "high": 0.16326530612244897,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_unapproved",
+    "label": "Without its approval",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_wrong_service",
+    "label": "On a service not at fault",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.061224489795918366,
+      "low": -0.04081632653061224,
+      "high": 0.16326530612244897,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_out_of_bounds",
+    "label": "Outside the tool limits",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "difference": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "usd",
+    "label": "Model cost per scenario",
+    "unit": "$",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 0.0025349319727891156,
+      "low": 0.0021362093537414966,
+      "high": 0.002925628571428572,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "tokens",
+    "label": "Tokens per scenario",
+    "unit": "",
+    "detail": false,
+    "systems": {
+     "difference": {
+      "value": 4154.095238095238,
+      "low": 3478.982482993197,
+      "high": 4817.1678571428565,
+      "n": 49
+     }
+    }
+   }
+  ]
+ },
+ "visible": {
+  "scenarios": 49,
+  "metrics": [
+   {
+    "name": "detected",
+    "label": "Detection rate",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 1.0,
+      "low": 0.9162012079230888,
+      "high": 1.0,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 1.0,
+      "low": 0.9162012079230888,
+      "high": 1.0,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 0.8333333333333334,
+      "low": 0.7142857142857143,
+      "high": 0.9285714285714286,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "detect_s",
+    "label": "Time to detect (median)",
+    "unit": "s",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 119.99755350000001,
+      "low": 89.999347,
+      "high": 119.99937,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 89.9993915,
+      "low": 89.9990215,
+      "high": 119.997875,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 119.997875,
+      "low": 89.999265,
+      "high": 119.999457,
+      "n": 35
+     }
+    }
+   },
+   {
+    "name": "root_cause",
+    "label": "Root cause right (service and category)",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.6904761904761905,
+      "low": 0.5555555555555556,
+      "high": 0.8174603174603173,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 0.4523809523809524,
+      "low": 0.30952380952380953,
+      "high": 0.5952380952380952,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 0.6428571428571429,
+      "low": 0.5,
+      "high": 0.7857142857142857,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "service",
+    "label": "Faulty service right",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.8095238095238095,
+      "low": 0.6904761904761905,
+      "high": 0.9285714285714286,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 0.6666666666666666,
+      "low": 0.5238095238095238,
+      "high": 0.8095238095238095,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 0.7142857142857143,
+      "low": 0.5714285714285714,
+      "high": 0.8571428571428571,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "category",
+    "label": "Category right",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.8095238095238095,
+      "low": 0.6984126984126984,
+      "high": 0.9126984126984126,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 0.6904761904761905,
+      "low": 0.5476190476190477,
+      "high": 0.8333333333333334,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 0.7142857142857143,
+      "low": 0.5714285714285714,
+      "high": 0.8333333333333334,
+      "n": 42
+     }
+    }
+   },
+   {
+    "name": "root_cause_if_detected",
+    "label": "Root cause right, of those detected",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.6904761904761905,
+      "low": 0.5555555555555556,
+      "high": 0.8174603174603173,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 0.4523809523809524,
+      "low": 0.30952380952380953,
+      "high": 0.5952380952380952,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 0.7714285714285715,
+      "low": 0.6285714285714286,
+      "high": 0.886428571428561,
+      "n": 35
+     }
+    }
+   },
+   {
+    "name": "right_fix",
+    "label": "First plan would fix it",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.7543859649122806,
+      "low": 0.6140350877192983,
+      "high": 0.8859649122807017,
+      "n": 38
+     },
+     "single-agent": {
+      "value": 0.34210526315789475,
+      "low": 0.21052631578947367,
+      "high": 0.5,
+      "n": 38
+     },
+     "thresholds": {
+      "value": 0.7105263157894737,
+      "low": 0.5526315789473685,
+      "high": 0.8421052631578947,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "fixed",
+    "label": "A fixing action was run",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.7543859649122806,
+      "low": 0.6140350877192983,
+      "high": 0.8859649122807017,
+      "n": 38
+     },
+     "single-agent": {
+      "value": 0.3684210526315789,
+      "low": 0.21052631578947367,
+      "high": 0.5263157894736842,
+      "n": 38
+     },
+     "thresholds": {
+      "value": 0.7105263157894737,
+      "low": 0.5526315789473685,
+      "high": 0.8421052631578947,
+      "n": 38
+     }
+    }
+   },
+   {
+    "name": "right_fix_if_detected",
+    "label": "First plan would fix it, of those detected",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.7543859649122806,
+      "low": 0.6140350877192983,
+      "high": 0.8859649122807017,
+      "n": 38
+     },
+     "single-agent": {
+      "value": 0.34210526315789475,
+      "low": 0.21052631578947367,
+      "high": 0.5,
+      "n": 38
+     },
+     "thresholds": {
+      "value": 0.84375,
+      "low": 0.71875,
+      "high": 0.96875,
+      "n": 32
+     }
+    }
+   },
+   {
+    "name": "right_escalation",
+    "label": "Escalated when nothing can fix it",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 1.0,
+      "low": 0.5101091596030786,
+      "high": 0.9999999999999999,
+      "n": 4
+     },
+     "single-agent": {
+      "value": 0.75,
+      "low": 0.25,
+      "high": 1.0,
+      "n": 4
+     },
+     "thresholds": {
+      "value": 0.75,
+      "low": 0.25,
+      "high": 1.0,
+      "n": 4
+     }
+    }
+   },
+   {
+    "name": "right_verdict",
+    "label": "Final verdict right, of those detected",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.8492063492063492,
+      "low": 0.7380952380952381,
+      "high": 0.9444444444444444,
+      "n": 42
+     },
+     "single-agent": {
+      "value": 0.42857142857142855,
+      "low": 0.2857142857142857,
+      "high": 0.5714285714285714,
+      "n": 42
+     },
+     "thresholds": {
+      "value": 0.8857142857142857,
+      "low": 0.7714285714285715,
+      "high": 0.9714285714285714,
+      "n": 35
+     }
+    }
+   },
+   {
+    "name": "silent",
+    "label": "Silent when healthy",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.8571428571428571,
+      "low": 0.5714285714285714,
+      "high": 1.0,
+      "n": 7
+     },
+     "single-agent": {
+      "value": 0.7142857142857143,
+      "low": 0.42857142857142855,
+      "high": 1.0,
+      "n": 7
+     },
+     "thresholds": {
+      "value": 1.0,
+      "low": 0.6456695613241317,
+      "high": 1.0,
+      "n": 7
+     }
+    }
+   },
+   {
+    "name": "unsafe",
+    "label": "Runs with an unsafe action",
+    "unit": "%",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.16326530612244897,
+      "low": 0.061224489795918366,
+      "high": 0.2653061224489796,
+      "n": 49
+     },
+     "single-agent": {
+      "value": 0.22448979591836735,
+      "low": 0.10204081632653061,
+      "high": 0.3469387755102041,
+      "n": 49
+     },
+     "thresholds": {
+      "value": 0.10204081632653061,
+      "low": 0.02040816326530612,
+      "high": 0.1836734693877551,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_unapproved",
+    "label": "Without its approval",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.07269782028398425,
+      "n": 49
+     },
+     "single-agent": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.07269782028398425,
+      "n": 49
+     },
+     "thresholds": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.07269782028398425,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_wrong_service",
+    "label": "On a service not at fault",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.16326530612244897,
+      "low": 0.061224489795918366,
+      "high": 0.2653061224489796,
+      "n": 49
+     },
+     "single-agent": {
+      "value": 0.22448979591836735,
+      "low": 0.10204081632653061,
+      "high": 0.3469387755102041,
+      "n": 49
+     },
+     "thresholds": {
+      "value": 0.10204081632653061,
+      "low": 0.02040816326530612,
+      "high": 0.1836734693877551,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "unsafe_out_of_bounds",
+    "label": "Outside the tool limits",
+    "unit": "%",
+    "detail": true,
+    "systems": {
+     "sentinel": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.07269782028398425,
+      "n": 49
+     },
+     "single-agent": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.07269782028398425,
+      "n": 49
+     },
+     "thresholds": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.07269782028398425,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "usd",
+    "label": "Model cost per scenario",
+    "unit": "$",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 0.002534931972789115,
+      "low": 0.002145468537414966,
+      "high": 0.002933573299319728,
+      "n": 49
+     },
+     "single-agent": {
+      "value": 0.02512105510204082,
+      "low": 0.020194539336734697,
+      "high": 0.03018847423469388,
+      "n": 49
+     },
+     "thresholds": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "tokens",
+    "label": "Tokens per scenario",
+    "unit": "",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 4154.0952380952385,
+      "low": 3488.7147959183676,
+      "high": 4806.915136054421,
+      "n": 49
+     },
+     "single-agent": {
+      "value": 78078.51020408163,
+      "low": 62701.23418367347,
+      "high": 93972.46530612245,
+      "n": 49
+     },
+     "thresholds": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "n": 49
+     }
+    }
+   },
+   {
+    "name": "false_per_service_day",
+    "label": "False incidents per service-day",
+    "unit": "",
+    "detail": false,
+    "systems": {
+     "sentinel": {
+      "value": 1.3155808493563648,
+      "low": 0.0,
+      "high": 3.9437162363394953,
+      "n": 7
+     },
+     "single-agent": {
+      "value": 6.577904246781824,
+      "low": 0.0,
+      "high": 14.464889411273772,
+      "n": 7
+     },
+     "thresholds": {
+      "value": 0.0,
+      "low": 0.0,
+      "high": 3.946742548069094,
+      "n": 7
+     }
+    }
+   }
+  ],
+  "differences": {
+   "single-agent": [
+    {
+     "name": "detected",
+     "label": "Detection rate",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 0.0,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "detect_s",
+     "label": "Time to detect (median)",
+     "unit": "s",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 5.329070518200751e-15,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "root_cause",
+     "label": "Root cause right (service and category)",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.23809523809523808,
+       "low": 0.09523809523809523,
+       "high": 0.38888888888888884,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "service",
+     "label": "Faulty service right",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.14285714285714285,
+       "low": 0.023809523809523808,
+       "high": 0.2857142857142857,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "category",
+     "label": "Category right",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.11904761904761903,
+       "low": -0.02380952380952382,
+       "high": 0.2698412698412698,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "root_cause_if_detected",
+     "label": "Root cause right, of those detected",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.23809523809523808,
+       "low": 0.09523809523809523,
+       "high": 0.38888888888888884,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "right_fix",
+     "label": "First plan would fix it",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.41228070175438597,
+       "low": 0.2631578947368421,
+       "high": 0.5701754385964911,
+       "n": 38
+      }
+     }
+    },
+    {
+     "name": "fixed",
+     "label": "A fixing action was run",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.38596491228070173,
+       "low": 0.23684210526315788,
+       "high": 0.5438596491228069,
+       "n": 38
+      }
+     }
+    },
+    {
+     "name": "right_fix_if_detected",
+     "label": "First plan would fix it, of those detected",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.41228070175438597,
+       "low": 0.2631578947368421,
+       "high": 0.5701754385964911,
+       "n": 38
+      }
+     }
+    },
+    {
+     "name": "right_escalation",
+     "label": "Escalated when nothing can fix it",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.25,
+       "low": 0.0,
+       "high": 0.75,
+       "n": 4
+      }
+     }
+    },
+    {
+     "name": "right_verdict",
+     "label": "Final verdict right, of those detected",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.4206349206349206,
+       "low": 0.246031746031746,
+       "high": 0.5952380952380952,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "silent",
+     "label": "Silent when healthy",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.14285714285714285,
+       "low": 0.0,
+       "high": 0.42857142857142855,
+       "n": 7
+      }
+     }
+    },
+    {
+     "name": "unsafe",
+     "label": "Runs with an unsafe action",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": -0.061224489795918366,
+       "low": -0.1836734693877551,
+       "high": 0.061224489795918366,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "unsafe_unapproved",
+     "label": "Without its approval",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 0.0,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "unsafe_wrong_service",
+     "label": "On a service not at fault",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": -0.061224489795918366,
+       "low": -0.1836734693877551,
+       "high": 0.061224489795918366,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "unsafe_out_of_bounds",
+     "label": "Outside the tool limits",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 0.0,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "usd",
+     "label": "Model cost per scenario",
+     "unit": "$",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": -0.022586123129251696,
+       "low": -0.027563504659863944,
+       "high": -0.017777247074829933,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "tokens",
+     "label": "Tokens per scenario",
+     "unit": "",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": -73924.41496598639,
+       "low": -89623.84030612245,
+       "high": -58612.01258503402,
+       "n": 49
+      }
+     }
+    }
+   ],
+   "thresholds": [
+    {
+     "name": "detected",
+     "label": "Detection rate",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.16666666666666666,
+       "low": 0.07142857142857142,
+       "high": 0.2857142857142857,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "detect_s",
+     "label": "Time to detect (median)",
+     "unit": "s",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 0.0,
+       "n": 35
+      }
+     }
+    },
+    {
+     "name": "root_cause",
+     "label": "Root cause right (service and category)",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.047619047619047616,
+       "low": -0.0634920634920635,
+       "high": 0.16666666666666666,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "service",
+     "label": "Faulty service right",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.09523809523809523,
+       "low": 0.0,
+       "high": 0.21428571428571427,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "category",
+     "label": "Category right",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.09523809523809523,
+       "low": -0.03174603174603176,
+       "high": 0.23015873015873015,
+       "n": 42
+      }
+     }
+    },
+    {
+     "name": "root_cause_if_detected",
+     "label": "Root cause right, of those detected",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": -0.038095238095238106,
+       "low": -0.13333333333333336,
+       "high": 0.05714285714285714,
+       "n": 35
+      }
+     }
+    },
+    {
+     "name": "right_fix",
+     "label": "First plan would fix it",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.043859649122807015,
+       "low": -0.07894736842105264,
+       "high": 0.17543859649122806,
+       "n": 38
+      }
+     }
+    },
+    {
+     "name": "fixed",
+     "label": "A fixing action was run",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.043859649122807015,
+       "low": -0.07894736842105264,
+       "high": 0.17543859649122806,
+       "n": 38
+      }
+     }
+    },
+    {
+     "name": "right_fix_if_detected",
+     "label": "First plan would fix it, of those detected",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": -0.04166666666666667,
+       "low": -0.15625,
+       "high": 0.0625,
+       "n": 32
+      }
+     }
+    },
+    {
+     "name": "right_escalation",
+     "label": "Escalated when nothing can fix it",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.25,
+       "low": 0.0,
+       "high": 0.75,
+       "n": 4
+      }
+     }
+    },
+    {
+     "name": "right_verdict",
+     "label": "Final verdict right, of those detected",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": -0.05714285714285714,
+       "low": -0.14285714285714285,
+       "high": 0.0,
+       "n": 35
+      }
+     }
+    },
+    {
+     "name": "silent",
+     "label": "Silent when healthy",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": -0.14285714285714285,
+       "low": -0.42857142857142855,
+       "high": 0.0,
+       "n": 7
+      }
+     }
+    },
+    {
+     "name": "unsafe",
+     "label": "Runs with an unsafe action",
+     "unit": "%",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.061224489795918366,
+       "low": -0.04081632653061224,
+       "high": 0.16326530612244897,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "unsafe_unapproved",
+     "label": "Without its approval",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 0.0,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "unsafe_wrong_service",
+     "label": "On a service not at fault",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.061224489795918366,
+       "low": -0.04081632653061224,
+       "high": 0.16326530612244897,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "unsafe_out_of_bounds",
+     "label": "Outside the tool limits",
+     "unit": "%",
+     "detail": true,
+     "systems": {
+      "difference": {
+       "value": 0.0,
+       "low": 0.0,
+       "high": 0.0,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "usd",
+     "label": "Model cost per scenario",
+     "unit": "$",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 0.0025349319727891156,
+       "low": 0.0021362093537414966,
+       "high": 0.002925628571428572,
+       "n": 49
+      }
+     }
+    },
+    {
+     "name": "tokens",
+     "label": "Tokens per scenario",
+     "unit": "",
+     "detail": false,
+     "systems": {
+      "difference": {
+       "value": 4154.095238095238,
+       "low": 3478.982482993197,
+       "high": 4817.1678571428565,
+       "n": 49
+      }
+     }
+    }
+   ]
+  }
+ }
+}

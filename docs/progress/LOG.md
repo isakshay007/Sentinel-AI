@@ -2,6 +2,17 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — end of the day: where phases 5 and 6 stand
+- Recordings: 71 of 75. Missing: `pod-failure-frontend-proxy` (dev, again), `delay-ad-1000ms`, `delay-currency-1000ms`,
+  `flag-shipping-intlshippingslowdown-5sec` (test). About one hour of a window.
+- Phase 5, next: replay `flag-payment-paymentfailure-10pct` and the proxy's new recording (dev); freeze the agents;
+  `evaluation.gate record --accept`; the full run on the test split (Sentinel 3, thresholds 1, single agent 1, about $2);
+  `report compare`; the live subset, 6 x 3, about 4.5 hours; `docs/v2/reports/eval-<date>.md`; `/finish-phase`.
+- Phase 6 is on `v2/phase-6-ops` (T1, T3 done; T2, T4 wait for GKE; T5 has its script and hypotheses). Merge phase 5 into it
+  first. The live subset runs from there: same agents, plus traces and service levels (`infra/env/live_subset.sh`, tried
+  with an idle Sentinel on GKE). Then the game day in the same window.
+- Nothing of either phase is pushed.
+
 ## 2026-12-26 — P5-T1 follow-up: a proxy that went blind
 - Found in window 2: after its pod failure `frontend-proxy` (Envoy) serves again but sends no telemetry until it gets a
   new pod. Its own recording never recovers, so it is recorded again in window 3; `flag-recommendation-...cachefailure` and

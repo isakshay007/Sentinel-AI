@@ -2,6 +2,12 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-26 — P5-T1 follow-up: a proxy that went blind
+- Found in window 2: after its pod failure `frontend-proxy` (Envoy) serves again but sends no telemetry until it gets a
+  new pod. Its own recording never recovers, so it is recorded again in window 3; `flag-recommendation-...cachefailure` and
+  `pod-failure-quote`, recorded right after, do not see the proxy. It got a new pod before the next one.
+- The injector now restarts the proxy after that fault.
+
 ## 2026-12-26 — P5-T6 (in progress): scores that gate CI
 - Done: `evaluation/gate.py` and the CI job *Agent scores*: ten dev scenarios, recorded model answers, a baseline per
   scenario. Live runs lose their blended score and model-written report; `report live` publishes them next to their

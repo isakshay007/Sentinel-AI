@@ -214,3 +214,15 @@ def test_an_unreachable_api_server_is_retried_and_a_refusal_is_not() -> None:
     with pytest.raises(RuntimeError, match="forbidden"):
         Kubectl("ctx", run=forbidden, sleep=waits.append)("get", "pods")
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("scenario", "restarted"), [("pod-failure-frontend-proxy", True), ("pod-failure-cart", False)])
+def test_a_proxy_that_stays_silent_after_a_pod_failure_gets_a_new_pod(scenario: str, restarted: bool) -> None:
+    from evaluation.scenarios import BY_ID
+
+    fault = BY_ID[scenario].fault
+    assert fault is not None
+    rec = Recorder()
+    recover(fault, kubectl(rec))
+    verbs = ["rollout restart", "rollout status"] if restarted else []
+    assert [" ".join(c[5:7]) for c in rec.calls] == ["delete -f", *verbs]

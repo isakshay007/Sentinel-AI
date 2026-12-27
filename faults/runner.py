@@ -38,6 +38,11 @@ def _subprocess_run(args: Sequence[str], stdin: str | None) -> str:
     return result.stdout
 
 
+# Serves again once the fault is gone, but sends no telemetry until it gets a new pod (Envoy, seen on 2026-12-26). Every
+# later run would be blind to it, and no fix would ever look like one.
+SILENT_AFTER_POD_FAILURE = ("frontend-proxy",)
+
+
 class Kubectl:
     """``context`` empty: inside the cluster, kubectl uses the pod's ServiceAccount (the recorder's Job)."""
 
@@ -80,6 +85,9 @@ def recover(fault: Fault, kubectl: Kubectl) -> None:
         what = ("-f", "-") if fault.generated else ("-f", str(fault.manifest_path))
         stdin = json.dumps(fault.generated) if fault.generated else None
         kubectl("delete", *what, "--ignore-not-found", "--timeout=120s", stdin=stdin)
+        if fault.generated.get("kind") == "PodChaos" and fault.target in SILENT_AFTER_POD_FAILURE:
+            kubectl("rollout", "restart", f"deployment/{fault.target}")
+            kubectl("rollout", "status", f"deployment/{fault.target}", "--timeout=3m")
     elif fault.mechanism == "flag":
         _set_flag(kubectl, _require(fault.flag, fault), "off")
     else:

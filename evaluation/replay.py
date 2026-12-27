@@ -102,6 +102,7 @@ class Tape:
         self.clock = ReplayClock(self.started)
         self.offset = timedelta(0)  # virtual minus recorded time, once the world had to hold still
         self.fixed = False
+        self.beyond = timedelta(0)  # how long ago the recording of a recovery ended
         self.graph = recording["graph"]
         self._rows: dict[str, dict[datetime, list[tuple[datetime, Row]]]] = {s: {} for s in telemetry.SERVICES}
         for r in recording["rows"]:
@@ -129,8 +130,10 @@ class Tape:
         return self.ended if self.fixed or self.scenario.healthy else self.recover - timedelta(seconds=1)
 
     def at(self) -> datetime:
-        """The recorded moment that is now. Past the limit the world holds still."""
+        """The recorded moment that is now. Past the limit the world holds still, but for ``_calm``."""
         moment = min(self.clock.t - self.offset, self.limit)
+        if self.fixed:
+            self.beyond += self.clock.t - self.offset - moment
         self.offset = self.clock.t - moment
         return moment
 
@@ -154,6 +157,14 @@ class Tape:
 
     # --- metrics ---
 
+    def _calm(self, service: str) -> Row:
+        """Latency, errors and restarts just before the fault. A recovery goes on after its recording ends (a Java service
+        is slow for minutes after a start), and where it ends is known: the recorder began the next scenario only once
+        the whole shop was quiet. Memory keeps its last value: a service may settle at another level."""
+        before = [ts for ts in self._rows[service] if ts < self.inject]
+        row = self._rows[service][max(before)][-1][1] if before else {}
+        return {m: row.get(m) for m in WINDOWED}
+
     def minutes(self, service: str, back: int) -> list[Row]:
         """The service's last ``back`` minutes as they were visible, oldest first."""
         now = self.at()
@@ -165,6 +176,11 @@ class Tape:
                 seen = [r for at, r in versions if at <= now]
                 if seen:
                     out.append({"service": service, "ts": ts + self.offset, **{m: seen[-1].get(m) for m in VALUES}})
+        # These values look back five minutes, so the outage leaves them five minutes after the end
+        for n in range(1, int(self.beyond.total_seconds() // 60) + 1) if out else ():
+            out.append({**out[-1], **(self._calm(service) if n >= 5 else {})})
+        for n, row in enumerate(reversed(out)) if self.beyond >= timedelta(minutes=1) else ():
+            row["ts"] = self.clock.t.replace(second=0, microsecond=0) - timedelta(minutes=n)
         return out[-back:]
 
     def health(self, service: str, window_minutes: int | None = None) -> dict[str, Any]:
@@ -175,7 +191,9 @@ class Tape:
             samples = self._windows.get(width, {})
             latest = max((ts for ts in samples if ts <= self.at() - SETTLED), default=None)
             row = samples[latest].get(service, {}) if latest else {}
-            values |= {m: row.get(m) for m in WINDOWED}
+            values |= (
+                self._calm(service) if self.beyond >= timedelta(minutes=width) else {m: row.get(m) for m in WINDOWED}
+            )
         return telemetry._health(service, values)
 
     # --- logs ---

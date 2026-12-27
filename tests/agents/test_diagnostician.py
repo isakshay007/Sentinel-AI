@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from agents import diagnostician
-from agents.schemas import Diagnosis, Signal, TriageResult
+from agents.schemas import Diagnosis, Hypothesis, Signal, TriageResult
 from tests.situations.ports import FakeMemory, FakeModel, FakeTools, fake_ports
 
 pytestmark = pytest.mark.anyio
@@ -215,3 +216,56 @@ def test_the_model_cannot_call_a_cause_undecided_that_a_metric_shows(category: s
     )
     nothing = Diagnosis(hypotheses=[], summary="", degraded=True)
     assert diagnostician.merge(answer, nothing, [], [], {"latency_spike", "unknown"}).missing_data is missing
+
+
+@pytest.mark.parametrize(("changed", "first"), [(True, "bad_deployment"), (False, "dependency")])
+def test_a_dependency_lost_since_the_services_own_rollout_is_the_rollouts_doing(changed: bool, first: str) -> None:
+    answer = diagnostician.ModelAnswer.model_validate(
+        {
+            "hypotheses": [
+                {
+                    "cause": "cannot reach payment",
+                    "category": "dependency",
+                    "confidence": 0.95,
+                    "evidence": ["timeout"],
+                },
+                {"cause": "the deploy", "category": "bad_deployment", "confidence": 0.05},
+            ]
+        }
+    )
+    nothing = Diagnosis(hypotheses=[], summary="", degraded=True)
+    d = diagnostician.merge(answer, nothing, [], [], {"bad_deployment", "dependency"}, changed)
+    assert d.top and (d.top.category, d.top.confidence) == (first, 0.95)
+    assert "cannot reach payment" in d.top.cause and "timeout" in d.top.evidence
+
+
+@pytest.mark.parametrize(("sure", "counts"), [(0.4, 0.6), (0.9, 0.9)])
+def test_a_cause_the_rules_see_too_is_not_worth_less_for_being_named(sure: float, counts: float) -> None:
+    answer = diagnostician.ModelAnswer.model_validate(
+        {"hypotheses": [{"cause": "it restarts", "category": "crash_loop", "confidence": sure}]}
+    )
+    rules_say = Diagnosis(
+        hypotheses=[Hypothesis(cause="restarts", category="crash_loop", confidence=0.75)], summary="", degraded=True
+    )
+    top = diagnostician.merge(answer, rules_say, [], [], {"crash_loop"}).top
+    assert top and top.confidence == counts and top.cause == "it restarts"
+
+
+@pytest.mark.parametrize(("fresh", "first"), [(True, "bad_deployment"), (False, "memory_leak")])
+def test_what_breaks_within_minutes_of_its_own_rollout_was_broken_by_it(fresh: bool, first: str) -> None:
+    answer = diagnostician.ModelAnswer.model_validate(
+        {"hypotheses": [{"cause": "it is OOM-killed", "category": "memory_leak", "confidence": 0.95}]}
+    )
+    rules_say = Diagnosis(
+        hypotheses=[Hypothesis(cause="the rollout", category="bad_deployment", confidence=0.8)],
+        summary="",
+        degraded=True,
+    )
+    top = diagnostician.merge(answer, rules_say, [], [], {"memory_leak", "bad_deployment"}, True, fresh).top
+    assert top and top.category == first and "OOM-killed" in top.cause
+
+
+@pytest.mark.parametrize(("when", "fresh"), [("2027-03-10T11:55", True), ("2027-03-10T11:30Z", False), (None, False)])
+def test_a_rollout_is_fresh_for_ten_minutes(when: str | None, fresh: bool) -> None:
+    now = datetime(2027, 3, 10, 12, tzinfo=UTC)
+    assert (diagnostician._minutes_since(when, now) <= diagnostician.FRESH_MINUTES) is fresh

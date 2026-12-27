@@ -73,7 +73,8 @@ def test_live_runs_stand_next_to_their_replays() -> None:
     live = [ran("sentinel-live", True, 1, 400), ran("sentinel-live", True, 2, 500), ran("sentinel-live", False, 3)]
     out = P.live_subset(live, [ran("sentinel", True, r) for r in (1, 2, 3)] + [ran("thresholds", False, 1)])
     row = out["scenarios"][0]
-    assert (row["runs"], row["detected"], row["fixed"], row["recover_s"]) == (3, 2, 2, 450)
+    assert (row["runs"], row["detected"], row["fixed"]) == (3, 2, 2)
+    assert (row["recovered"], row["recover_s"]) == (1, 400)  # after 500 s the test had taken the fault away
     assert row["replay"] == {"runs": 3, "detected": 3, "root_cause": 3, "fixed": 3}
     assert out["agreement"] == {"same": 5, "asked": 5} and out["recover_s"]["n"] == 1
     json.dumps(out)

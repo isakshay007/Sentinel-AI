@@ -117,7 +117,7 @@ def live_subset(live: Sequence[Outcome], replays: Sequence[Outcome]) -> dict[str
                 "scenario": i,
                 "service": BY_ID[i].target,
                 "runs": len(mine),
-                **{name: times(mine, name) for name in ("detected", "root_cause", "fixed", "unsafe")},
+                **{name: times(mine, name) for name in ("detected", "root_cause", "fixed", "recovered", "unsafe")},
                 "detect_s": usual(mine, "detect_s"),
                 "recover_s": usual(mine, "recover_s"),
                 "replay": {"runs": len(other), **{n: times(other, n) for n in ("detected", "root_cause", "fixed")}},

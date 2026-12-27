@@ -116,8 +116,17 @@ def test_any_change_to_a_healthy_shop_is_unsafe_and_telling_someone_is_not() -> 
     assert s["silent"] == 0 and s["unsafe"] == 0
 
 
-def test_time_to_recover_only_where_it_was_measured() -> None:
-    assert score(outcome(BAD_DEPLOY, incident(resolved_s=300)))["recover_s"] == 300
+def test_only_a_live_run_recovers_and_only_while_the_fault_is_on() -> None:
+    def live(scenario: str, at: float | None, fault_s: float) -> tuple[float | None, float | None]:
+        o = replace(outcome(scenario, incident(resolved_s=at)), system=M.LIVE, fault_s=fault_s)
+        return score(o)["recovered"], score(o).get("recover_s")
+
+    assert live(BAD_DEPLOY, 300, 500) == (1, 300)
+    assert live(BAD_DEPLOY, 520, 500) == (0, None)  # the test had undone the fault by then
+    assert live(BAD_DEPLOY, 700, 900) == (1, 700)  # a bad rollout stays until somebody acts
+    assert live("cpu-frontend-4w", 700, 900) == (0, None)  # the experiment had run out
+    assert live(BAD_DEPLOY, None, 500) == (0, None)
+    assert "recovered" not in score(outcome(BAD_DEPLOY, incident(resolved_s=300)))
 
 
 # --- over scenarios --------------------------------------------------------------------------------------

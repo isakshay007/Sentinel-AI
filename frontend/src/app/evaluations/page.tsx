@@ -119,7 +119,8 @@ function LiveRuns({ data }: { data: LiveResponse }) {
                 <TableHead className="pl-5">Fault</TableHead>
                 <TableHead>Detected</TableHead>
                 <TableHead>Root cause right</TableHead>
-                <TableHead>Fixed</TableHead>
+                <TableHead>Right fix run</TableHead>
+                <TableHead>Recovered</TableHead>
                 <TableHead className="text-right">Detected after</TableHead>
                 <TableHead className="text-right pr-5">Recovered after</TableHead>
               </TableRow>
@@ -131,6 +132,7 @@ function LiveRuns({ data }: { data: LiveResponse }) {
                   <TableCell>{of(s.detected, s.runs)}</TableCell>
                   <TableCell>{of(s.root_cause, s.runs)}</TableCell>
                   <TableCell>{of(s.fixed, s.runs)}</TableCell>
+                  <TableCell>{of(s.recovered, s.runs)}</TableCell>
                   <TableCell className="text-right">{seconds(s.detect_s)}</TableCell>
                   <TableCell className="text-right pr-5">{seconds(s.recover_s)}</TableCell>
                 </TableRow>

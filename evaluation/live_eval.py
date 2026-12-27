@@ -400,7 +400,7 @@ def run_scenario(scenario: dict, kubectl: runner.Kubectl) -> dict:
 def record_outcome(scenario: dict, result: dict, run: int, path: Path) -> None:
     """The run as the replays write theirs (evaluation/metrics.py), read from the backend's own database
     (DATABASE_URL). Called once the shop is quiet again, when every incident has come to its end."""
-    from evaluation.metrics import Outcome
+    from evaluation.metrics import LIVE, Outcome
     from evaluation.replay import read_back
 
     injected, recovered = (datetime.fromisoformat(result[k]) for k in ("injected_at", "recovered_at"))
@@ -412,7 +412,7 @@ def record_outcome(scenario: dict, result: dict, run: int, path: Path) -> None:
                 resolved[inc["id"]] = (datetime.fromisoformat(inc["resolved_at"]) - injected).total_seconds()
     incidents, usage = read_back(opened, resolved)
     fault_s = (recovered - injected).total_seconds()
-    outcome = Outcome("sentinel-live", scenario["id"], run, fault_s, fault_s, tuple(incidents), **usage)
+    outcome = Outcome(LIVE, scenario["id"], run, fault_s, fault_s, tuple(incidents), **usage)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps(asdict(outcome)) + "\n")

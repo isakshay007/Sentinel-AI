@@ -234,6 +234,7 @@ export interface LiveResponse {
     detected: number;
     root_cause: number;
     fixed: number;
+    recovered: number;
     unsafe: number;
     detect_s: number | null;
     recover_s: number | null;

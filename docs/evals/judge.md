@@ -43,4 +43,22 @@ ones. $0.22.
 the 30 real ones it called 26 grounded and 21 plans sound. What it objects to is mostly fair: a restart for a service that
 Kubernetes restarts already, for errors that come from invalid tokens, or for a slow service with one replica. It also
 found a placeholder ("rolled out ? min before the alert"), now fixed, and once took a rounded number for a wrong one.
-$0.63. The agreement with a person is still to come.
+$0.63.
+
+**No person has graded the 50** (the owner's decision, 2026-12-26). So the judge is not validated, and by the rule above its
+grades are not used for conclusions; they stand next to the measured results as information. The grading page stays, and
+`judge agree` takes a person's grades whenever there are some.
+
+In their place a second model graded the same 50 blind: Claude Opus 5.6, another company's, given the same two questions, only
+the evidence and the answers, and not told that some were altered. That shows whether two models agree, not whether they are right.
+
+| | Agree | Cohen's kappa | Judge says yes | Second model says yes |
+| --- | --- | --- | --- | --- |
+| grounded, all 50 | 92% | 0.83 | 29 | 33 |
+| sound, all 50 | 84% | 0.64 | 32 | 36 |
+| grounded, the 30 real ones | 93% | 0.63 | 26 | 28 |
+| sound, the 30 real ones | 80% | 0.45 | 21 | 25 |
+
+Both said no to all 20 altered answers. They part on what a sound plan is: the judge calls a restart needless when the pod is
+running, the second model sees that the running container is not the service's own image. On real plans, 0.45 is too low
+to rest anything on.

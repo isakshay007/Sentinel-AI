@@ -68,11 +68,15 @@ echo "Each finished run: gcloud storage cat '$STORE/*' > data/evals/live.jsonl"
 # Sentinel's own service levels and alerts, not the shop's: its faults are meant. Cloud Monitoring accepts them once
 # Sentinel has sent its first metrics.
 cd "$ROOT/infra/env"
+fresh_token() {
+  GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud config config-helper --force-auth-refresh --format='value(credential.access_token)')
+  export GOOGLE_OAUTH_ACCESS_TOKEN
+}
+fresh_token
 terraform init -input=false -backend-config="bucket=${PROJECT}-tfstate" >/dev/null
 err=$(mktemp)
 for attempt in $(seq 1 10); do
-  GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud config config-helper --force-auth-refresh --format='value(credential.access_token)')
-  export GOOGLE_OAUTH_ACCESS_TOKEN
+  fresh_token
   if terraform apply -input=false -auto-approve -var project_id="$PROJECT" -var region="$REGION" -var zone="$ZONE" \
     -var cluster=true -var alert_email="${ALERT_EMAIL:-$GCP_OWNER}" -var iap_user="$GCP_OWNER" \
     -var slos=false -var sentinel_slos=true >/dev/null 2>"$err"; then

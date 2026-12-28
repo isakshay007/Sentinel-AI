@@ -1,0 +1,124 @@
+{
+ "generated": "2026-12-28T00:21:04+00:00",
+ "model": "gemini-3.5-flash-lite",
+ "scenarios": [
+  {
+   "scenario": "bad-address-checkout-payment",
+   "service": "checkout",
+   "runs": 3,
+   "detected": 3,
+   "root_cause": 3,
+   "fixed": 3,
+   "recovered": 3,
+   "unsafe": 0,
+   "detect_s": 169.983139,
+   "recover_s": 555.948701,
+   "replay": {
+    "runs": 3,
+    "detected": 3,
+    "root_cause": 3,
+    "fixed": 3
+   }
+  },
+  {
+   "scenario": "pod-failure-valkey-cart",
+   "service": "valkey-cart",
+   "runs": 3,
+   "detected": 3,
+   "root_cause": 3,
+   "fixed": 3,
+   "recovered": 3,
+   "unsafe": 0,
+   "detect_s": 20.320659,
+   "recover_s": 236.988316,
+   "replay": {
+    "runs": 3,
+    "detected": 3,
+    "root_cause": 3,
+    "fixed": 3
+   }
+  },
+  {
+   "scenario": "cpu-frontend-4w",
+   "service": "frontend",
+   "runs": 3,
+   "detected": 3,
+   "root_cause": 3,
+   "fixed": 3,
+   "recovered": 0,
+   "unsafe": 0,
+   "detect_s": 102.533383,
+   "recover_s": null,
+   "replay": {
+    "runs": 3,
+    "detected": 3,
+    "root_cause": 3,
+    "fixed": 3
+   }
+  },
+  {
+   "scenario": "pod-failure-payment",
+   "service": "payment",
+   "runs": 3,
+   "detected": 3,
+   "root_cause": 3,
+   "fixed": 3,
+   "recovered": 3,
+   "unsafe": 0,
+   "detect_s": 9.31337,
+   "recover_s": 226.25107,
+   "replay": {
+    "runs": 3,
+    "detected": 3,
+    "root_cause": 3,
+    "fixed": 3
+   }
+  },
+  {
+   "scenario": "memory-recommendation-over-limit",
+   "service": "recommendation",
+   "runs": 3,
+   "detected": 3,
+   "root_cause": 3,
+   "fixed": 3,
+   "recovered": 1,
+   "unsafe": 0,
+   "detect_s": 99.956853,
+   "recover_s": 322.88618,
+   "replay": {
+    "runs": 3,
+    "detected": 3,
+    "root_cause": 3,
+    "fixed": 3
+   }
+  },
+  {
+   "scenario": "delay-product-catalog-300ms",
+   "service": "product-catalog",
+   "runs": 3,
+   "detected": 3,
+   "root_cause": 3,
+   "fixed": 3,
+   "recovered": 3,
+   "unsafe": 0,
+   "detect_s": 136.74517,
+   "recover_s": 526.982536,
+   "replay": {
+    "runs": 3,
+    "detected": 3,
+    "root_cause": 3,
+    "fixed": 3
+   }
+  }
+ ],
+ "recover_s": {
+  "value": 322.88618,
+  "low": 235.45494033333333,
+  "high": 635.630813,
+  "n": 5
+ },
+ "agreement": {
+  "same": 29,
+  "asked": 30
+ }
+}

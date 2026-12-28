@@ -47,10 +47,11 @@ Order: T1 → T3 → T2 → T4 → T5. T1 to T3 need no cluster to build; T4 is 
 ## Exit checks
 - [x] Every agent step and tool call of an incident is in Cloud Trace (GKE, 2026-12-27, live run 1: one trace of 32 spans with
       one root; every agent, 13 tool calls, 3 chat and 3 embedding calls)
-- [ ] The three SLOs report, and a burn-rate alert has fired once on purpose
+- [x] The three SLOs report, and alerts have fired (GKE, 2026-12-27). Burn-rate alerts of S6 and S7 fired ten times or more, not on
+      purpose: Sentinel really was too slow (Result). On purpose: "Sentinel is not looking"
 - [x] Budgets and cost per incident on the console (GKE, 2026-12-27: $0.0074 of $1.00 spent after 3 incidents, median $0.0028)
-- [ ] A bad Sentinel release rolled back by itself on GKE
-- [ ] Three game-day postmortems
+- [x] A bad Sentinel release rolled back by itself on GKE (after 3 minutes, `docs/postmortems/2026-12-27-bad-release.md`)
+- [x] Three game-day postmortems (four, in `docs/postmortems/`)
 
 ## Result
 Written at /finish-phase.

@@ -229,7 +229,7 @@ Actions tagged **risky** require human approval before execution:
 
 What that supports: Sentinel is better than a single agent with the same model, at a tenth of the cost, and it notices more faults than fixed limits do. It is **not** shown to be better than fixed limits plus rules at naming the cause or choosing the fix, nor to be safer. Its main weakness is network faults (delay, packet loss): right in about four of ten, because no agent reads the time between a caller and the service it calls. That is planned next.
 
-**Live on GKE** (2026-12-27, six of the tuning scenarios, three runs each, every plan approved): the cause and the first plan were right in 18 of 18 runs, and the shop was well again in time in 13. The five misses are CPU stress, where a second replica did not help (0 of 3), and a bug that reopened a solved memory incident (1 of 3; fixed since).
+**Live on GKE** (2026-12-27, six of the tuning scenarios, three runs each, every plan approved): the cause and the first plan were right in 18 of 18 runs, and the shop was well again in time in 13. The five misses are CPU stress, where a second replica did not help (0 of 3), and a bug that reopened a solved memory incident (1 of 3; fixed since, and repaired in 2 of 2 when run again).
 
 **In CI**, ten scenarios are replayed with recorded model answers on every pull request; a score below the baseline fails the build ([gate](docs/evals/gate.md)). A model as **judge** of explanations and plans exists ([judge](docs/evals/judge.md)), but no person has validated it, so no claim here rests on it.
 

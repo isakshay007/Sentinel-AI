@@ -65,7 +65,9 @@ Finished 2026-12-27, checked on GKE in the same window as phase 5's live runs.
 **Sentinel missed its own objectives.** During the live runs only 13 of 21 diagnoses came within 180 s (objective: 95%), and 44 of
 52 incidents were opened in time. The alerts said so, and the traces said why: after two minutes of watching, five detector
 calls ran one after another for 32 s. They now run at once, at most six in the whole pod, since each is a process of 90 MB.
-Measured again live: under way.
+Live again, two faults twice each (four runs, too few for a rate): all 4 diagnoses in time, the slow ones after 156 and 175 s
+instead of 175 to 191; the pod's memory peaked at 612 MB of 1,536. The memory fault was repaired in 2 of 2 without a false
+reopening. The delay on `product-catalog` was repaired in 1 of 2, see "Open".
 
 **Changed from the approach above**
 - G4, nobody looking, was added to the three failures planned.
@@ -74,6 +76,9 @@ Measured again live: under way.
 **Open, and why**
 - Argo CD's part of a bad release: it deploys only what is on `main`.
 - Detection in time is at 85%, not 95%. Not looked into yet.
+- A fault that comes back within 30 minutes: its incident is watched for some minutes before it is opened again, and until
+  then no other incident sees it. In one run `checkout` was blamed for the second delay on `product-catalog`; nothing was done to
+  it, the plan was not approved. Older than this phase's changes; the replays never repeat a fault, so they cannot show it.
 - A new bad release soon after a rollback is taken for the old one; an uptime check from outside (P6-T5).
 
 **Lesson.** Tests and replays had passed for all of this. The false reopening, the slow second look and the lost memories only

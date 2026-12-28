@@ -7,9 +7,10 @@ Newest first. One entry per task or session.
   postmortems (`docs/postmortems/`); a bad release turned down by itself, a good one took over.
 - Found by running it for hours: a solved incident reopened for an old kill; diagnoses slower than 180 s in 8 of 21; memories
   without a vector never completed; nobody told that the model refuses. All four fixed.
-- Both fixes measured again live: under way.
+- Measured again live, four runs: the memory fault repaired in 2 of 2, all 4 diagnoses in time. One of two delays was blamed on
+  `checkout`: a fault that comes back within 30 minutes is invisible to other incidents while it is being watched (open).
 - Next: the owner pushes phases 5 and 6; then Argo CD's part of a bad release. Later: detection in time (85%, objective 95%);
-  caller-to-callee latency; a release newer than the fix is a new problem.
+  caller-to-callee latency; what comes back within 30 minutes (hidden while watched; a newer release taken for the old one).
 
 ## 2026-12-27 — Phase 5 finished: numbers on unseen faults
 - Done: all 75 scenarios recorded; agents frozen at 3:20 PM EST; the 49 test scenarios replayed for Sentinel (3 runs), fixed

@@ -82,17 +82,22 @@ class Day:
     def incidents(self) -> list[dict[str, Any]]:
         return (self.get("/api/incidents?limit=50") or {}).get("incidents", [])
 
-    def follow(self, known: set[str], seconds: float, until: Callable[[dict[str, str]], bool]) -> dict[str, str]:
-        """Approve whatever is asked and note every change of the new incidents, until ``until`` says so."""
+    def known(self) -> dict[str, str]:
+        """The incidents there are now, to tell what an experiment brings."""
+        return {i["id"]: i["status"] for i in self.incidents()}
+
+    def follow(self, known: dict[str, str], seconds: float, until: Callable[[dict[str, str]], bool]) -> dict[str, str]:
+        """Approve whatever is asked and note every change of the new incidents, until ``until`` says so. An older one
+        counts once its status changes: a fault soon after a solved one reopens that incident."""
         seen: dict[str, str] = {}
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             for i in self.incidents():
-                if i["id"] not in known and seen.get(i["id"]) != i["status"]:
+                if i["status"] not in (seen.get(i["id"]), known.get(i["id"]) if i["id"] not in seen else None):
                     seen[i["id"]] = i["status"]
                     self.say(f"{i['title']}: {i['status']}", incident=i["id"], llm=(i["metadata"] or {}).get("llm"))
             for a in (self.get("/api/approvals") or {}).get("approvals", []):
-                if a.get("incident_id") not in known and a.get("status") == "pending":
+                if a.get("incident_id") in seen and a.get("status") == "pending":
                     self.say(f"approving: {a['action']}")
                     with contextlib.suppress(httpx.HTTPError):
                         self.http.post(f"/api/approve/{a['id']}", json={"decided_by": "game_day"})
@@ -155,7 +160,7 @@ def g1(day: Day, _: argparse.Namespace) -> None:
     try:
         wait(False)
         day.say("the model refuses")
-        known = {i["id"] for i in day.incidents()}
+        known = day.known()
         with day.fault("frontend-cpu"):
             seen = day.follow(known, 900, _all_over)
         day.report(seen)
@@ -168,9 +173,10 @@ def g1(day: Day, _: argparse.Namespace) -> None:
 
 def g2(day: Day, _: argparse.Namespace) -> None:
     """The backend dies in the middle of a fix."""
-    known = {i["id"] for i in day.incidents()}
+    known = day.known()
     with day.fault("bad-deploy-checkout"):
-        day.follow(known, 600, lambda s: "executing" in s.values())
+        if "executing" not in day.follow(known, 900, lambda s: "executing" in s.values()).values():
+            raise RuntimeError("no fix began: there is nothing to interrupt")
         pod = day.pods()[0]
         day.kubectl("delete", pod, "--grace-period=0", "--force")
         day.say("killed while the fix was running", pod=pod)
@@ -186,7 +192,7 @@ def g3(day: Day, args: argparse.Namespace) -> None:
     bad = [*base, "--set", "rollout.release=bad", "--set", "gcp.project=sentinel-ai-v3"]
     subprocess.run(bad, check=True, capture_output=True)  # noqa: S603 - our own arguments
     day.say("the bad release goes out", old=before)
-    known = {i["id"] for i in day.incidents()}
+    known = day.known()
     last: list[str] = []
 
     def turned_down(_seen: dict[str, str]) -> bool:
@@ -221,7 +227,7 @@ def g4(day: Day, args: argparse.Namespace) -> None:
     finally:
         day.kubectl("scale", "rollout/sentinel-backend", "--replicas=1")
         day.say("scaled to one")
-    day.follow(set(), 180, lambda _s: day.get("/api/slo") is not None)
+    day.follow({}, 180, lambda _s: day.get("/api/slo") is not None)
 
 
 EXPERIMENTS = {"g1": g1, "g2": g2, "g3": g3, "g4": g4}

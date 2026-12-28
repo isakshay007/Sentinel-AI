@@ -1,5 +1,5 @@
 # The live subset (evaluation/live_eval.py, P5-T3) as a Job: six faults, several times, against the Sentinel in this window.
-# Its rights are in identity.yaml. infra/env/live_subset.sh fills in ${IMAGE}, ${PROJECT}, ${RUNS} and ${STORE}, and copies
+# Its rights are in identity.yaml. infra/env/live_subset.sh fills in ${IMAGE}, ${PROJECT}, ${RUNS}, ${SCENARIOS} and ${STORE}, and copies
 # the database's password here: the runs are read back from Sentinel's own tables.
 apiVersion: batch/v1
 kind: Job
@@ -19,7 +19,8 @@ spec:
         - name: live-subset
           image: ${IMAGE}
           command: [python, -m, evaluation.live_eval]
-          args: [--context, "", --api-base, "http://sentinel-backend.sentinel:8000", --runs, "${RUNS}", --store, "${STORE}"]
+          args:
+            [--context, "", --api-base, "http://sentinel-backend.sentinel:8000", --scenario, "${SCENARIOS}", --runs, "${RUNS}", --store, "${STORE}"]
           env:
             - { name: SENTINEL_GCP_PROJECT, value: "${PROJECT}" }
             - { name: SENTINEL_FAULT_JOURNAL, value: /tmp/fault_events.jsonl }

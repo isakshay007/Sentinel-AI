@@ -4,7 +4,7 @@
 # code about to be merged.
 #
 #   TARGET_ONLY=1 GCP_OWNER=... infra/env/up.sh
-#   GCP_OWNER=<project owner's Google login> [RUNS=3] infra/env/live_subset.sh
+#   GCP_OWNER=<project owner's Google login> [RUNS=3] [SCENARIOS=memory_leak,cpu_spike] infra/env/live_subset.sh
 #   infra/env/down.sh when the Job is done
 #
 # WATCH=0 only puts Sentinel there, blind and idle: allowed while the recorder still runs, to find out early that it starts.
@@ -14,6 +14,7 @@ PROJECT=${GCP_PROJECT:-sentinel-ai-v2}
 REGION=${GCP_REGION:-us-central1}
 ZONE=${GCP_ZONE:-us-central1-a}
 RUNS=${RUNS:-3}
+SCENARIOS=${SCENARIOS:-memory_leak,cpu_spike,kill_service,network_latency,cache_failure,bad_deployment}
 WATCH=${WATCH:-1}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CTX="gke_${PROJECT}_${ZONE}_sentinel"
@@ -55,13 +56,13 @@ k -n sentinel wait rollout/sentinel-backend --for=jsonpath='{.status.phase}'=Hea
 [ "$WATCH" = 1 ] || { echo "Sentinel runs without its Watcher: $tag"; exit 0; }
 
 NAME=${NAME:-$tag} # give the name of an earlier start to go on with the runs it lacks
-export STORE="gs://$PROJECT-ml/eval/live/$NAME" RUNS PROJECT
+export STORE="gs://$PROJECT-ml/eval/live/$NAME" RUNS PROJECT SCENARIOS
 export IMAGE="$REGION-docker.pkg.dev/$PROJECT/sentinel/recorder:$tag"
 envsubst '${PROJECT}' <"$ROOT/deploy/eval/identity.yaml" | k apply -f -
 gcloud secrets versions access latest --secret=db-password |
   k -n sentinel-eval create secret generic postgres --from-file=password=/dev/stdin --dry-run=client -o yaml | k apply -f -
 k -n sentinel-eval delete job live-subset --ignore-not-found # a Job is immutable
-envsubst '${IMAGE} ${PROJECT} ${RUNS} ${STORE}' <"$ROOT/deploy/eval/live.yaml" | k apply -f -
+envsubst '${IMAGE} ${PROJECT} ${RUNS} ${STORE} ${SCENARIOS}' <"$ROOT/deploy/eval/live.yaml" | k apply -f -
 echo "Running in the cluster; the laptop may sleep. Follow: kubectl --context $CTX -n sentinel-eval logs -f job/live-subset"
 echo "Each finished run: gcloud storage cat '$STORE/*' > data/evals/live.jsonl"
 

@@ -38,6 +38,7 @@ COUNTERS = {  # name -> its yes/no label, what it counts
     ),
     "sentinel_diagnoses": ("in_time", f"first diagnoses; in time: within {DIAGNOSE_WITHIN_S:.0f} s of the incident"),
     "sentinel_http_requests": ("ok", "API requests; ok: not a server error"),
+    "sentinel_model_calls": ("answered", "chat and embedding calls to the model provider"),  # no objective, an alert
 }
 
 _tally: dict[str, dict[bool, int]] = {name: {True: 0, False: 0} for name in COUNTERS}  # this process, since it began
@@ -105,6 +106,10 @@ def diagnosed(took: float) -> None:
     _count("sentinel_diagnoses", took <= DIAGNOSE_WITHIN_S)
     if _diagnose is not None:
         _diagnose.record(took, {"version": tracing.VERSION})
+
+
+def model_called(answered: bool) -> None:
+    _count("sentinel_model_calls", answered)
 
 
 async def middleware(request: Any, call_next: Any) -> Any:

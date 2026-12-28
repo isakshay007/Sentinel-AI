@@ -83,7 +83,8 @@ histogram_quantile(0.95, sum by (le) (rate(sentinel_detection_seconds_bucket[1d]
 
 Alerts: S8 pages when the 1-hour burn rate exceeds 14.4 and the 5-minute rate confirms. S6 and S7 have a few events a day,
 too few for that: a ticket when an hour burns faster than 6. None of the three notices a Watcher that has stopped, so one
-more alert does: no complete poll for five minutes.
+more alert does: no complete poll for five minutes. Another says that the model provider refuses: three or more
+calls in ten minutes and none answered, while the rules go on diagnosing.
 
 What S6 cannot see is the time between a fault and the first minute it shows in a metric. The evaluation measures that
 ([docs/evals/metrics.md](../evals/metrics.md)).

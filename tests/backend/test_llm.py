@@ -9,7 +9,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from backend import llm, telemetry
+from backend import llm, slo, telemetry
 
 
 class FakeGemini(BaseChatModel):
@@ -73,6 +73,15 @@ def test_the_fallback_answers_when_the_primary_fails(fakes) -> None:
         assert ask(llm.get_llm()) == "gemini-3.5-flash"
     assert usage.models == {"gemini-3.5-flash": 1}
     assert usage.cost_usd == pytest.approx(0.0024)  # 1000 x $1.50 + 100 x $9.00 per million
+
+
+def test_every_call_counts_as_answered_or_refused(fakes) -> None:
+    """What the alert "Sentinel works without its model" reads; the rules hide a refusing provider otherwise."""
+    before = slo.tally()["sentinel_model_calls"]
+    fakes(primary_fails=True)
+    ask(llm.get_llm())
+    after = slo.tally()["sentinel_model_calls"]
+    assert (after["good"] - before["good"], after["bad"] - before["bad"]) == (1, 1)
 
 
 @pytest.mark.anyio

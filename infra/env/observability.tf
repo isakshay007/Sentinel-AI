@@ -219,6 +219,32 @@ resource "google_monitoring_alert_policy" "sentinel_blind" {
   }
 }
 
+# Without the model the rules diagnose, and nothing else says so (docs/postmortems/2026-12-27-model-provider-refuses.md).
+resource "google_monitoring_alert_policy" "sentinel_no_model" {
+  count        = local.sentinel_slo_enabled ? 1 : 0
+  display_name = "Sentinel works without its model: every call refused for 10 minutes"
+  combiner     = "OR"
+  severity     = "WARNING"
+  user_labels  = { window = "true" }
+
+  conditions {
+    display_name = "three or more refused, none answered"
+    condition_prometheus_query_language {
+      query    = "sum(increase(sentinel_model_calls{answered=\"false\"}[10m])) >= 3 and (sum(increase(sentinel_model_calls{answered=\"true\"}[10m])) or vector(0)) < 1"
+      duration = "0s"
+    }
+  }
+
+  notification_channels = google_monitoring_notification_channel.email[*].id
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    mime_type = "text/markdown"
+    content   = "Incidents are diagnosed by rules only. Check the right roles/aiplatform.user of sentinel-agents, the quota, and Vertex AI's status. See docs/v2/slo.md."
+  }
+}
+
 resource "google_monitoring_notification_channel" "email" {
   count        = (local.slo_enabled || local.sentinel_slo_enabled) && var.alert_email != "" ? 1 : 0
   display_name = "SLO alerts"

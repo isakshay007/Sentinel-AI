@@ -28,7 +28,7 @@ from langchain_core.outputs import LLMResult
 from langchain_core.runnables import Runnable
 from opentelemetry.trace import Span
 
-from backend import telemetry, tracing
+from backend import slo, telemetry, tracing
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +167,7 @@ class _UsageHandler(BaseCallbackHandler):
         self.spans[run_id] = tracing.model_call("chat", self.model)
 
     def on_llm_end(self, response: LLMResult, *, run_id: Any = None, **kwargs: Any) -> None:
+        slo.model_called(True)
         used = [0, 0]
         for gens in response.generations:
             for gen in gens:
@@ -184,6 +185,7 @@ class _UsageHandler(BaseCallbackHandler):
             logger.info("LLM answered by the fallback model %s", self.model)
 
     def on_llm_error(self, error: BaseException, *, run_id: Any = None, **kwargs: Any) -> None:
+        slo.model_called(False)
         if span := self.spans.pop(run_id, None):
             tracing.failed(span, error)
             span.end()
@@ -247,8 +249,11 @@ async def embed(texts: list[str], query: bool = False) -> list[list[float]]:
     task = "RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
     span = tracing.model_call("embeddings", EMBED_MODEL)
     try:
-        return await model.aembed_documents(texts, task_type=task, output_dimensionality=EMBED_DIM)
+        vectors = await model.aembed_documents(texts, task_type=task, output_dimensionality=EMBED_DIM)
+        slo.model_called(True)
+        return vectors
     except Exception as exc:
+        slo.model_called(False)
         tracing.failed(span, exc)
         raise
     finally:

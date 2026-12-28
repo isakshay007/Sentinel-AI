@@ -59,6 +59,14 @@ async def test_without_embeddings_it_stores_and_matches_words(db: None) -> None:
     assert [h["service"] for h in hits] == ["checkout"]
 
 
+async def test_what_was_stored_without_embeddings_is_found_once_they_are_back(db: None) -> None:
+    await PgMemory(broken).add("postmortem", "CPU saturation on frontend, fixed by a restart", {"service": "frontend"})
+    m = PgMemory(embedder)
+    assert await m.search("cpu", k=3) == []
+    await m.add("outcome", "Bad deploy of payment", {"service": "payment"})
+    assert (await m.search("cpu", k=1))[0]["service"] == "frontend"
+
+
 async def test_seed_adds_the_synthetic_history_once(db: None) -> None:
     m = PgMemory(embedder)
     n = await memory.seed(m)

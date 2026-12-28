@@ -5,7 +5,8 @@ Embeddings come from Vertex AI through ``backend/llm.py`` (``embed``) and live i
 everything else in Sentinel's Postgres (cosine distance, HNSW index). No embedding service, no second database.
 
 When embeddings cannot be computed (no project, budget spent, API down) memories are still stored, without a
-vector, and searches fall back to matching words, so the agents keep working.
+vector, and searches fall back to matching words, so the agents keep working. The next memory stored with one completes
+those without.
 
 Seed the synthetic history (agents/past_incidents.json, written for the demo, not real incidents):
 
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 Embedder = Callable[[list[str], bool], Awaitable[list[list[float]]]]
 SEED = Path(__file__).resolve().parent / "past_incidents.json"
+SET_VECTOR = text("UPDATE memories SET embedding = CAST(:v AS vector) WHERE id = :id")
 STOP = {"the", "and", "for", "with", "from", "that", "this", "was", "are", "not", "its", "has", "have"}
 
 
@@ -61,6 +63,16 @@ class PgMemory:
     async def add(self, kind: str, text_: str, meta: dict[str, Any]) -> None:
         vectors = await self._embed([text_], False)
         await asyncio.to_thread(self._insert, kind, text_, meta, vectors[0] if vectors else None)
+        if vectors:
+            await self._complete()
+
+    async def _complete(self, limit: int = 20) -> None:
+        """Give the memories stored while there were no embeddings their vector: no search by meaning finds them until
+        then (game day, 2026-12-27)."""
+        rows = await asyncio.to_thread(self._without_vector, limit)
+        vectors = await self._embed([t for _, t in rows], False) if rows else None
+        for (id_, _), vec in zip(rows, vectors or [], strict=False):
+            await asyncio.to_thread(self._set_vector, id_, vec)
 
     async def add_many(self, items: list[tuple[str, str, dict[str, Any]]]) -> int:
         vectors = await self._embed([t for _, t, _ in items], False)
@@ -84,10 +96,25 @@ class PgMemory:
             db.add(row)
             db.flush()
             if vec is not None:
-                db.execute(
-                    text("UPDATE memories SET embedding = CAST(:v AS vector) WHERE id = :id"),
-                    {"v": _literal(vec), "id": row.id},
-                )
+                db.execute(SET_VECTOR, {"v": _literal(vec), "id": row.id})
+            db.commit()
+        finally:
+            db.close()
+
+    @staticmethod
+    def _without_vector(limit: int) -> list[tuple[str, str]]:
+        sql = text("SELECT id, text FROM memories WHERE embedding IS NULL ORDER BY created_at DESC LIMIT :n")
+        db = SessionLocal()
+        try:
+            return [(r.id, r.text) for r in db.execute(sql, {"n": limit})]
+        finally:
+            db.close()
+
+    @staticmethod
+    def _set_vector(id_: str, vec: list[float]) -> None:
+        db = SessionLocal()
+        try:
+            db.execute(SET_VECTOR, {"v": _literal(vec), "id": id_})
             db.commit()
         finally:
             db.close()

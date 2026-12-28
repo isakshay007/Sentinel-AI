@@ -114,3 +114,31 @@ async def test_unknown_tools_are_refused_without_a_call(monkeypatch: pytest.Monk
     s = install(monkeypatch, Script({"ok": True}))
     assert (await tools(clock).call("run_shell", {}))["error"] == "unknown tool run_shell"
     assert s.calls == []
+
+
+async def test_reads_are_capped_and_an_action_does_not_wait_for_them(
+    monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    """Every call is a process in the backend's pod: a cascade of incidents must not use up its memory."""
+    running: list[str] = []
+    most = 0
+    go = asyncio.Event()
+
+    async def slow(server: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        nonlocal most
+        running.append(tool)
+        most = max(most, running.count("detect_anomaly"))
+        if tool == "detect_anomaly":
+            await go.wait()
+        running.remove(tool)
+        return {"ok": True}
+
+    monkeypatch.setattr(ports_mod, "_call_mcp", slow)
+    t = tools(clock)
+    reads = [asyncio.create_task(t.call("detect_anomaly", {"service": "cart"})) for _ in range(20)]
+    await asyncio.sleep(0)
+    out = await asyncio.wait_for(t.call("restart_workload", {"service": "cart"}), 1)
+    assert out == {"ok": True}
+    go.set()
+    assert all(r == {"ok": True} for r in await asyncio.gather(*reads))
+    assert most == McpTools.READS_AT_ONCE

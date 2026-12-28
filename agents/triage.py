@@ -26,6 +26,7 @@ it looks like. No language model.
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
@@ -135,8 +136,12 @@ async def look_again(signal: Signal, ports: Ports) -> Signal:
     anomalies: list[dict[str, Any]] = []
     if now.get("up") == 0:
         anomalies.append({"metric": "up", "value": 0, "threshold": 1, "severity": "critical"})
-    for metric in (*PATIENT, "restarts"):
-        out = await ports.tools.call("detect_anomaly", {"service": service, "metric": metric})
+    # At once: one after another they took 32 s of the 180 a diagnosis may take (live on GKE, 2026-12-27)
+    asked = (*PATIENT, "restarts")
+    answers = await asyncio.gather(
+        *(ports.tools.call("detect_anomaly", {"service": service, "metric": m}) for m in asked)
+    )
+    for metric, out in zip(asked, answers, strict=True):
         seen = out.get("evidence") or {}
         if out.get("is_anomalous") and seen.get("current_value") is not None:
             anomalies.append(

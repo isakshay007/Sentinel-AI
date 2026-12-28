@@ -9,6 +9,7 @@ end against a real Postgres without a cluster, a model or a network.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import Callable
@@ -97,6 +98,7 @@ class McpTools:
     ACTION_TIMEOUT = 180.0  # the Kubernetes actions wait up to 120 s for their rollout
     RETRIES = 3  # attempts in all, for reads and dry runs
     BACKOFF = 0.5  # seconds, doubled after each failed attempt
+    READS_AT_ONCE = 6  # each is a process of about 90 MB; a cascade of incidents would pass the pod's memory limit
 
     def __init__(self, sleep: Callable[[float], Any] | None = None, monotonic: Callable[[], float] | None = None):
         import time
@@ -104,6 +106,7 @@ class McpTools:
         self._sleep = sleep or asyncio.sleep
         self._now = monotonic or time.monotonic
         self.breakers: dict[str, Breaker] = {}
+        self._reads = asyncio.Semaphore(self.READS_AT_ONCE)
 
     def health(self) -> dict[str, str]:
         """Each server's breaker: closed (working) or open (degraded)."""
@@ -132,7 +135,8 @@ class McpTools:
             if attempt:
                 await self._sleep(self.BACKOFF * 2 ** (attempt - 1))
             try:
-                out = await asyncio.wait_for(_call_mcp(server, tool, args), timeout)
+                async with contextlib.nullcontext() if action else self._reads:  # an action never waits for reads
+                    out = await asyncio.wait_for(_call_mcp(server, tool, args), timeout)
             except TimeoutError:
                 error = f"{tool} timed out after {timeout:.0f}s"
             except Exception as exc:  # transport failure: the server did not start or broke the protocol

@@ -505,13 +505,14 @@ class Commander:
         """The symptom came back within the reopen window after resolution: triage again, the last fix marked ineffective
         (situation 11). Unless it is over by the end of the observation: then it was the outage's tail, and the
         incident stays resolved."""
+        signal = await triage.without_old_restarts(signal, self.ports)
         if self.policy.observe_seconds and triage.can_wait(signal):
             meta = (await _db(_get_meta, incident_id)) or {}
             fixed_at = datetime.fromisoformat(meta["fixed_at"]) if meta.get("fixed_at") else self.ports.clock.now()
             age = (self.ports.clock.now() - fixed_at).total_seconds()
             # A service just restarted needs some minutes to be itself again (a Java service answers slowly at first)
             await self.ports.clock.sleep(max(self.policy.observe_seconds, triage.SETTLING_MINUTES * 60 - age))
-            signal = await triage.look_again(signal, self.ports)
+            signal = await triage.without_old_restarts(await triage.look_again(signal, self.ports), self.ports)
             if await triage.subsided(self.ports, signal):
                 logger.info("[COMMANDER] incident %s stays resolved: %s is over", incident_id[:8], signal.summary)
                 await _db(emit_incident_event, incident_id, "echo", {"signal": signal.summary})

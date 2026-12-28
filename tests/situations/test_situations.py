@@ -492,6 +492,28 @@ async def test_11_the_tail_of_a_solved_outage_does_not_reopen_it(open_commander:
     assert not any(i.get("effective") is False for i in memory.items)
 
 
+@pytest.mark.parametrize(
+    ("pod", "reopens"),
+    [
+        ({"name": "cart-new", "ready": True, "restarts": 0}, False),  # the counted kill was the old pod's
+        ({"name": "cart-new", "ready": True, "restarts": 1}, True),  # killed again after the fix
+        ({"name": "cart-new", "ready": False, "restarts": 0}, True),
+    ],
+)
+async def test_11_the_kill_before_the_fix_does_not_reopen_it(
+    open_commander: Any, pod: dict[str, Any], reopens: bool
+) -> None:
+    """Live on GKE, 2026-12-27: one OOM kill, fixed by a restart; the five-minute counter still held it, and a slow
+    first minute was enough to reopen and then escalate an incident that was over."""
+    tools = FakeTools({"get_workload_status": {"replicas": {"desired": 1}, "pods": [pod]}})
+    async with open_commander(fake_ports(tools)) as c:
+        iid = await c.start(signal("cart", restarts=4.0))
+        tools.replies["detect_anomaly"] = {"is_anomalous": False}
+        await c.reopen(iid, signal("cart", response_time_ms=300.0, restarts=1.0))
+    assert bool(events(iid, "reopened")) is reopens
+    assert bool(events(iid, "echo")) is not reopens
+
+
 # 12 ─ missing telemetry ──────────────────────────────────────────────────────────────────────────────────
 
 

@@ -107,6 +107,24 @@ def can_wait(signal: Signal) -> bool:
     return signal.source == "metrics" and bool(metrics) and metrics <= set(PATIENT)
 
 
+async def without_old_restarts(signal: Signal, ports: Ports) -> Signal:
+    """The signal without its restarts when they belong to pods that are gone: every pod is ready and none has ever
+    restarted. The five-minute counter still holds the kill that a fix has just ended, and a service that is
+    restarting cannot wait, so a slow first minute after the fix reopened the incident (live on GKE, 2026-12-27).
+    Restarts that are the only anomaly stay: the caller decides on them."""
+    others = [a for a in signal.anomalies if a.get("metric") != "restarts"]
+    if signal.source != "metrics" or not others or len(others) == len(signal.anomalies):
+        return signal
+    workload = await ports.tools.call("get_workload_status", {"service": signal.service})
+    pods = workload.get("pods") or []
+    if workload.get("error") or not pods:
+        return signal
+    if any(not p.get("ready") or p.get("waiting_reason") or p.get("restarts") != 0 for p in pods):
+        return signal
+    summary = ", ".join(f"{a['metric']}={a['value']}" for a in others)
+    return signal.model_copy(update={"anomalies": others, "summary": summary})
+
+
 async def look_again(signal: Signal, ports: Ports) -> Signal:
     """The signal as its service is now: the first minute of a fault shows a fraction of it (10% CPU, one minute
     before 96%). The old one stands when nothing can be read or nothing is anomalous any more."""

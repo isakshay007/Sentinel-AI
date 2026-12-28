@@ -253,7 +253,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
 | **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
-| **Quality** | pytest (718 tests, coverage. coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Quality** | pytest (718 tests, 85% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
 | **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform; Helm and Argo CD; keyless CI (Workload Identity Federation); Identity-Aware Proxy for the console; kind and Docker Compose for local development |
 
 ---

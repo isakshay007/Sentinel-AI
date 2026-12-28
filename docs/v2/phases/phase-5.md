@@ -80,8 +80,26 @@ before a window opens.
   a hard cap set before the full run.
 
 ## Exit checks
-- [ ] `docs/v2/reports/eval-<date>.md` with numbers vs baselines
-- [ ] CI gate active
+- [x] `docs/v2/reports/eval-<date>.md` with numbers vs baselines (`eval-2026-12-27.md`)
+- [x] CI gate active (job *Agent scores*; it runs on GitHub from the first push of this branch on)
 
 ## Result
-Written at /finish-phase.
+Finished 2026-12-27. The report is `docs/v2/reports/eval-2026-12-27.md`.
+
+**The number.** 49 unseen scenarios: every fault noticed, root cause right in 69% (56–82), first plan right in 75% (61–89), an action on a
+service not at fault in 16% (6–27) of the runs. Better than a single agent on cause and plan, at a tenth of its cost.
+Notices more than fixed limits, but is not shown to be better than them at cause or plan, nor safer.
+
+**What tuning hid.** On the 26 dev scenarios the same agents did 87% and 94% with nothing unsafe. Without a split that was
+left alone, those would have been the claims.
+
+**What only the live runs showed.** A second replica does not help against stress on one pod; and a solved incident was reopened
+because a counter still held the kill from before the fix.
+
+**Changed from the approach above**
+- 75 scenarios instead of 107, and the single agent once instead of three times: time and money.
+- The judge was not validated by a person (owner's decision), so nothing is concluded from it.
+- Ten scenarios in the CI gate, not twelve.
+
+**Cost.** Phases 5 and 6 together: $9.0 by the billing data of 2026-12-27, 7 PM EST, with that day not complete, of the $12
+planned for both. The project stands at $15.68 of its $50.

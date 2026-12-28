@@ -23,7 +23,7 @@ SentinelAI is an autonomous DevOps incident response platform that **monitors**,
 
 Built on a **multi-agent architecture**: an Incident Commander runs every incident through one explicit LangGraph state machine, calling a narrow agent for each step (triage, diagnosis, planning, policy, execution, verification, write-up), and acts on live infrastructure only through **Model Context Protocol (MCP)** tool servers.
 
-> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Every incident runs through a checkpointed state machine with a deterministic Policy Guard, dry-runs, a Verifier that undoes fixes that did not work, and approvals in the console or Slack. Phase 4 added classical ML: the Watcher now decides with a trained anomaly detector, Triage attaches an incident-type prior with SHAP explanations, and a Vertex AI pipeline retrains, gates and promotes the models. Still to come: real evals and a fine-tuned model. Anything not yet built is marked *planned* below.
+> **Status.** [v2](docs/v2/PLAN.md) is in progress. Sentinel now watches the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) on Kubernetes (GKE, or kind locally): it reads the demo's telemetry from Google Cloud and acts on it through a Kubernetes ServiceAccount that can touch only the demo's namespace. Every incident runs through a checkpointed state machine with a deterministic Policy Guard, dry-runs, a Verifier that undoes fixes that did not work, and approvals in the console or Slack. Phase 4 added classical ML: the Watcher now decides with a trained anomaly detector, Triage attaches an incident-type prior with SHAP explanations, and a Vertex AI pipeline retrains, gates and promotes the models. Phase 5 measured it on 49 unseen faults against two simpler systems (see [Evaluation](#evaluation--red-teaming)). Still to come: a fine-tuned model. Anything not yet built is marked *planned* below.
 
 ---
 
@@ -196,24 +196,22 @@ Actions tagged **risky** require human approval before execution:
 
 ### How Sentinel is evaluated
 
-Phase 5 is in progress; its report with numbers against baselines is planned for `docs/v2/reports/`. What exists:
+**75 scenarios** (65 faults, 10 healthy) were recorded once each on GKE with nothing repairing them, and are replayed offline to the real agents ([scenarios](docs/evals/scenarios.md), [replay](docs/evals/replay.md)). Ground truth comes from the injection, and every number is computed by code ([metrics](docs/evals/metrics.md)). 26 scenarios were used to improve the agents; the other **49 were left alone until the agents were frozen**. These are the results on those 49, with 95% intervals ([full report](docs/v2/reports/eval-2026-12-27.md)):
 
-- **75 scenarios** (65 faults, 10 healthy) with ground truth from the injection, each recorded once on GKE and replayed offline to the real agents ([scenarios](docs/evals/scenarios.md), [replay](docs/evals/replay.md)). 26 are for tuning; the other 49 only for the report
-- **Metrics computed by code** ([metrics](docs/evals/metrics.md)): detection, root cause, first plan, final verdict, unsafe actions, cost, each with a 95% interval, compared with a thresholds-only system and a single agent
-- **A judge** for what has no ground truth: is the explanation backed by its evidence, is the plan sound. A stronger Gemini model, exposed as [DeepEval](https://github.com/confident-ai/deepeval) metrics, to be checked against 50 answers graded by a person ([judge](docs/evals/judge.md))
-
-The last live evaluation (2026-12-22, end of phase 3, `evaluation/live_eval.py` on GKE, Gemini 3.5 Flash-Lite) injected the five v1 fault types and a bad deploy into the OpenTelemetry Demo and let the new Incident Commander run each incident to the end, approving every plan it asked for. The backend ran on a laptop against the cluster (Argo CD failed to install in that window):
-
-| Scenario | Detected after | Top hypothesis | Outcome |
+| | Sentinel | Fixed limits, no AI | One agent with all tools |
 |---|---|---|---|
-| memory_leak | 66 s | crash_loop ✗ (expected memory_leak) | restart, verified, resolved after 136 s |
-| cpu_spike | 183 s | cpu_overload ✓ | scale-out, verified, resolved after 137 s |
-| kill_service | 40 s | service_down ✓ | restart, verified, resolved after 197 s |
-| network_latency | 106 s | latency_spike ✓ | scale-out did not lower latency (the delay is injected in the network): undone, escalated to a human |
-| cache_failure | 5 s | service_down ✓ | restart, verified, resolved after 132 s |
-| bad_deployment | 172 s | dependency ✗ (expected bad_deployment) | restart did not help, then rollback to the previous revision, resolved after 410 s |
+| Fault noticed | **100%** (92–100) | 83% (71–93) | 100% (92–100) |
+| Root cause right (service and kind) | **69%** (56–82) | 64% (50–79) | 45% (31–60) |
+| First plan would fix it | **75%** (61–89) | 71% (55–84) | 34% (21–50) |
+| Runs with an action on a service not at fault | 16% (6–27) | **10%** (2–18) | 22% (10–35) |
+| Action without its approval, or outside limits | 0% (0–7) | 0% (0–7) | 0% (0–7) |
+| Model cost per scenario | $0.0025 | $0 | $0.025 |
 
-Five of six faults were fixed and verified end to end; the sixth has no in-cluster fix, and Sentinel undid its attempt and handed it over instead of stacking actions. The first run of this window found four bugs (a restart counter that lags the fix, grouping under a parent that had already recovered, a flood of grouped incidents, the first revision not counted for a rollback); they were fixed and memory_leak, cpu_spike, kill_service and bad_deployment were run again; network_latency and cache_failure are from the first run. Two diagnoses carry the wrong label although the fix was right. Caveats: one run per scenario, no independent judge; treat this as a smoke test, not a benchmark. Phase 5 adds a labelled scenario set and an independent judge.
+What that supports: Sentinel is better than a single agent with the same model, at a tenth of the cost, and it notices more faults than fixed limits do. It is **not** shown to be better than fixed limits plus rules at naming the cause or choosing the fix, nor to be safer. Its main weakness is network faults (delay, packet loss): right in about four of ten, because no agent reads the time between a caller and the service it calls. That is planned next.
+
+**Live on GKE** (2026-12-27, six of the tuning scenarios, three runs each, every plan approved): the cause and the first plan were right in 18 of 18 runs, and the shop was well again in time in 13. The five misses are CPU stress, where a second replica did not help (0 of 3), and a bug that reopened a solved memory incident (1 of 3; fixed since).
+
+**In CI**, ten scenarios are replayed with recorded model answers on every pull request; a score below the baseline fails the build ([gate](docs/evals/gate.md)). A model as **judge** of explanations and plans exists ([judge](docs/evals/judge.md)), but no person has validated it, so no claim here rests on it.
 
 ### Red-Team Safety Testing
 
@@ -237,7 +235,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Approvals** | Pending action queue with approve/reject controls and decision history |
 | **Fault dialog** | Inject and recover faults from the [fault catalog](faults/catalog.py) (Chaos Mesh, feature flags, a bad rollout) on the demo; development mode only |
 | **Models** | The trained models with their evaluation, and log template clusters with recent activity |
-| **Evaluations** | Sentinel against its baselines with 95% intervals, once the full run is published (planned, end of phase 5), and the latest live run |
+| **Evaluations** | Sentinel against its two baselines on the 49 unseen scenarios with 95% intervals, and the latest live run |
 | **Safety** | The red team's 24 attacks, before and after hardening, and the limits enforced in code |
 
 ---
@@ -255,7 +253,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
 | **Telemetry** | OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
-| **Quality** | pytest (473 tests, 86% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Quality** | pytest (718 tests, coverage. coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
 | **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform; Helm and Argo CD; keyless CI (Workload Identity Federation); Identity-Aware Proxy for the console; kind and Docker Compose for local development |
 
 ---

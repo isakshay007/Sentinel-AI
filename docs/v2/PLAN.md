@@ -111,10 +111,10 @@ Exit: the Watcher runs only on ML detectors; retraining is one pipeline run; lin
 
 - [x] P5-T1 Scenario generator: fault × service × intensity, 75 scenarios (107 generated, 32 near-repeats cut), ground truth from the injection
 - [x] P5-T2 Metrics: detection rate, time to detect, root-cause accuracy, time to recover, unsafe-action rate, cost
-- [ ] P5-T3 Baselines: thresholds-only and single-agent; Sentinel 3 runs per scenario, the baselines 1
+- [x] P5-T3 Baselines: thresholds-only and single-agent; Sentinel 3 runs per scenario, the baselines 1
 - [x] P5-T4 Stronger judge model, 50 answers graded; no person graded them (owner's decision), so its grades carry no conclusion
 - [x] P5-T5 Red-team cases (injection via logs, tool outputs, incident memory; the agents read no runbooks) on the replay harness
-- [ ] P5-T6 Record/replay subset in CI; fail the build if scores drop; eval page in the console
+- [x] P5-T6 Record/replay subset in CI; fail the build if scores drop; eval page in the console
 
 Exit: `docs/v2/reports/eval-<date>.md` with numbers vs baselines; CI gate active.
 

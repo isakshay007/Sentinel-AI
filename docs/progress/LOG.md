@@ -2,6 +2,16 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-27 — Phase 5 finished: numbers on unseen faults
+- Done: all 75 scenarios recorded; agents frozen at 3:20 PM EST; the 49 test scenarios replayed for Sentinel (3 runs), fixed
+  limits and a single agent; six scenarios live on GKE, three runs each; the CI gate's answers recorded again; report, README
+  and console carry the results (`docs/v2/reports/eval-2026-12-27.md`).
+- Result: every fault noticed, root cause 69%, first plan 75%, an action on a healthy service in 16% of the runs. Better than
+  the single agent; not shown to be better than fixed limits with rules on cause or plan. Live: 13 of 18 repaired in time.
+- Fixed: a recovery counted although the harness had already taken the fault away.
+- Found live and fixed on phase 6's branch: a solved memory incident was reopened for the kill from before the fix.
+- Next: phase 6's game day. Later: caller-to-callee latency for network faults, with new unseen scenarios.
+
 ## 2026-12-26 — end of the day: where phases 5 and 6 stand
 - Recordings: 71 of 75. Missing: `pod-failure-frontend-proxy` (dev, again), `delay-ad-1000ms`, `delay-currency-1000ms`,
   `flag-shipping-intlshippingslowdown-5sec` (test). About one hour of a window.

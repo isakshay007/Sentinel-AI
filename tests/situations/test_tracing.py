@@ -74,14 +74,14 @@ async def test_a_step_that_breaks_says_what_broke_but_not_with_which_data(open_c
     class Broken(FakeTools):
         async def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
             if tool == "get_workload_status":
-                raise ValueError("customer 4711 said ...")
+                raise ValueError("customer Jane Roe said ...")
             return await super().call(tool, args)
 
     async with open_commander(fake_ports(Broken())) as c:
         await c.start(signal("cart", restarts=4.0))
     [bad] = [s for s in seen.spans() if s.status.status_code is StatusCode.ERROR]
     assert (bad.attributes or {})["error.type"] == "ValueError"
-    assert "4711" not in bad.to_json()
+    assert "Jane Roe" not in bad.to_json()  # no digits: a random id may hold any of them
 
 
 async def test_no_span_holds_evidence_or_prompts(open_commander: Any, seen: Seen) -> None:

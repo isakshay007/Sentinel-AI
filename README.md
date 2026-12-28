@@ -103,7 +103,20 @@ per MCP server (`GET /api/tools/health`).
 The backend goes out as an **Argo Rollout**. The new release runs beside the old one, looks on without acting, and is
 judged by Sentinel's own service levels (`backend/canary_check.py`): does its API answer, does its Watcher see? Then it
 takes over, or it is taken away. A lease in Postgres makes sure that only one instance ever acts
-([ADR-0012](docs/adr/0012-one-acts-two-may-run.md)). Measured on kind; on GKE from the next window on.
+([ADR-0012](docs/adr/0012-one-acts-two-may-run.md)). On GKE a release that could not read
+telemetry was turned down after three minutes, while the old one repaired an outage
+([postmortem](docs/postmortems/2026-12-27-bad-release.md)); so far released with Helm, not yet through Argo CD.
+
+### When Sentinel itself fails
+
+It was broken on purpose in four ways on GKE (2026-12-27); each has a postmortem in [`docs/postmortems/`](docs/postmortems):
+
+| Failure | What happened |
+|---|---|
+| The model provider refuses every call | The rules named the cause and the shop was repaired; an alert now says that the model is gone |
+| The backend is killed during a fix | A new pod answered after 6.5 s and finished it; no action ran twice |
+| A bad release goes out | Turned down by itself after 3 minutes |
+| Sentinel is switched off | An alert after 7.5 minutes |
 
 ### Always-On Watcher Loop
 
@@ -260,7 +273,7 @@ The Next.js 16 dashboard provides real-time operational visibility:
 | **Target system** | OpenTelemetry Demo (Helm), Chaos Mesh fault catalog |
 | **Telemetry** | Every incident is one trace in Cloud Trace: agent steps, model calls with their cost, tool calls (`backend/tracing.py`, OpenTelemetry GenAI conventions). The shop: OpenTelemetry Collector → Cloud Trace, Cloud Logging, Managed Service for Prometheus; Cloud Monitoring SLOs and burn-rate alerts |
 | **Evaluation** | DeepEval, custom red-team suite |
-| **Quality** | pytest (718 tests, 85% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
+| **Quality** | pytest (774 tests, 86% coverage, Postgres via Testcontainers), Ruff, mypy, pre-commit, GitHub Actions |
 | **Infrastructure** | GKE Standard (one Spot node, per-work-day windows) via Terraform; Helm and Argo CD; keyless CI (Workload Identity Federation); Identity-Aware Proxy for the console; kind and Docker Compose for local development |
 
 ---
@@ -400,6 +413,7 @@ Sentinel-AI/
 └── docs/
     ├── v2/                  # v2 plan, architecture, stack, task specs
     ├── runbooks/            # Rebuild the environment from scratch
+    ├── postmortems/         # The game day: what was expected, what happened, what was found
     ├── adr/                 # Architecture decision records
     ├── security/            # Threat model
     ├── progress/LOG.md      # Change log by task

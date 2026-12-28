@@ -2,6 +2,15 @@
 
 Newest first. One entry per task or session.
 
+## 2026-12-27 — Phase 6 finished: traces, service levels, safe releases, a game day
+- Done: the live runs as a Job in the cluster; Sentinel's objectives and alerts on GKE; the game day, four experiments with
+  postmortems (`docs/postmortems/`); a bad release turned down by itself, a good one took over.
+- Found by running it for hours: a solved incident reopened for an old kill; diagnoses slower than 180 s in 8 of 21; memories
+  without a vector never completed; nobody told that the model refuses. All four fixed.
+- Both fixes measured again live: under way.
+- Next: the owner pushes phases 5 and 6; then Argo CD's part of a bad release. Later: detection in time (85%, objective 95%);
+  caller-to-callee latency; a release newer than the fix is a new problem.
+
 ## 2026-12-27 — Phase 5 finished: numbers on unseen faults
 - Done: all 75 scenarios recorded; agents frozen at 3:20 PM EST; the 49 test scenarios replayed for Sentinel (3 runs), fixed
   limits and a single agent; six scenarios live on GKE, three runs each; the CI gate's answers recorded again; report, README

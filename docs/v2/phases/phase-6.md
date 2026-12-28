@@ -54,4 +54,28 @@ Order: T1 → T3 → T2 → T4 → T5. T1 to T3 need no cluster to build; T4 is 
 - [x] Three game-day postmortems (four, in `docs/postmortems/`)
 
 ## Result
-Written at /finish-phase.
+Finished 2026-12-27, checked on GKE in the same window as phase 5's live runs.
+
+**What shipped**
+- One trace per incident in Cloud Trace, across approvals, restarts and a killed backend (T1).
+- Three objectives of Sentinel's own, five alerts, and the day's spend and each incident's cost on the console (T2, T3).
+- Releases that prove themselves first: a blind one was turned down after 3 minutes, a good one took over (T4).
+- A game day with four postmortems (T5). Every hypothesis held; five gaps were found next to them, three are fixed.
+
+**Sentinel missed its own objectives.** During the live runs only 13 of 21 diagnoses came within 180 s (objective: 95%), and 44 of
+52 incidents were opened in time. The alerts said so, and the traces said why: after two minutes of watching, five detector
+calls ran one after another for 32 s. They now run at once, at most six in the whole pod, since each is a process of 90 MB.
+Measured again live: under way.
+
+**Changed from the approach above**
+- G4, nobody looking, was added to the three failures planned.
+- An alert for a model that refuses came out of G1.
+
+**Open, and why**
+- Argo CD's part of a bad release: it deploys only what is on `main`.
+- Detection in time is at 85%, not 95%. Not looked into yet.
+- A new bad release soon after a rollback is taken for the old one; an uptime check from outside (P6-T5).
+
+**Lesson.** Tests and replays had passed for all of this. The false reopening, the slow second look and the lost memories only
+showed when Sentinel ran for hours against a real shop, watched by its own service levels.
+
